@@ -38,6 +38,8 @@ pub struct Summary {
     pub moved: usize,
     pub missing: usize,
     pub back: usize,
+    /// Files with a new size or date.
+    pub changed: usize,
     /// Library folders that couldn't be reached (a drive that isn't connected).
     pub offline: Vec<String>,
 }
@@ -135,7 +137,7 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
 
     let roots: Vec<(i64, String, bool, bool)> = {
         let db = lib.db();
-        let mut st = db.prepare("select id,path,videos,images from roots order by id").map_err(err)?;
+        let mut st = db.prepare("select id,path,videos,images from roots where videos or images order by id").map_err(err)?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(err)?;
         rows.collect::<Result<_, _>>().map_err(err)?
     };
@@ -203,11 +205,13 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
                     if edited || (k.mtime - f.mtime).abs() >= 1000 || k.btime != f.btime || k.missing {
                         tx.execute("update files set size=?2,mtime=?3,btime=?4,missing=0 where id=?1", params![k.id, f.size, f.mtime, f.btime]).map_err(err)?;
                         sum.back += k.missing as usize;
+                        sum.changed += !k.missing as usize;
                     }
                     if edited {
                         // Replaced in place: same entry and history, but its details are read again.
                         tx.execute("update files set oshash=null,md5=null,phash=null,dur=null,w=null,h=null where id=?1", [k.id]).map_err(err)?;
                         tx.execute("update items set media=media&~?2 where id=?1", [k.item, TRIED]).map_err(err)?;
+                        tx.execute("delete from auto.found where item_id=?1", [k.item]).map_err(err)?;
                     }
                 }
                 None => fresh.push(f),

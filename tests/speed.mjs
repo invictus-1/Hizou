@@ -1,6 +1,7 @@
 // Times startup, sorting and searching on a big library: node tests/speed.mjs <data folder>
 import { launch, sleep } from './drive.mjs';
 const h = await launch(process.argv[2]);
+await h.until(`document.querySelector('.hz-n') && !/^0 /.test((() => { const b = [...document.querySelectorAll('.hz-side button')].find((b) => b.querySelector('span')?.textContent === 'Images'); if (b && document.querySelectorAll('.hz-card').length < 6) b.click(); return document.querySelector('.hz-n').textContent; })())`);
 await h.until(`document.querySelectorAll('.hz-card').length > 5`);
 console.log('start to library on screen', Math.round(performance.now() - h.started), 'ms');
 await sleep(1500);

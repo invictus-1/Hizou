@@ -340,14 +340,17 @@ fn copy_library(s: &Connection, h: &Connection, cfg: &Config) -> rusqlite::Resul
             "insert into tags(name,description,favorite) values(?1,nullif(?2,''),?3) on conflict(name) do nothing",
             params![name, r.get::<_, Option<String>>(2)?, r.get::<_, bool>(3)?],
         )?;
-        tags.insert(r.get(0)?, h.query_row("select id from tags where name=?1", [&name], |r| r.get(0))?);
+        tags.insert(r.get(0)?, h.query_row("select coalesce(alias_of,id) from tags where name=?1", [&name], |r| r.get(0))?);
         Ok(())
     })?;
     each(s, "select parent_id,child_id from tags_relations", |r| {
         h.execute("insert or ignore into tag_parents values(?1,?2)", [tags[&r.get(0)?], tags[&r.get(1)?]]).map(|_| ())
     })?;
+    h.execute("insert or replace into meta values('stash_tag_count',?1)", [tags.len().to_string()])?;
+    // Except the ones removed in Hizou since.
+    let tag = "insert or ignore into item_tags(item_id,tag_id,src) select ?1,id,1 from tags where id=?2 and blocked=0 and not exists(select 1 from meta where key='stash_tags' and value='off')";
     for (sql, map) in [("select scene_id,tag_id from scenes_tags", &scenes), ("select image_id,tag_id from images_tags", &images)] {
-        each(s, sql, |r| h.execute("insert or ignore into item_tags values(?1,?2)", [map[&r.get(0)?], tags[&r.get(1)?]]).map(|_| ()))?;
+        each(s, sql, |r| h.execute(tag, [map[&r.get(0)?], tags[&r.get(1)?]]).map(|_| ()))?;
     }
 
     // Markers, links and StashDB ids
@@ -502,7 +505,7 @@ fn report(lib: &Lib, s: &Connection) -> Report {
         line("Videos with plays", "select count(distinct scene_id) from scenes_view_dates", "select count(distinct item_id) from plays where src=1"),
         line("O-count", "select (select count(*) from scenes_o_dates)+(select coalesce(sum(o_counter),0) from images)", "select count(*) from os where src=1"),
         line("Resume points", "select count(*) from scenes where resume_time>0", "select count(*) from items where resume>0 and stash_id is not null"),
-        line("Tags", "select count(*) from tags", "select count(*) from tags"),
+        line("Tags", "select count(*) from tags", "select cast(value as integer) from meta where key='stash_tag_count'"),
         line("Markers", "select count(*) from scene_markers", "select count(*) from markers where stash_id is not null"),
         line("Links", "select (select count(*) from scene_urls)+(select count(*) from image_urls)", "select count(*) from urls"),
         line("Videos in collections", "select count(*) from groups_scenes", "select count(*) from collection_items ci join collections c on c.id=ci.collection_id where c.stash_id is not null"),

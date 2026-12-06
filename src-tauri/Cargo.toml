@@ -23,11 +23,14 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
 rayon = "1"
 md-5 = "0.10"
+sha2 = "0.10"
 argon2 = { version = "0.5", features = ["std"] }
 # updates (update.rs)
 ureq = { version = "2", features = ["json"] }
 minisign-verify = "0.2"
 base64 = "0.22"
+# running the tagger models (ai.rs). The runtime itself is loaded from its DLL.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml", "api-20"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
@@ -35,7 +38,9 @@ windows-sys = { version = "0.59", features = [
   "Win32_Graphics_Gdi",
   "Win32_Storage_FileSystem",
   "Win32_System_LibraryLoader",
+  "Win32_System_Threading",
   "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
 # The same versions Tauri's webview (wry) uses, for WebView2's folder mapping (folderhost.rs).

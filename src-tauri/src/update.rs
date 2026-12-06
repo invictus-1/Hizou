@@ -8,7 +8,8 @@
 //! Every release is signed (`npm run release`) with a key kept off GitHub, and Hizou only runs a
 //! setup whose signature matches the public key built in here.
 //!
-//! These requests to GitHub are the only thing Hizou sends over the internet.
+//! These requests and the one-time tagger download (tagger.rs), both from GitHub, are the only thing
+//! Hizou uses the internet for.
 
 use crate::db::{now, Lib};
 use serde::{Deserialize, Serialize};
@@ -84,7 +85,7 @@ fn status(lib: &Lib) -> Status {
     Status { current: current(), ready: ready(lib), checked: lib.meta("update_checked").and_then(|t| t.parse().ok()), auto: lib.meta("update_auto").as_deref() != Some("off") }
 }
 
-fn agent() -> ureq::Agent {
+pub fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new().https_only(true).timeout_connect(Duration::from_secs(10)).timeout_read(Duration::from_secs(30)).user_agent(UA).build()
 }
 

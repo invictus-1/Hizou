@@ -1,0 +1,142 @@
+// Tags: the box that suggests them, the search bar with its chips, and the Tags page.
+import { invoke } from '@tauri-apps/api/core';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { bytes, many, type Filter, type Library, type Tag } from './model';
+import type { Say } from './Panels';
+import { Button, cx, Dialog, Icon, IconButton, Menu } from './ui';
+
+/** Tags that fit what's typed: exact first, then the start of any word, the most used first. */
+export function suggest(list: Tag[], typed: string, max = 8) {
+  const q = typed.trim().toLowerCase();
+  if (!q) return [];
+  const rank = (t: Tag) => { const n = t.name.toLowerCase(); return n === q ? 0 : n.startsWith(q) ? 1 : n.includes(' ' + q) || n.includes('(' + q) ? 2 : q.length > 2 && n.includes(q) ? 3 : 9; };
+  return list.map((t) => ({ t, r: rank(t) })).filter((x) => x.r < 9).sort((a, b) => a.r - b.r || b.t.n - a.t.n).slice(0, max).map((x) => x.t);
+}
+
+/** A text box that suggests tags. Enter takes the highlighted one, or with `fresh` what's typed. */
+export function TagBox({ list, value, onChange, onPick, fresh, up, placeholder, label, inputRef, className, autoFocus }: {
+  list: Tag[]; value: string; onChange: (v: string) => void; onPick: (name: string, tag?: Tag) => void; fresh?: boolean; up?: boolean;
+  placeholder: string; label: string; inputRef?: React.Ref<HTMLInputElement>; className?: string; autoFocus?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [at, setAt] = useState(-1);
+  const typed = value.replace(/^-/, '');
+  const found = useMemo(() => (open ? suggest(list, typed) : []), [open, list, typed]);
+  const take = (t?: Tag) => { onPick(t ? t.name : value.trim(), t); setAt(-1); };
+  const key = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return; // still choosing kanji
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (found.length) setAt((at + (e.key === 'ArrowDown' ? 1 : at < 0 ? 0 : -1) + found.length) % found.length);
+    } else if (e.key === 'Enter' && found[at]) { e.preventDefault(); take(found[at]); }
+    else if (e.key === 'Enter' && fresh && value.trim()) { e.preventDefault(); take(); }
+    else if (e.key === 'Escape') { e.stopPropagation(); if (value) onChange(''); else e.currentTarget.blur(); }
+  };
+  return (
+    <div className={cx('hz-tagbox', className)}>
+      <input ref={inputRef} value={value} placeholder={placeholder} aria-label={label} autoFocus={autoFocus} spellCheck={false} role="combobox" aria-expanded={found.length > 0}
+        onChange={(e) => { onChange(e.target.value); setAt(-1); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={key} />
+      {found.length > 0 && <div className={cx('gz-menu hz-suggest', up && 'hz-suggest-up')} role="listbox" onMouseDown={(e) => e.preventDefault()}>
+        {found.map((t, i) => <button key={t.id} type="button" role="option" tabIndex={-1} aria-selected={i === at} className="gz-menu-item" onClick={() => take(t)}>
+          <span className="gz-menu-item-label">{value.startsWith('-') && 'Without '}{t.name}</span><em>{t.n.toLocaleString()}</em></button>)}
+      </div>}
+    </div>
+  );
+}
+
+/** Searches names and folders as you type. Picking a suggested tag turns it into a chip. */
+export function Search({ lib, filter, setFilter, text, setText, where, inputRef }: {
+  lib: Library; filter: Filter; setFilter: (f: Filter) => void; text: string; setText: (t: string) => void; where?: string; inputRef: React.Ref<HTMLInputElement>;
+}) {
+  const chip = (id: number, key: 'tags' | 'not') => {
+    const name = lib.tagById.get(id)?.name ?? '';
+    return <button key={key + id} type="button" className={cx('hz-chip', key === 'not' && 'hz-chip-not')} title="Remove from the search" aria-label={`Remove ${name} from the search`}
+      onClick={() => setFilter({ ...filter, [key]: filter[key].filter((x) => x !== id) })}>{key === 'not' && 'not '}{name}<Icon name="close" size={12} /></button>;
+  };
+  const list = useMemo(() => lib.tags.filter((t) => t.n && !filter.tags.includes(t.id) && !filter.not.includes(t.id)), [lib.tags, filter]);
+  return (
+    <div className="hz-search"><Icon name="search" size={16} />
+      {filter.tags.map((id) => chip(id, 'tags'))}{filter.not.map((id) => chip(id, 'not'))}
+      <TagBox list={list} value={text} onChange={setText} inputRef={inputRef} label="Search" placeholder={where ? `Search in ${where}` : 'Search names and tags'}
+        onPick={(_, t) => { if (!t) return; const key = text.startsWith('-') ? 'not' : 'tags'; setFilter({ ...filter, [key]: [...filter[key], t.id] }); setText(''); }} />
+    </div>
+  );
+}
+
+/* ---------- The tagger ---------- */
+export type TaggerNow = { phase: '' | 'downloading' | 'tagging' | 'waiting'; done: number; total: number; error: string | null };
+type Status = { on: boolean; ready: boolean; left: number; stash: number; now: TaggerNow };
+
+export const taggerText = (n: TaggerNow) => (n.phase === 'downloading' ? `Downloading the tagger: ${bytes(n.done)} of ${bytes(n.total)}`
+  : n.phase === 'waiting' ? 'Tagging waits for your video or game' : n.phase === 'tagging' ? `Tagging ${n.done.toLocaleString()} / ${n.total.toLocaleString()}` : '');
+
+function Tagger({ s, now, set }: { s: Status; now: TaggerNow; set: (on: boolean) => void }) {
+  return (
+    <section className="hz-tagger">
+      <div>
+        <h2>{!s.on ? 'Automatic tags' : now.phase ? taggerText(now) : now.error ? 'Tagging stopped' : s.left ? `${many(s.left, 'file')} left to tag` : 'Everything is tagged'}</h2>
+        <p role="status">{s.on && now.error ? now.error : s.on && !now.phase ? (s.left ? 'These start after the next check for changes. Videos need ffmpeg.' : 'New files are tagged as they come in.')
+          : `Hizou looks at each image and video and tags what's in it: characters, clothes, places and more. It runs on your graphics card and nothing leaves this PC.${s.ready ? '' : ' The first time, it downloads 1 GB.'}`}</p>
+      </div>
+      {!s.on ? <Button variant="primary" onClick={() => set(true)}>{s.ready ? 'Carry on tagging' : 'Tag my library'}</Button>
+        : now.error ? <Button variant="primary" onClick={() => set(true)}>Try again</Button> : <Button onClick={() => set(false)}>{now.phase ? 'Pause' : 'Turn off'}</Button>}
+    </section>
+  );
+}
+
+/* ---------- The Tags page ---------- */
+const SHOWN = 300;
+
+export function TagsPage({ lib, now, go, refresh, say }: { lib: Library; now: TaggerNow; go: (id: number) => void; refresh: () => void; say: Say }) {
+  const [q, setQ] = useState('');
+  const [status, setStatus] = useState<Status | null>(null);
+  const [menu, setMenu] = useState<{ t: Tag; x: number; y: number } | null>(null);
+  const [rename, setRename] = useState<Tag | null>(null);
+  const [name, setName] = useState('');
+  const [clearing, setClearing] = useState(false);
+  const typed = useDeferredValue(q);
+  const ask = () => invoke<Status>('tagger_status').then(setStatus, say);
+  useEffect(() => { ask(); }, [now.phase, now.error, lib.tags]);
+  const run = (cmd: string, args: object, done?: string) => invoke(cmd, args as any).then(() => { refresh(); if (done) say(done); }, say);
+
+  const used = useMemo(() => lib.tags.filter((t) => t.n > 0).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)), [lib.tags]);
+  const shown = useMemo(() => (typed.trim() ? suggest(used, typed, SHOWN) : used), [used, typed]);
+  const removed = lib.tags.filter((t) => t.blocked);
+  const groups: Array<[string, Tag[]]> = [['Pinned', shown.filter((t) => t.fav)], ['Characters', shown.filter((t) => t.kind === 1 && !t.fav)], ['Tags', shown.filter((t) => t.kind !== 1 && !t.fav)]];
+  const saveName = (to: string) => {
+    if (!rename || !to.trim()) return;
+    const other = lib.tags.find((t) => t.id !== rename.id && t.n > 0 && t.name.toLowerCase() === to.trim().toLowerCase());
+    run('rename_tag', { id: rename.id, name: to }, other ? `${rename.name} is now part of ${other.name}.` : undefined);
+    setRename(null);
+  };
+  return (
+    <div className="hz-doc hz-tagpage">
+      {status && <Tagger s={status} now={now} set={(on) => invoke('set_tagger', { on }).then(ask, say)} />}
+      {used.length > 0 && <div className="hz-row"><input className="hz-input hz-tagfind" value={q} placeholder="Find a tag" aria-label="Find a tag" spellCheck={false} onChange={(e) => setQ(e.target.value)} />
+        <span className="hz-n">{many(shown.length, 'tag')}</span><span className="hz-gap" />
+        {!!status?.stash && <Button onClick={() => setClearing(true)}>Remove old Stash tags</Button>}</div>}
+      {groups.map(([title, list]) => list.length > 0 && <section key={title}><h2>{title}</h2><div className="hz-tagcloud">
+        {list.slice(0, SHOWN).map((t) => (
+          <div key={t.id} className="hz-tagitem" onContextMenu={(e) => { e.preventDefault(); setMenu({ t, x: e.clientX, y: e.clientY }); }}>
+            <button type="button" onClick={() => go(t.id)}><span>{t.name}</span><em>{t.n.toLocaleString()}</em></button>
+            <IconButton icon="settings" label={`Change ${t.name}`} onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); setMenu({ t, x: b.left, y: b.bottom }); }} />
+          </div>))}
+      </div>{list.length > SHOWN && <p>These are the {SHOWN} most used. Type above to find any of the other {(list.length - SHOWN).toLocaleString()}.</p>}</section>)}
+      {removed.length > 0 && <section><h2>Removed</h2><p>Automatic tagging doesn't use these any more. Click one to allow it again.</p>
+        <div className="hz-tags">{removed.map((t) => <button key={t.id} type="button" onClick={() => run('block_tag', { id: t.id, on: false })}>{t.name}<Icon name="undo" size={12} /></button>)}</div></section>}
+      {menu && <Menu x={menu.x} y={menu.y} onDone={() => setMenu(null)} items={[
+        { icon: 'search', label: 'Show its files', run: () => go(menu.t.id) },
+        { icon: 'stack', label: menu.t.fav ? 'Unpin from the side' : 'Pin to the side', run: () => run('pin_tag', { id: menu.t.id, on: !menu.t.fav }) },
+        { icon: 'tag', label: 'Rename or merge', run: () => { setRename(menu.t); setName(menu.t.name); } },
+        '-',
+        { icon: 'close', label: 'Remove from everything', run: () => run('block_tag', { id: menu.t.id, on: true }, `${menu.t.name} is off ${many(menu.t.n, 'file')}.`) },
+      ]} />}
+      {rename && <Dialog title={`Rename ${rename.name}`} onClose={() => setRename(null)}><form onSubmit={(e) => { e.preventDefault(); saveName(name); }}>
+        <TagBox className="hz-input" list={used.filter((t) => t.id !== rename.id)} value={name} onChange={setName} onPick={saveName} fresh autoFocus label="New name" placeholder="New name" />
+        <p>Use another tag's name to merge the two.</p><div className="hz-row"><Button variant="primary" type="submit" disabled={!name.trim()}>Rename</Button></div></form></Dialog>}
+      {clearing && <Dialog title={`Remove ${many(status?.stash ?? 0, 'Stash tag')}?`} onClose={() => setClearing(false)}><form onSubmit={(e) => { e.preventDefault(); setClearing(false); run('clear_stash_tags', {}, 'The old Stash tags are gone.'); }}>
+        <p>They come off every file. Tags you add in Hizou and automatic ones stay, and so do plays, markers and everything else.</p>
+        <div className="hz-row"><Button variant="danger" type="submit" autoFocus>Remove them</Button><Button onClick={() => setClearing(false)}>Keep them</Button></div></form></Dialog>}
+    </div>
+  );
+}

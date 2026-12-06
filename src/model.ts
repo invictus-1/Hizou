@@ -6,12 +6,18 @@ export type Row = {
   id: number; item: number; video: boolean; main: boolean; folder: number; name: string; title: string | null;
   size: number; modified: number; created: number; added: number; missing: boolean; w: number; h: number; dur: number;
   plays: number; played: number; o: number; fav: boolean; resume: number; watched: number; media: number;
+  /** Drawn or real, once tagged. */
+  real: boolean | null;
+  /** Place in the whole library sorted by name. */
+  ord: number;
+  /** What search looks through; filled in when first needed. */
+  text?: string;
 };
 /** The order library.rs sends them in. */
 export const rowOf = (r: any[]): Row => ({
   id: r[0], item: r[1], video: r[2] === 0, main: !!r[3], folder: r[4], name: r[5], title: r[6], size: r[7], modified: r[8], created: r[9],
   added: r[10], missing: !!r[11], w: r[12] ?? 0, h: r[13] ?? 0, dur: r[14] ?? 0, plays: r[15], played: r[16] ?? 0, o: r[17], fav: !!r[18],
-  resume: r[19], watched: r[20], media: r[21],
+  resume: r[19], watched: r[20], media: r[21], real: r[22] == null ? null : !!r[22], ord: r[23] ?? 0,
 });
 
 export type Folder = {
@@ -24,8 +30,42 @@ export type Root = { id: number; path: string; private: boolean; videos: boolean
 export type Named = { id: number; name: string };
 export type Library = {
   locked: boolean; hasPin: boolean; stashDir: string | null; roots: Root[]; rows: Row[]; folders: Map<number, Folder>; top: Folder[];
-  tags: Named[]; tagged: Map<number, Set<number>>; collections: Named[]; inCollection: Map<number, number[]>;
+  collections: Named[]; inCollection: Map<number, number[]>;
+} & Tags;
+
+/** `n` is how many items have it. `kind` 1 is a character. Blocked ones were removed by hand. */
+export type Tag = { id: number; name: string; kind: number; fav: boolean; blocked: boolean; n: number };
+/** `at[item]` to `at[item + 1]` is where an item's tags are in `ids`: 200,000 items fit in a few MB. */
+type Tags = { tags: Tag[]; tagById: Map<number, Tag>; at: Uint32Array; ids: Uint32Array; edits: Map<number, number[]> };
+const NO_TAGS: Tags = { tags: [], tagById: new Map(), at: new Uint32Array(2), ids: new Uint32Array(), edits: new Map() };
+
+const withCounts = (t: Tags): Tags => {
+  const n = new Map<number, number>();
+  const add = (id: number) => n.set(id, (n.get(id) ?? 0) + 1);
+  if (!t.edits.size) t.ids.forEach(add);
+  else {
+    for (let i = 0; i < t.at.length - 1; i++) if (!t.edits.has(i)) for (let k = t.at[i]; k < t.at[i + 1]; k++) add(t.ids[k]);
+    for (const list of t.edits.values()) list.forEach(add);
+  }
+  const tags = t.tags.map((x) => ({ ...x, n: n.get(x.id) ?? 0 }));
+  return { ...t, tags, tagById: new Map(tags.map((x) => [x.id, x])) };
 };
+
+export async function loadTags(): Promise<Tags> {
+  const raw = await invoke<ArrayBuffer>('tags');
+  const len = new DataView(raw).getUint32(0, true), n = new DataView(raw).getUint32(4 + len, true);
+  const tags = (JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, len))) as any[][]).map(([id, name, kind, fav, blocked]) => ({ id, name, kind, fav, blocked, n: 0 }));
+  return withCounts({ ...NO_TAGS, tags, edits: new Map(), at: new Uint32Array(raw, 8 + len, n), ids: new Uint32Array(raw, 8 + len + n * 4) });
+}
+
+export const tagsOf = (t: Tags, item: number): ArrayLike<number> => t.edits.get(item) ?? (item < t.at.length - 1 ? t.ids.subarray(t.at[item], t.at[item + 1]) : []);
+
+/** Shows a tag being added or removed without loading all of them again. */
+export function retag(lib: Library, items: number[], tag: number, on: boolean): Library {
+  const edits = new Map(lib.edits);
+  for (const i of items) { const rest = Array.from(tagsOf(lib, i)).filter((x) => x !== tag); edits.set(i, on ? [...rest, tag] : rest); }
+  return { ...lib, ...withCounts({ ...lib, edits }) };
+}
 
 const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 export const label = (r: Row) => r.title || r.name.replace(/\.[^.]+$/, '');
@@ -36,11 +76,11 @@ export async function loadLibrary(): Promise<Library> {
   for (const [id, root, parent, name, path] of v.folders) {
     folders.set(id, { id, root, parent, name, path, kids: [], videos: 0, images: 0, size: 0, modified: 0, created: 0, added: 0, played: 0, plays: 0, o: 0, dur: 0, cover: null });
   }
-  const tagged = new Map<number, Set<number>>();
-  for (const [item, tag] of v.itemTags) (tagged.get(item) ?? tagged.set(item, new Set()).get(item)!).add(tag);
   const inCollection = new Map<number, number[]>();
   for (const [c, item] of v.collectionItems) (inCollection.get(c) ?? inCollection.set(c, []).get(c)!).push(item);
-  return withTotals({ ...v, rows: v.rows.map(rowOf), folders, top: [], tagged, inCollection });
+  const rows: Row[] = v.rows.map(rowOf);
+  images = new Map(rows.filter((r) => !r.video && r.main).map((r) => [r.item, r]));
+  return withTotals({ ...v, rows, folders, top: [], inCollection, ...NO_TAGS });
 }
 
 /** Adds up what each folder holds and links folders to their subfolders. */
@@ -52,7 +92,7 @@ function withTotals(lib: Library): Library {
       f.size += r.size; f.plays += r.plays; f.o += r.o; f.dur += r.dur;
       f.modified = Math.max(f.modified, r.modified); f.created = Math.max(f.created, r.created);
       f.added = Math.max(f.added, r.added); f.played = Math.max(f.played, r.played);
-      if (r.media & 1 && (!f.cover || names.compare(r.name, f.cover.name) < 0)) f.cover = r;
+      if (r.media & 1 && (!f.cover || r.ord < f.cover.ord)) f.cover = r;
     }
   }
   for (const f of lib.folders.values()) {
@@ -67,7 +107,23 @@ function withTotals(lib: Library): Library {
 /** Puts changed rows (after a play, a favourite...) into the library. */
 export function patch(lib: Library, raw: any[][]): Library {
   const fresh = new Map(raw.map((r) => [r[0] as number, rowOf(r)]));
-  return { ...lib, rows: lib.rows.map((r) => fresh.get(r.id) ?? r) };
+  return { ...lib, rows: lib.rows.map((r) => {
+    const f = fresh.get(r.id);
+    if (!f) return r;
+    f.ord = r.ord;
+    if (!f.video && f.main) images.set(f.item, f);
+    return f;
+  }) };
+}
+
+// The images on screen now, by item. Covers being made are noted right on the rows: nothing has to be
+// sorted or drawn again, cards just use them from the next time they come into view.
+let images = new Map<number, Row>();
+export function newCovers(made: number[][]) {
+  for (const [item, media, w, h] of made) {
+    const r = images.get(item);
+    if (r) { r.media = media; if (w) { r.w = w; r.h = h; } }
+  }
 }
 
 /* ---------- Sorting ---------- */
@@ -81,30 +137,48 @@ export type Sort = { by: SortKey; desc: boolean; seed: number };
 // A fixed shuffle for each seed, so the order holds still while you browse.
 const shuffle = (id: number, seed: number) => { let x = Math.imul(id ^ seed, 0x9e3779b1); x ^= x >>> 15; x = Math.imul(x, 0x85ebca6b); return (x ^ (x >>> 13)) >>> 0; };
 
-function sorted<T extends { id: number }>(list: T[], s: Sort, name: (x: T) => string): T[] {
+/** Puts each row straight in its place: several times faster than comparing 200,000 of them. */
+function place(rows: Row[], key: (r: Row) => number): Row[] {
+  const keys = Float64Array.from(rows, key), next = new Map<number, number>(), out = new Array<Row>(rows.length);
+  keys.slice().sort().forEach((k, i) => { if (!next.has(k)) next.set(k, i); });
+  rows.forEach((r, i) => { const at = next.get(keys[i])!; out[at] = r; next.set(keys[i], at + 1); });
+  return out;
+}
+function sortedRows(rows: Row[], s: Sort): Row[] {
+  if (s.by === 'random') return place(rows, (r) => shuffle(r.id, s.seed));
+  const by = s.by, dir = s.desc ? -1 : 1;
+  if (by === 'name') return place(rows, (r) => dir * r.ord);
+  return place(place(rows, (r) => r.ord), (r) => dir * r[by] + 0); // + 0 turns -0 into 0
+}
+
+function sorted<T extends { id: number }>(list: T[], s: Sort, byName: (a: T, b: T) => number): T[] {
   const dir = s.desc ? -1 : 1;
   if (s.by === 'random') return [...list].sort((a, b) => shuffle(a.id, s.seed) - shuffle(b.id, s.seed));
-  if (s.by === 'name') return [...list].sort((a, b) => dir * names.compare(name(a), name(b)) || a.id - b.id);
+  if (s.by === 'name') return [...list].sort((a, b) => dir * byName(a, b) || a.id - b.id);
   const k = s.by as keyof T;
-  return [...list].sort((a, b) => dir * ((a[k] as number) - (b[k] as number)) || names.compare(name(a), name(b)) || a.id - b.id);
+  return [...list].sort((a, b) => dir * ((a[k] as number) - (b[k] as number)) || byName(a, b) || a.id - b.id);
 }
 
 /* ---------- Views and filters ---------- */
 export type View =
-  | { t: 'videos' | 'images' | 'continue' | 'recent' | 'favorites' | 'folders' | 'stats' | 'settings' }
+  | { t: 'videos' | 'images' | 'continue' | 'recent' | 'favorites' | 'folders' | 'tags' | 'stats' | 'settings' }
   | { t: 'folder' | 'collection' | 'tag'; id: number };
 export const viewKey = (v: View) => ('id' in v ? `${v.t}:${v.id}` : v.t);
 
-export const NO_FILTER = { kind: 'all', played: 'all', length: 'all', quality: 'all', tag: 0, missing: false };
+export const NO_FILTER = { kind: 'all', look: 'all', played: 'all', length: 'all', quality: 'all', tags: [] as number[], not: [] as number[], missing: false };
 export type Filter = typeof NO_FILTER;
 
 export type Entry = { folder: Folder; row?: undefined } | { row: Row; folder?: undefined };
 
 export function entries(lib: Library, v: View, sort: Sort, f: Filter, search: string, deep: boolean): Entry[] {
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  // A word also finds tags that have it as a whole word ("hair" finds blue hair, "car" doesn't find scarf).
+  const meant = words.map((w) => new Set(lib.tags.filter((t) => t.n && t.name.toLowerCase().split(/[ ()]+/).includes(w)).map((t) => t.id)));
+  const has = (r: Row, ids: Set<number>) => { const t = tagsOf(lib, r.item); for (let i = 0; i < t.length; i++) if (ids.has(t[i])) return true; return false; };
+  const need = [...f.tags, ...(v.t === 'tag' ? [v.id] : [])].map((id) => new Set([id])), not = new Set(f.not);
   const browsing = v.t === 'folder' || v.t === 'folders';
   // Searching inside a folder looks through everything under it.
-  const flat = !browsing || deep || words.length > 0;
+  const flat = !browsing || deep || words.length > 0 || f.tags.length + f.not.length > 0;
   let rows: Row[];
   if (v.t === 'folder') {
     const inside = new Set<number>([v.id]);
@@ -115,7 +189,7 @@ export function entries(lib: Library, v: View, sort: Sort, f: Filter, search: st
     const set = v.t === 'collection' ? new Set(lib.inCollection.get(v.id)) : null;
     rows = lib.rows.filter((r) => r.main && (
       v.t === 'videos' ? r.video : v.t === 'images' ? !r.video : v.t === 'continue' ? r.resume > 5 && (!r.dur || r.resume < r.dur * 0.95)
-        : v.t === 'recent' ? r.played > 0 : v.t === 'favorites' ? r.fav : v.t === 'tag' ? !!lib.tagged.get(r.item)?.has(v.id) : !!set?.has(r.item)));
+        : v.t === 'recent' ? r.played > 0 : v.t === 'favorites' ? r.fav : v.t === 'tag' || !!set?.has(r.item)));
   }
   rows = rows.filter((r) => {
     if (r.missing !== f.missing) return false;
@@ -123,22 +197,27 @@ export function entries(lib: Library, v: View, sort: Sort, f: Filter, search: st
     if (f.played !== 'all' && (f.played === 'yes') !== r.plays > 0) return false;
     if (f.length !== 'all' && !(r.video && (f.length === 'short' ? r.dur < 300 : f.length === 'medium' ? r.dur >= 300 && r.dur < 1200 : r.dur >= 1200))) return false;
     if (f.quality !== 'all' && Math.min(r.w, r.h) < Number(f.quality)) return false;
-    if (f.tag && !lib.tagged.get(r.item)?.has(f.tag)) return false;
+    if (f.look !== 'all' && r.real !== (f.look === 'real')) return false;
+    if (need.length && !need.every((ids) => has(r, ids))) return false;
+    if (not.size && has(r, not)) return false;
     if (words.length) {
-      const text = `${r.title ?? ''} ${r.name} ${lib.folders.get(r.folder)?.path ?? ''}`.toLowerCase();
-      if (!words.every((w) => text.includes(w))) return false;
+      const text = (r.text ??= `${r.title ?? ''} ${r.name} ${lib.folders.get(r.folder)?.path ?? ''}`.toLowerCase());
+      if (!words.every((w, i) => text.includes(w) || (meant[i].size > 0 && has(r, meant[i])))) return false;
     }
     return true;
   });
-  const files = sorted(rows, v.t === 'recent' ? { by: 'played', desc: true, seed: 0 } : sort, label).map((row) => ({ row }) as Entry);
+  const files = sortedRows(rows, v.t === 'recent' ? { by: 'played', desc: true, seed: 0 } : sort).map((row) => ({ row }) as Entry);
   if (flat || f.missing) return files;
   const kids = v.t === 'folder' ? lib.folders.get(v.id)?.kids ?? [] : lib.top;
-  return [...sorted(kids, sort, (k) => k.name).map((folder) => ({ folder }) as Entry), ...files];
+  return [...sorted(kids, sort, (a, b) => names.compare(a.name, b.name)).map((folder) => ({ folder }) as Entry), ...files];
 }
 
 /** Pages of a gallery read in name order, however the grid is sorted. */
-export const inPageOrder = (lib: Library, rows: Row[]) =>
-  [...rows].sort((a, b) => names.compare(lib.folders.get(a.folder)?.path ?? '', lib.folders.get(b.folder)?.path ?? '') || names.compare(a.name, b.name));
+export function inPageOrder(lib: Library, rows: Row[]) {
+  const folders = [...new Set(rows.map((r) => r.folder))].sort((a, b) => names.compare(lib.folders.get(a)?.path ?? '', lib.folders.get(b)?.path ?? ''));
+  const at = new Map(folders.map((id, i) => [id, i]));
+  return place(place(rows, (r) => r.ord), (r) => at.get(r.folder)!);
+}
 
 /* ---------- Addresses and formatting ---------- */
 export const coverUrl = (lib: Library, r: Row) => (r.media & 1 ? `https://media.hizou.example/cover/${r.item}.jpg` : r.video ? null : fileUrl(lib, r));

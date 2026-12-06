@@ -3,12 +3,13 @@ import { listen } from '@tauri-apps/api/event';
 import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Browse, type Acts } from './Browse';
-import { entries, inPageOrder, loadLibrary, many, NO_FILTER, patch, SORTS, viewKey, type Filter, type Folder, type Library, type Row, type Sort, type SortKey, type View } from './model';
+import { entries, inPageOrder, loadLibrary, newCovers, loadTags, many, NO_FILTER, patch, retag, tagsOf, SORTS, viewKey, type Filter, type Folder, type Library, type Row, type Sort, type SortKey, type View } from './model';
 import { Details, Settings, Stats, Viewer, Welcome, type Update } from './Panels';
+import { Search, TagBox, TagsPage, taggerText, type TaggerNow } from './Tags';
 import { Button, cx, Dialog, Icon, IconButton, Menu, Pick, useSaved, type IconName, type MenuItem } from './ui';
 
 type Job = { what: string; done: number; total: number } | null;
-const NAV: Array<[View['t'], IconName, string]> = [['videos', 'film', 'Videos'], ['images', 'image', 'Images'], ['continue', 'resume', 'Continue watching'], ['recent', 'history', 'Recently played'], ['favorites', 'heart', 'Favorites']];
+const NAV: Array<[View['t'], IconName, string]> = [['videos', 'film', 'Videos'], ['images', 'image', 'Images'], ['continue', 'resume', 'Continue watching'], ['recent', 'history', 'Recently played'], ['favorites', 'heart', 'Favorites'], ['tags', 'tag', 'Tags']];
 
 function Tree({ f, depth, view, go, openIds, toggle }: { f: Folder; depth: number; view: View; go: (v: View) => void; openIds: Set<number>; toggle: (id: number) => void }) {
   const on = view.t === 'folder' && view.id === f.id, isOpen = openIds.has(f.id);
@@ -29,6 +30,9 @@ export default function App() {
   const [job, setJob] = useState<Job>(null);
   const [toast, setToast] = useState('');
   const [update, setUpdate] = useState<Update | null>(null);
+  const [tagger, setTagger] = useState<TaggerNow>({ phase: '', done: 0, total: 0, error: null });
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [tagText, setTagText] = useState(['', '']);
   const [past, setPast] = useState<View[]>([]);
   const [view, setView] = useSaved<View>('view', { t: 'videos' });
   const [sort, setSort] = useSaved<Sort>('sort', { by: 'added', desc: true, seed: 1 });
@@ -50,16 +54,25 @@ export default function App() {
   const timer = useRef(0);
 
   const say = useCallback((t: unknown) => { setToast(String(t)); clearTimeout(timer.current); timer.current = window.setTimeout(() => setToast(''), 5000); }, []);
-  const reload = useCallback(() => loadLibrary().then(setLib, say), []);
+  // Tags follow a moment after the files, so a big library is on screen right away.
+  const tagged = useRef(0);
+  const freshTags = useCallback(() => { tagged.current = Date.now(); return loadTags().then((t) => setLib((l) => l && { ...l, ...t }), say); }, []);
+  const reload = useCallback(async () => {
+    try {
+      const l = await loadLibrary();
+      setLib((old) => (old && old.locked === l.locked ? { ...l, tags: old.tags, tagById: old.tagById, at: old.at, ids: old.ids, edits: old.edits } : l));
+      freshTags();
+    } catch (e) { say(e); }
+  }, []);
   useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
 
   /** Checks the folders, then fills in covers and previews. */
   const scan = useCallback(async (loud: boolean) => {
     try {
-      const s = await invoke<{ added: number; moved: number; missing: number; back: number; offline: string[] }>('scan');
+      const s = await invoke<{ added: number; moved: number; missing: number; back: number; changed: number; offline: string[] }>('scan');
       const news = [s.added && `${many(s.added, 'new file')}`, s.moved && `${s.moved} moved`, s.back && `${s.back} back`, s.missing && `${s.missing} missing`, s.offline.length && `${many(s.offline.length, 'folder')} not connected`].filter(Boolean).join(', ');
       if (news || loud) say(news ? `Library checked: ${news}.` : 'Library checked. Nothing has changed.');
-      await reload();
+      if (loud || s.added || s.moved || s.missing || s.back || s.changed) await reload();
       if (await invoke<number>('make_media')) await reload();
     } catch (e) { say(e); }
   }, []);
@@ -68,9 +81,12 @@ export default function App() {
     const off = [
       listen<Job>('job', (e) => setJob(e.payload)),
       listen<any[][]>('rows', (e) => setLib((l) => l && patch(l, e.payload))),
+      listen<number[][]>('covers', (e) => newCovers(e.payload)),
       listen<Update>('update', (e) => setUpdate(e.payload)),
+      listen<TaggerNow>('tagger', (e) => { setTagger(e.payload); if (e.payload.phase === 'tagging' && e.payload.done && Date.now() - tagged.current > 60000) freshTags(); }),
+      listen('tags', reload),
       listen<string>('notice', (e) => say(e.payload)),
-      listen('locked', () => { setViewer(null); setDetail(null); setMenu(null); setSearch(''); setPast([]); setView({ t: 'videos' }); reload(); }),
+      listen('locked', () => { setViewer(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setPast([]); setView({ t: 'videos' }); reload(); }),
     ];
     invoke<Update>('update_status').then(setUpdate, say);
     (async () => {
@@ -88,16 +104,17 @@ export default function App() {
   const go = (v: View) => {
     if (viewKey(v) === viewKey(view)) return;
     setPast([...past.slice(-50), view]);
-    setView(v); setFocus(-1); setSearch('');
+    setView(v); setFocus(-1); setSearch(''); setPicked(new Set());
   };
   const back = () => {
     if (!past.length) return;
-    setView(past[past.length - 1]); setPast(past.slice(0, -1)); setFocus(-1); setSearch('');
+    setView(past[past.length - 1]); setPast(past.slice(0, -1)); setFocus(-1); setSearch(''); setPicked(new Set());
   };
   const pickSort = (by: SortKey) => setSort({ by, desc: sort.by === by ? !sort.desc : by !== 'name', seed: Date.now() % 1e9 });
 
-  const typed = useDeferredValue(search);
-  const list = useMemo(() => (lib && view.t !== 'stats' && view.t !== 'settings' ? entries(lib, view, sort, filter, typed, deep) : []), [lib, view, sort, filter, typed, deep]);
+  // A leading minus is for leaving a tag out, not for names.
+  const typed = useDeferredValue(search.startsWith('-') ? '' : search);
+  const list = useMemo(() => (lib && view.t !== 'stats' && view.t !== 'settings' && view.t !== 'tags' ? entries(lib, view, sort, filter, typed, deep) : []), [lib, view, sort, filter, typed, deep]);
   const byId = useMemo(() => new Map(lib?.rows.map((r) => [r.id, r])), [lib]);
 
   const openRow = (r: Row, from?: number) => {
@@ -115,7 +132,28 @@ export default function App() {
     open: (i) => { const e = list[i]; if (!e) return; if (e.folder) go({ t: 'folder', id: e.folder.id }); else { setFocus(i); openRow(e.row); } },
     info: (i) => { const r = list[i]?.row; if (r) { setFocus(i); setDetail(detail === r.id ? null : r.id); } },
     menu: (i, x, y) => { setFocus(i); setMenu({ i, x, y }); },
+    pick: (i, range) => {
+      const next = new Set(picked), id = list[i]?.row?.id;
+      if (id == null) return;
+      if (range && focus >= 0) for (let k = Math.min(i, focus); k <= Math.max(i, focus); k++) { const r = list[k]?.row; if (r) next.add(r.id); }
+      else if (!next.delete(id)) next.add(id);
+      setPicked(next); setFocus(i);
+    },
   };
+  const tagItems = async (items: number[], name: string, on: boolean) => {
+    try {
+      const id = await invoke<number>('tag_items', { items, name, on });
+      if (lib?.tagById.get(id)?.blocked === false) setLib((l) => l && retag(l, items, id, on)); else await freshTags();
+    } catch (e) { say(e); }
+  };
+  const pickedItems = useMemo(() => [...new Set([...picked].flatMap((id) => byId.get(id)?.item ?? []))], [picked, byId]);
+  const pickedTags = useMemo(() => {
+    if (!lib || !pickedItems.length) return [];
+    const n = new Map<number, number>();
+    for (const i of pickedItems) for (const t of Array.from(tagsOf(lib, i))) n.set(t, (n.get(t) ?? 0) + 1);
+    return [...n].flatMap(([id, count]) => { const t = lib.tagById.get(id); return t ? [{ ...t, n: count }] : []; });
+  }, [lib, pickedItems]);
+  const tagPicked = (name: string, on: boolean) => { setTagText(['', '']); tagItems(pickedItems, name, on).then(() => say(`${on ? 'Added' : 'Removed'} ${name} ${on ? 'to' : 'from'} ${many(pickedItems.length, 'file')}.`)); };
   const menuItems = (i: number): MenuItem[] => {
     const e = list[i];
     if (!e) return [];
@@ -128,6 +166,7 @@ export default function App() {
       { icon: 'info', label: 'Details', keys: 'I', run: () => setDetail(r.id) },
       { icon: r.fav ? 'heart-on' : 'heart', label: r.fav ? 'Remove from favorites' : 'Add to favorites', run: () => invoke('set_favorite', { item: r.item, on: !r.fav }).catch(say) },
       { icon: 'plus', label: 'Add one to the O-count', run: () => invoke('count_o', { item: r.item, up: true }).catch(say) },
+      { icon: 'check', label: picked.has(r.id) ? 'Unselect' : 'Select', keys: 'Ctrl+click', run: () => acts.pick(i, false) },
       '-',
       { icon: 'folder', label: 'Go to its folder', run: () => go({ t: 'folder', id: r.folder }) },
       { icon: 'external', label: 'Show in File Explorer', run: () => invoke('show_in_folder', { file: r.id }).catch(say) },
@@ -135,10 +174,11 @@ export default function App() {
   };
 
   const addFolder = async () => {
-    const path = await pickFolder({ directory: true, title: 'Add a folder to Hizou' });
-    if (typeof path !== 'string') return;
-    // The page reloads so the new folder's pictures can be shown; the scan starts from there.
-    try { await invoke('add_root', { path }); await invoke('remap'); } catch (e) { say(e); }
+    const paths = await pickFolder({ directory: true, multiple: true, title: 'Add folders to Hizou' });
+    let added = 0;
+    for (const path of paths ?? []) await invoke('add_root', { path }).then(() => added++, say);
+    // The page reloads so the new folders' pictures can be shown; looking through them starts from there.
+    if (added) invoke('remap').catch(say);
   };
   const afterImport = async () => { await invoke('remap'); };
 
@@ -146,11 +186,12 @@ export default function App() {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'F9') { e.preventDefault(); invoke('hide'); }
       else if (e.ctrlKey && e.key === 'f') { e.preventDefault(); find.current?.select(); }
+      else if (e.ctrlKey && e.key === 'a' && list.length && !(e.target as HTMLElement).closest('input,textarea,.hz-cover') && !viewer) { e.preventDefault(); setPicked(new Set(list.flatMap((x) => x.row?.id ?? []))); }
       else if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); back(); }
       else if (['F5', 'F3', 'F7'].includes(e.key) || (e.ctrlKey && ['r', 'p', 'g', 'j', 'u'].includes(e.key))) e.preventDefault(); // browser keys
       else if (!(e.target as HTMLElement).closest('input,select,textarea,.hz-cover') && !viewer && !menu) {
         if (e.key === 'Backspace') back();
-        if (e.key === 'Escape') setDetail(null);
+        if (e.key === 'Escape') { if (picked.size) setPicked(new Set()); else setDetail(null); }
       }
     };
     const mouse = (e: MouseEvent) => { if (e.button === 3) { e.preventDefault(); if (!viewer) back(); } };
@@ -165,26 +206,27 @@ export default function App() {
   const trail: Folder[] = [];
   for (let f = folder; f; f = f.parent == null ? undefined : lib.folders.get(f.parent)) trail.unshift(f);
   const title = NAV.find((n) => n[0] === view.t)?.[2] ?? (view.t === 'stats' ? 'Stats' : view.t === 'settings' ? 'Settings' : view.t === 'collection' ? lib.collections.find((c) => c.id === view.id)?.name : view.t === 'tag' ? lib.tags.find((t) => t.id === view.id)?.name : '');
-  const browsing = view.t !== 'stats' && view.t !== 'settings';
+  const browsing = view.t !== 'stats' && view.t !== 'settings' && view.t !== 'tags';
   const inFolders = view.t === 'folder' || view.t === 'folders';
   const filtering = JSON.stringify(filter) !== JSON.stringify(NO_FILTER);
   const files = list.filter((e) => e.row).length;
   const shown = detail != null ? byId.get(detail) : undefined;
-  const usedTags = lib.tags.filter((t) => [...lib.tagged.values()].some((s) => s.has(t.id)));
+  const pinned = lib.tags.filter((t) => t.fav && t.n > 0);
 
   return (
     <div className="hz-app">
       <nav className="hz-side">
         <div className="hz-side-scroll">
           {NAV.map(([t, icon, name]) => <button key={t} type="button" className={cx('hz-nav', view.t === t && 'on')} onClick={() => go({ t } as View)}><Icon name={icon} /><span>{name}</span></button>)}
-          <button type="button" className={cx('hz-nav hz-head', view.t === 'folders' && 'on')} onClick={() => go({ t: 'folders' })}><Icon name="folder" /><span>Folders</span></button>
+          {pinned.map((t) => <button key={t.id} type="button" className={cx('hz-nav hz-pinned', view.t === 'tag' && view.id === t.id && 'on')} onClick={() => go({ t: 'tag', id: t.id })}><span>{t.name}</span><em>{t.n.toLocaleString()}</em></button>)}
+          <div className="hz-head"><button type="button" className={cx('hz-nav', view.t === 'folders' && 'on')} onClick={() => go({ t: 'folders' })}><Icon name="folder" /><span>Folders</span></button>
+            <IconButton icon="plus" label="Add folders" onClick={addFolder} /></div>
           {lib.top.map((f) => <Tree key={f.id} f={f} depth={0} view={view} go={go} openIds={new Set(tree)} toggle={(id) => setTree(tree.includes(id) ? tree.filter((x) => x !== id) : [...tree, id])} />)}
           {lib.collections.length > 0 && <div className="hz-label">Collections</div>}
           {lib.collections.map((c) => <button key={c.id} type="button" className={cx('hz-nav', view.t === 'collection' && view.id === c.id && 'on')} onClick={() => go({ t: 'collection', id: c.id })}><Icon name="stack" /><span>{c.name}</span></button>)}
-          {usedTags.length > 0 && <div className="hz-label">Tags</div>}
-          {usedTags.map((t) => <button key={t.id} type="button" className={cx('hz-nav', view.t === 'tag' && view.id === t.id && 'on')} onClick={() => go({ t: 'tag', id: t.id })}><Icon name="tag" /><span>{t.name}</span></button>)}
         </div>
         {job && <div className="hz-job"><span>{job.what}{job.total > 0 && ` ${job.done.toLocaleString()} / ${job.total.toLocaleString()}`}</span><i style={{ width: job.total ? `${(job.done / job.total) * 100}%` : '100%' }} /></div>}
+        {tagger.phase && <button type="button" className="hz-job" onClick={() => go({ t: 'tags' })}><span>{taggerText(tagger)}</span><i style={{ width: `${(tagger.done / Math.max(1, tagger.total)) * 100}%` }} /></button>}
         <div className="hz-foot">
           {update?.ready && <button type="button" className="hz-nav hz-update" title="Hizou closes, updates and opens again" onClick={() => invoke('install_update').catch(say)}><Icon name="downward" /><span>Update to {update.ready}</span></button>}
           <button type="button" className={cx('hz-nav', view.t === 'stats' && 'on')} onClick={() => go({ t: 'stats' })}><Icon name="chart" /><span>Stats</span></button>
@@ -197,7 +239,7 @@ export default function App() {
           <IconButton icon="back" label="Back" disabled={!past.length} onClick={back} />
           <div className="hz-trail">{inFolders ? <><button type="button" onClick={() => go({ t: 'folders' })}>Folders</button>{trail.map((f) => <React.Fragment key={f.id}><Icon name="next" size={12} /><button type="button" onClick={() => go({ t: 'folder', id: f.id })}>{f.name}</button></React.Fragment>)}</> : <b>{title}</b>}
             {browsing && <span className="hz-n">{[list.length > files && many(list.length - files, 'folder'), (files > 0 || list.length === 0) && many(files, 'file')].filter(Boolean).join(', ')}</span>}</div>
-          {browsing && <label className="hz-search"><Icon name="search" size={16} /><input ref={find} value={search} placeholder={folder ? `Search in ${folder.name}` : 'Search'} aria-label="Search" onChange={(e) => { setSearch(e.target.value); setFocus(-1); }} onKeyDown={(e) => { if (e.key === 'Escape') { setSearch(''); e.currentTarget.blur(); } }} /></label>}
+          {browsing && <Search {...{ lib, filter }} setFilter={(f) => { setFilter(f); setFocus(-1); }} text={search} setText={(t) => { setSearch(t); setFocus(-1); }} where={folder?.name} inputRef={find} />}
         </header>
         {browsing && <div className="hz-tools">
           {view.t !== 'recent' && <><Pick label="Sort by" value={sort.by} options={SORTS} onChange={(by) => setSort({ by, desc: by !== 'name', seed: Date.now() % 1e9 })} />
@@ -214,24 +256,28 @@ export default function App() {
           <Pick label="Played" value={filter.played} options={{ all: 'Any', yes: 'Played', no: 'Never played' }} onChange={(played) => setFilter({ ...filter, played })} />
           <Pick label="Length" value={filter.length} options={{ all: 'Any', short: 'Under 5 min', medium: '5 to 20 min', long: 'Over 20 min' }} onChange={(length) => setFilter({ ...filter, length })} />
           <Pick label="Quality" value={filter.quality} options={{ all: 'Any', 720: '720p and up', 1080: '1080p and up', 2160: '4K' }} onChange={(quality) => setFilter({ ...filter, quality: String(quality) })} />
-          {usedTags.length > 0 && <Pick label="Tag" value={String(filter.tag)} options={{ 0: 'Any', ...Object.fromEntries(usedTags.map((t) => [t.id, t.name])) } as Record<string, string>} onChange={(t) => setFilter({ ...filter, tag: Number(t) })} />}
+          <Pick label="Look" value={filter.look} options={{ all: 'Any', art: 'Drawn', real: 'Real' }} onChange={(look) => setFilter({ ...filter, look })} />
           <label className="hz-check"><input type="checkbox" checked={filter.missing} onChange={(e) => setFilter({ ...filter, missing: e.target.checked })} />Missing files</label>
           {filtering && <Button variant="ghost" onClick={() => setFilter(NO_FILTER)}>Clear</Button>}
         </div>}
         <div className="hz-body">
-          {view.t === 'stats' ? <Stats lib={lib} say={say} open={(r) => setDetail(r.id)} />
+          {view.t === 'tags' ? <TagsPage {...{ lib, say }} now={tagger} refresh={freshTags} go={(id) => go({ t: 'tag', id })} /> : view.t === 'stats' ? <Stats lib={lib} say={say} open={(r) => setDetail(r.id)} />
             : view.t === 'settings' ? <Settings {...{ lib, theme, setTheme, addFolder, reload, say, update, setUpdate }} busy={!!job} scan={() => scan(true)} after={afterImport} />
-              : list.length ? <Browse {...{ lib, list, size, mode, sort, acts, focus, setFocus }} place={viewKey(view)} onSort={pickSort} />
+              : list.length ? <Browse {...{ lib, list, size, mode, sort, acts, focus, setFocus, picked }} place={viewKey(view)} onSort={pickSort} />
                 : <div className="hz-none"><p>{typed || filtering ? 'Nothing matches.' : view.t === 'favorites' ? 'Nothing here yet. Right-click a video or image to add it.' : 'Nothing here yet.'}</p></div>}
-          {shown && <Details lib={lib} row={shown} reload={reload} say={say} onClose={() => setDetail(null)} play={(from) => openRow(shown, from)} />}
+          {shown && <Details lib={lib} row={shown} tagItems={tagItems} go={(id) => go({ t: 'tag', id })} say={say} onClose={() => setDetail(null)} play={(from) => openRow(shown, from)} />}
         </div>
+        {browsing && picked.size > 0 && <div className="hz-picked"><b>{picked.size.toLocaleString()} selected</b>
+          <TagBox className="hz-input" up fresh list={lib.tags} value={tagText[0]} onChange={(t) => setTagText([t, ''])} label="Add a tag to the selected files" placeholder="Add a tag" onPick={(n) => tagPicked(n, true)} />
+          <TagBox className="hz-input" up list={pickedTags} value={tagText[1]} onChange={(t) => setTagText(['', t])} label="Remove a tag from the selected files" placeholder="Remove a tag" onPick={(n) => tagPicked(n, false)} />
+          <span className="hz-gap" /><Button variant="ghost" onClick={() => setPicked(new Set())}>Done</Button></div>}
       </main>
       {menu && <Menu x={menu.x} y={menu.y} items={menuItems(menu.i)} onDone={() => setMenu(null)} />}
       {viewer && <Viewer lib={lib} {...viewer} say={say} onClose={(r) => { setViewer(null); setFocus(list.findIndex((e) => e.row?.id === r.id)); }} />}
       {asking && <Dialog title="Unlock private folders" onClose={() => { setAsking(false); setWrong(''); }}>
         <form onSubmit={(e) => { e.preventDefault(); const pin = String(new FormData(e.currentTarget).get('pin')); invoke('unlock', { pin }).then(() => { setAsking(false); setWrong(''); reload(); }, (x) => setWrong(String(x))); }}>
           <input className="hz-input" name="pin" type="password" autoFocus aria-label="PIN" placeholder="PIN" />{wrong && <p role="alert" className="hz-wrong">{wrong}</p>}<div className="hz-row"><Button variant="primary" type="submit">Unlock</Button></div></form></Dialog>}
-      {toast && <div className="hz-toast" role="status">{toast}</div>}
+      {toast && <div className={cx('hz-toast', picked.size > 0 && 'hz-toast-up')} role="status">{toast}</div>}
     </div>
   );
 }

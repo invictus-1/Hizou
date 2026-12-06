@@ -11,24 +11,25 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-type Res<T> = Result<T, String>;
+pub type Res<T> = Result<T, String>;
 
 const ROW: &str = "select f.id,f.item_id,i.kind,f.main,f.folder_id,f.name,i.title,f.size,f.mtime,coalesce(f.btime,f.mtime),f.added,f.missing,f.w,f.h,f.dur,
-  coalesce(p.n,0),p.last,coalesce(o.n,0),i.favorite,i.resume,i.watched,i.media
+  coalesce(p.n,0),p.last,coalesce(o.n,0),i.favorite,i.resume,i.watched,i.media,a.real
   from files f join items i on i.id=f.item_id join folders d on d.id=f.folder_id join roots r on r.id=d.root_id
   left join (select item_id,count(*) n,max(at) last from plays group by item_id) p on p.item_id=i.id
-  left join (select item_id,count(*) n from os group by item_id) o on o.item_id=i.id";
+  left join (select item_id,count(*) n from os group by item_id) o on o.item_id=i.id
+  left join auto.found a on a.item_id=i.id";
 
 /// The order here is the order `rowOf` in src/api.ts reads them in.
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     let int = |i| r.get::<_, Option<i64>>(i);
     Ok(json!([
         int(0)?, int(1)?, int(2)?, int(3)?, int(4)?, r.get::<_, String>(5)?, r.get::<_, Option<String>>(6)?, int(7)?, int(8)?, int(9)?, int(10)?, int(11)?,
-        int(12)?, int(13)?, r.get::<_, Option<f64>>(14)?, int(15)?, int(16)?, int(17)?, int(18)?, r.get::<_, f64>(19)?, r.get::<_, f64>(20)?, int(21)?
+        int(12)?, int(13)?, r.get::<_, Option<f64>>(14)?, int(15)?, int(16)?, int(17)?, int(18)?, r.get::<_, f64>(19)?, r.get::<_, f64>(20)?, int(21)?, int(22)?
     ]))
 }
 
-fn list(db: &Connection, sql: &str, args: impl rusqlite::Params, f: impl FnMut(&rusqlite::Row) -> rusqlite::Result<Value>) -> Res<Vec<Value>> {
+pub fn list(db: &Connection, sql: &str, args: impl rusqlite::Params, f: impl FnMut(&rusqlite::Row) -> rusqlite::Result<Value>) -> Res<Vec<Value>> {
     let mut st = db.prepare(sql).map_err(err)?;
     let rows = st.query_map(args, f).map_err(err)?;
     rows.collect::<Result<_, _>>().map_err(err)
@@ -39,12 +40,33 @@ pub fn open(lib: &Lib) -> bool {
 }
 
 /// `item_id in (...)` for items that may be shown right now.
-fn visible(lib: &Lib) -> &'static str {
+pub fn visible(lib: &Lib) -> &'static str {
     if open(lib) {
         "(select id from items)"
     } else {
         "(select f.item_id from files f join folders d on d.id=f.folder_id join roots r on r.id=d.root_id group by f.item_id having max(r.private)=0)"
     }
+}
+
+/// Adds each row's place when sorted by name, so the UI never has to compare 200,000 names.
+fn in_order(mut rows: Vec<Value>) -> Vec<Value> {
+    use rayon::prelude::*;
+    let mut names: Vec<(Vec<u16>, usize)> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let file = r[5].as_str().unwrap_or("");
+            let name = r[6].as_str().unwrap_or_else(|| file.rsplit_once('.').map_or(file, |x| x.0));
+            (name.encode_utf16().chain([0]).collect(), i)
+        })
+        .collect();
+    names.par_sort_by(|a, b| crate::win::explorer_order(&a.0, &b.0).then(a.1.cmp(&b.1)));
+    for (at, (_, i)) in names.iter().enumerate() {
+        if let Some(r) = rows[*i].as_array_mut() {
+            r.push(at.into());
+        }
+    }
+    rows
 }
 
 #[tauri::command(async)]
@@ -58,17 +80,13 @@ pub fn library(lib: State<Lib>) -> Res<tauri::ipc::Response> {
         "locked": !all,
         "hasPin": has_pin,
         "stashDir": stash,
-        "roots": list(&db, "select id,path,private,videos,images from roots where ?1 or private=0 order by path", [all], |r| {
+        "roots": list(&db, "select id,path,private,videos,images from roots where (?1 or private=0) and (videos or images) order by path", [all], |r| {
             Ok(json!({ "id": r.get::<_, i64>(0)?, "path": r.get::<_, String>(1)?, "private": r.get::<_, bool>(2)?, "videos": r.get::<_, bool>(3)?, "images": r.get::<_, bool>(4)? }))
         })?,
-        "folders": list(&db, "select d.id,d.root_id,d.parent_id,d.name,d.path from folders d join roots r on r.id=d.root_id where ?1 or r.private=0", [all], |r| {
+        "folders": list(&db, "select d.id,d.root_id,d.parent_id,d.name,d.path from folders d join roots r on r.id=d.root_id where (?1 or r.private=0) and (r.videos or r.images)", [all], |r| {
             Ok(json!([r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, Option<i64>>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?]))
         })?,
-        "rows": list(&db, &format!("{ROW} where (?1 or r.private=0) and f.item_id in {see}"), [all], row)?,
-        "tags": list(&db, &format!("select t.id,t.name,(select count(*) from item_tags it where it.tag_id=t.id and it.item_id in {see}) n from tags t where ?1 or n>0 order by t.name"), [all], |r| {
-            Ok(json!({ "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)? }))
-        })?,
-        "itemTags": list(&db, &format!("select item_id,tag_id from item_tags where item_id in {see}"), [], |r| Ok(json!([r.get::<_, i64>(0)?, r.get::<_, i64>(1)?])))?,
+        "rows": in_order(list(&db, &format!("{ROW} where (?1 or r.private=0) and (r.videos or r.images) and f.item_id in {see}"), [all], row)?),
         "collections": list(&db, &format!("select c.id,c.name from collections c where exists(select 1 from collection_items ci where ci.collection_id=c.id and ci.item_id in {see}) order by c.name"), [], |r| {
             Ok(json!({ "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)? }))
         })?,
@@ -109,6 +127,7 @@ pub fn details(lib: State<Lib>, file: i64) -> Res<Value> {
             Ok(json!({ "id": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "at": r.get::<_, f64>(2)? }))
         })?,
         "urls": list(&db, "select url from urls where item_id=?1 order by pos", [item], |r| Ok(json!(r.get::<_, String>(0)?)))?,
+        "tags": crate::tags::of_item(&db, item, db.query_row("select dur from files where id=?1", [file], |r| r.get(0)).map_err(err)?)?,
         "copies": list(&db, "select d.path||'\\'||f.name from files f join folders d on d.id=f.folder_id where f.item_id=?1 and f.id<>?2", [item, file], |r| Ok(json!(r.get::<_, String>(0)?)))?,
         "info": db.query_row("select f.vcodec,f.acodec,f.fps,f.bitrate,i.details,i.date from files f join items i on i.id=f.item_id where f.id=?1", [file], |r| {
             Ok(json!({ "vcodec": r.get::<_, Option<String>>(0)?, "acodec": r.get::<_, Option<String>>(1)?, "fps": r.get::<_, Option<f64>>(2)?,
@@ -151,23 +170,6 @@ pub fn set_title(app: AppHandle, lib: State<Lib>, item: i64, title: String) -> R
     Ok(())
 }
 
-/// Adds (creating it if needed) or removes a tag. Returns the tag's id.
-#[tauri::command(async)]
-pub fn tag_item(lib: State<Lib>, item: i64, name: String, on: bool) -> Res<i64> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err("A tag needs a name.".into());
-    }
-    let db = lib.db();
-    if on {
-        db.execute("insert into tags(name) values(?1) on conflict(name) do nothing", [name]).map_err(err)?;
-    }
-    let tag: i64 = db.query_row("select id from tags where name=?1", [name], |r| r.get(0)).map_err(err)?;
-    let sql = if on { "insert or ignore into item_tags values(?1,?2)" } else { "delete from item_tags where item_id=?1 and tag_id=?2" };
-    db.execute(sql, [item, tag]).map_err(err)?;
-    Ok(tag)
-}
-
 #[tauri::command(async)]
 pub fn stats(lib: State<Lib>) -> Res<Value> {
     let see = visible(&lib);
@@ -180,25 +182,65 @@ pub fn stats(lib: State<Lib>) -> Res<Value> {
     Ok(json!({ "plays": month("plays")?, "os": month("os")? }))
 }
 
-#[tauri::command(async)]
-pub fn add_root(lib: State<Lib>, path: String) -> Res<()> {
-    let path = if path.len() > 3 { path.trim_end_matches('\\').to_string() } else { path };
-    if !Path::new(&path).is_dir() {
+/// Adds a folder and everything in it. One that holds folders already in the library takes them over,
+/// history and all. One that was taken out earlier comes back as it was.
+fn add(db: &mut Connection, path: &str) -> Res<()> {
+    let path = if path.len() > 3 { path.trim_end_matches('\\') } else { path };
+    if !Path::new(path).is_dir() {
         return Err("That folder can't be opened.".into());
     }
-    let db = lib.db();
-    let mut st = db.prepare("select path from roots").map_err(err)?;
-    let others: Vec<String> = st.query_map([], |r| r.get(0)).map_err(err)?.flatten().collect();
-    if let Some(o) = others.iter().find(|o| within(&path, o) || within(o, &path)) {
-        return Err(format!("That overlaps a folder already in your library: {o}"));
+    let tx = db.transaction().map_err(err)?;
+    let others: Vec<(i64, String, bool, bool)> = {
+        let mut st = tx.prepare("select id,path,private,videos or images from roots").map_err(err)?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)?
+    };
+    if let Some((id, p, _, on)) = others.iter().find(|o| within(path, &o.1)) {
+        if *on {
+            return Err(format!("{path} is already in your library."));
+        }
+        if within(p, path) {
+            tx.execute("update roots set videos=1,images=1 where id=?1", [id]).map_err(err)?;
+            return tx.commit().map_err(err);
+        }
+        return Err(format!("That's inside {p}, which you removed from Hizou. Add that folder back instead."));
     }
-    db.execute("insert into roots(path) values(?1)", [path]).map(|_| ()).map_err(err)
+    let inside: Vec<_> = others.iter().filter(|o| within(&o.1, path)).collect();
+    if let Some(o) = inside.iter().find(|o| o.2) {
+        return Err(format!("It holds a private folder, {}. Untick Private for that one first.", o.1));
+    }
+    tx.execute("insert into roots(path) values(?1)", [path]).map_err(err)?;
+    let root = tx.last_insert_rowid();
+    for (id, p, ..) in inside {
+        tx.execute("update folders set root_id=?2 where root_id=?1", [*id, root]).map_err(err)?;
+        if let Some(up) = Path::new(p).parent() {
+            let up = crate::db::ensure_folder(&tx, root, path, &up.to_string_lossy()).map_err(err)?;
+            tx.execute("update folders set parent_id=?2 where path=?1", params![p, up]).map_err(err)?;
+        }
+        tx.execute("delete from roots where id=?1", [id]).map_err(err)?;
+    }
+    tx.commit().map_err(err)
+}
+
+#[tauri::command(async)]
+pub fn add_root(lib: State<Lib>, path: String) -> Res<()> {
+    add(&mut lib.db(), &path)
+}
+
+/// Takes a folder out of Hizou. The files stay where they are, and the history waits here in case
+/// it's added again.
+#[tauri::command(async)]
+pub fn remove_root(lib: State<Lib>, id: i64) -> Res<()> {
+    lib.db().execute("update roots set videos=0,images=0 where id=?1", [id]).map(|_| ()).map_err(err)
 }
 
 #[tauri::command(async)]
 pub fn set_root(lib: State<Lib>, id: i64, private: bool, videos: bool, images: bool) -> Res<()> {
     if private && lib.meta("pin").is_none() {
         return Err("Set a PIN first, then make folders private.".into());
+    }
+    if !videos && !images {
+        return Err("To take this folder out of Hizou, click Remove.".into());
     }
     lib.db().execute("update roots set private=?2,videos=?3,images=?4 where id=?1", params![id, private, videos, images]).map(|_| ()).map_err(err)
 }
@@ -268,4 +310,39 @@ pub fn guess_stash(lib: State<Lib>) -> Option<String> {
 
 pub fn is_empty(lib: &Lib) -> bool {
     lib.db().query_row("select 1 from roots limit 1", [], |_| Ok(())).optional().ok().flatten().is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bigger_folder_takes_over_the_ones_inside() {
+        let base = std::env::temp_dir().join(format!("hizou-roots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (data, all) = (base.join("data"), base.join("pics"));
+        let deep = all.join("art").join("new");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("a.png"), b"x").unwrap();
+        std::fs::write(all.join("b.png"), b"y").unwrap();
+        let lib = Lib::open(&data).unwrap();
+        let put = |p: &Path| add(&mut lib.db(), &p.to_string_lossy());
+        let scan = || crate::scan::run(&lib, &|_, _, _| {}).unwrap();
+        let q = |sql: &str| lib.db().query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        put(&all.join("art")).unwrap();
+        assert_eq!(scan().added, 1);
+        assert!(put(&deep).is_err());
+        put(&all).unwrap();
+        let s = scan();
+        assert_eq!((s.added, s.missing, s.moved), (1, 0, 0));
+        assert_eq!((q("select count(*) from roots"), q("select count(*) from folders where parent_id is null"), q("select count(*) from files")), (1, 1, 2));
+        // taken out, and back in with everything as it was
+        lib.db().execute("update roots set videos=0,images=0", []).unwrap();
+        assert_eq!(scan(), Default::default());
+        put(&all).unwrap();
+        assert_eq!(scan(), Default::default());
+        assert_eq!(q("select count(*) from files where missing=0"), 2);
+        drop(lib);
+        let _ = std::fs::remove_dir_all(base);
+    }
 }

@@ -153,6 +153,11 @@ impl Player {
         self.now.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Is a video open?
+    pub fn playing(&self) -> bool {
+        self.now().file != 0
+    }
+
     /// Plays `queue[at]`, from `from` seconds or else where it was left. Call on the main thread.
     pub fn open(&self, app: &AppHandle, queue: Vec<i64>, at: usize, from: Option<f64>) -> Result<(), String> {
         self.leave(app);
@@ -263,6 +268,9 @@ impl Player {
                     let _ = w.set_fullscreen(false);
                 }
                 let _ = w.set_focus();
+                // That does nothing for the keyboard when the window is in front already.
+                win::focus_window(p.parent);
+                let _ = AsRef::<tauri::Webview>::as_ref(&w).set_focus();
             }
             let _ = a.emit("player-closed", ());
         });

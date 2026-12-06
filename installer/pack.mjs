@@ -11,6 +11,12 @@ const files = [
   ['Hizou.exe', read('src-tauri/target/release/hizou.exe')],
   ['libmpv-2.dll', read('vendor/mpv/libmpv-2.dll')],
   ['player/player.lua', read('src-tauri/player/player.lua')],
+  // what the tagger runs on
+  ['onnxruntime.dll', read('vendor/ort/onnxruntime.dll')],
+  ['DirectML.dll', read('vendor/ort/DirectML.dll')],
+  ['licenses/onnxruntime.txt', read('vendor/ort/LICENSE')],
+  ['licenses/onnxruntime-third-party.txt', read('vendor/ort/ThirdPartyNotices.txt')],
+  ['licenses/DirectML.txt', read('vendor/ort/LICENSE.txt')],
 ];
 const setup = read('src-tauri/target/release/hizou-setup.exe');
 const list = Buffer.from(JSON.stringify(files.map(([name, data]) => ({ name, size: data.length, sha256: createHash('sha256').update(data).digest('hex') }))));

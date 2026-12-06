@@ -310,8 +310,12 @@ fn do_uninstall(app: &AppHandle) -> Result<(), String> {
     }
     emit(1);
     fs::remove_file(&exe).or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(err("Couldn't remove Hizou"))?;
-    let _ = fs::remove_file(dir.join("libmpv-2.dll"));
-    let _ = fs::remove_dir_all(dir.join("player"));
+    for f in ["libmpv-2.dll", "onnxruntime.dll", "DirectML.dll"] {
+        let _ = fs::remove_file(dir.join(f));
+    }
+    for d in ["player", "licenses"] {
+        let _ = fs::remove_dir_all(dir.join(d));
+    }
     emit(2);
     let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(UNINSTALL_KEY);
     // This exe may be running from the install folder: remove the folder after we exit.

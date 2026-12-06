@@ -1,5 +1,6 @@
 //! Hizou (秘蔵): a fast, private library for your videos and images.
 
+mod ai;
 mod db;
 mod folderhost;
 mod import;
@@ -8,6 +9,8 @@ mod media;
 mod mpv;
 mod player;
 mod scan;
+mod tagger;
+mod tags;
 mod thumbs;
 mod update;
 mod win;
@@ -41,6 +44,10 @@ fn job<T>(app: &AppHandle, work: impl FnOnce(&Lib, import::Progress) -> Result<T
         if l.0 != what || l.1.elapsed() > Duration::from_millis(200) {
             *l = (what.to_string(), Instant::now());
             let _ = app.emit("job", serde_json::json!({ "what": what, "done": done, "total": total }));
+            let made = std::mem::take(&mut *media::MADE.lock().unwrap_or_else(|e| e.into_inner()));
+            if !made.is_empty() {
+                let _ = app.emit("covers", made);
+            }
         }
     })
 }
@@ -52,12 +59,23 @@ fn import_stash(app: AppHandle, dir: String) -> Result<import::Report, String> {
 
 #[tauri::command(async)]
 fn scan(app: AppHandle) -> Result<scan::Summary, String> {
-    job(&app, scan::run)
+    // Making covers steps aside for this and anything else finishes first, so folders can be added
+    // one after another.
+    media::YIELD.store(true, Ordering::Relaxed);
+    while app.state::<Lib>().busy.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    media::YIELD.store(false, Ordering::Relaxed);
+    let found = job(&app, scan::run);
+    tagger::start(&app);
+    found
 }
 
 #[tauri::command(async)]
 fn make_media(app: AppHandle) -> Result<usize, String> {
-    job(&app, media::run)
+    let made = job(&app, media::run);
+    tagger::start(&app); // videos can be tagged once their length is known
+    made
 }
 
 /// Loads the page again so newly added library folders can be shown.
@@ -118,6 +136,15 @@ fn data_dir() -> PathBuf {
 }
 
 pub fn run() {
+    // The tagger's own process (ai.rs).
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.len() == 3 && args[0] == "--tagger" {
+        if let Err(e) = ai::worker(Path::new(&args[1]), Path::new(&args[2])) {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let mut builder = tauri::Builder::default();
     // Opening Hizou again brings up the one already running. Test copies have their own library.
     if std::env::var_os("HIZOU_DATA").is_none() {
@@ -194,9 +221,17 @@ pub fn run() {
             library::count_o,
             library::set_favorite,
             library::set_title,
-            library::tag_item,
+            tags::tags,
+            tags::tag_items,
+            tags::rename_tag,
+            tags::block_tag,
+            tags::pin_tag,
+            tags::clear_stash_tags,
+            tagger::tagger_status,
+            tagger::set_tagger,
             library::stats,
             library::add_root,
+            library::remove_root,
             library::set_root,
             library::set_pin,
             library::unlock,

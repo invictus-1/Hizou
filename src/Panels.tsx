@@ -3,7 +3,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 import React, { useEffect, useRef, useState } from 'react';
-import { bytes, clock, coverUrl, dateTime, fileUrl, label, many, mediaUrl, quality, type Library, type Row } from './model';
+import { bytes, clock, coverUrl, dateTime, fileUrl, label, many, mediaUrl, quality, type Library, type Row, type Tag } from './model';
+import { TagBox } from './Tags';
 import { Button, cx, Icon, IconButton } from './ui';
 
 export type Say = (text: unknown) => void;
@@ -11,6 +12,8 @@ export type Say = (text: unknown) => void;
 /* ---------- Details ---------- */
 type Info = {
   path: string; plays: number[]; os: Array<number | null>; markers: Array<{ id: number; title: string; at: number }>; urls: string[]; copies: string[];
+  /** id, how sure the tagger is (none if chosen by hand), and for videos the best moment */
+  tags: Array<[number, number | null, number | null]>;
   info: { vcodec: string | null; acodec: string | null; fps: number | null; bitrate: number | null; details: string | null; date: string | null };
 };
 type Shot = { t: number; x: number; y: number; w: number; h: number };
@@ -40,13 +43,35 @@ function Scenes({ item, play }: { item: number; play: (at: number) => void }) {
   );
 }
 
-export function Details({ lib, row, onClose, play, reload, say }: { lib: Library; row: Row; onClose: () => void; play: (from?: number) => void; reload: () => void; say: Say }) {
+function ItemTags({ lib, row, info, play, tag, go }: { lib: Library; row: Row; info: Info; play: (at: number) => void; tag: (name: string, on: boolean) => void; go: (id: number) => void }) {
+  const [text, setText] = useState('');
+  const [all, setAll] = useState(false);
+  useEffect(() => { setText(''); setAll(false); }, [row.id]);
+  const list = info.tags.flatMap(([id, score, at]) => { const t = lib.tagById.get(id); return t ? [{ t, score, at }] : []; });
+  const rank = (x: { t: Tag; score: number | null }) => (x.t.kind === 1 ? 4 : 0) + (x.score ?? 2);
+  list.sort((a, b) => rank(b) - rank(a));
+  return (
+    <section><h3>Tags</h3><div className="hz-tags">
+      {(all ? list : list.slice(0, 24)).map(({ t, score, at }) => (
+        <span key={t.id} className={cx('hz-tag', score == null ? 'hz-tag-mine' : t.kind === 1 && 'hz-tag-who')}>
+          <button type="button" title={`Show everything tagged ${t.name}`} onClick={() => go(t.id)}>{t.name}</button>
+          {row.video && at != null && <button type="button" className="hz-tag-at" title={`Play from ${clock(at)}`} onClick={() => play(Math.max(0, at - 2))}>{clock(at)}</button>}
+          <button type="button" className="hz-tag-x" aria-label={`Remove ${t.name}`} title="Remove" onClick={() => tag(t.name, false)}><Icon name="close" size={12} /></button>
+        </span>))}
+      {!all && list.length > 24 && <button type="button" onClick={() => setAll(true)}>{list.length - 24} more</button>}
+    </div>
+      <TagBox className="hz-input" list={lib.tags} value={text} onChange={setText} fresh label="Add a tag" placeholder="Add a tag" onPick={(name) => { tag(name, true); setText(''); }} /></section>
+  );
+}
+
+export function Details({ lib, row, onClose, play, tagItems, go, say }: {
+  lib: Library; row: Row; onClose: () => void; play: (from?: number) => void; tagItems: (items: number[], name: string, on: boolean) => Promise<unknown>; go: (tag: number) => void; say: Say;
+}) {
   const [d, setD] = useState<Info | null>(null);
   const [title, setTitle] = useState('');
-  useEffect(() => { let on = true; invoke<Info>('details', { file: row.id }).then((v) => on && setD(v), say); return () => { on = false; }; }, [row]);
+  const [turn, setTurn] = useState(0);
+  useEffect(() => { let on = true; invoke<Info>('details', { file: row.id }).then((v) => on && setD(v), say); return () => { on = false; }; }, [row, turn, lib.at]);
   useEffect(() => setTitle(row.title ?? ''), [row.id, row.title]);
-  const tags = lib.tags.filter((t) => lib.tagged.get(row.item)?.has(t.id));
-  const tag = (name: string, on: boolean) => invoke('tag_item', { item: row.item, name, on }).then(reload, say);
   const src = coverUrl(lib, row);
   const facts: Array<[string, React.ReactNode]> = [
     ['Modified', dateTime(row.modified)], ['Created', dateTime(row.created)], ['Added', dateTime(row.added)], ['Size', bytes(row.size)],
@@ -74,11 +99,7 @@ export function Details({ lib, row, onClose, play, reload, say }: { lib: Library
         </div>
         {row.video && !!(row.media & 4) && <Scenes item={row.item} play={play} />}
         {!!d?.markers.length && <section><h3>Markers</h3>{d.markers.map((m) => <button key={m.id} type="button" className="hz-mark" onClick={() => play(m.at)}><span>{clock(m.at)}</span>{m.title}</button>)}</section>}
-        <section><h3>Tags</h3><div className="hz-tags">
-          {tags.map((t) => <button key={t.id} type="button" title="Remove this tag" onClick={() => tag(t.name, false)}>{t.name}<Icon name="close" size={12} /></button>)}
-          <input className="hz-input" list="hz-all-tags" placeholder="Add a tag" aria-label="Add a tag" onKeyDown={(e) => { if (e.key === 'Enter' && e.currentTarget.value.trim()) { tag(e.currentTarget.value, true); e.currentTarget.value = ''; } }} />
-          <datalist id="hz-all-tags">{lib.tags.map((t) => <option key={t.id} value={t.name} />)}</datalist>
-        </div></section>
+        {d && <ItemTags {...{ lib, row, play, go }} info={d} tag={(name, on) => tagItems([row.item], name, on).then(() => setTurn((n) => n + 1))} />}
         <section><h3>File</h3><dl>{facts.map(([k, v]) => <React.Fragment key={k}><dt>{k}</dt><dd>{v}</dd></React.Fragment>)}</dl>
           <p className="hz-path">{d?.path}</p>{d?.copies.map((c) => <p key={c} className="hz-path">Also at {c}</p>)}</section>
         {d?.info.details && <section><h3>Notes</h3><p>{d.info.details}</p></section>}
@@ -216,7 +237,7 @@ export function Welcome({ busy, after, addFolder, say }: { busy: boolean; after:
 
 /* ---------- Settings ---------- */
 export const THEMES: Record<string, string> = { dark: 'Dark', light: 'Light', midnight: 'Midnight', oled: 'True black', forest: 'Forest', plum: 'Plum', nightshade: 'Nightshade', paper: 'Paper', rose: 'Rose' };
-const KEYS: Array<[string, string]> = [['Ctrl+F', 'Search'], ['Arrows, Enter', 'Move around and open'], ['I', 'Details'], ['Alt+←, mouse back', 'Go back'], ['F9', 'Hide: close the video, lock and minimize'],
+const KEYS: Array<[string, string]> = [['Ctrl+F', 'Search'], ['Arrows, Enter', 'Move around and open'], ['I', 'Details'], ['Alt+←, mouse back', 'Go back'], ['Ctrl or Shift+click', 'Select files to tag (Ctrl+A for all)'], ['-tag', 'In search, leaves a tag out'], ['F9', 'Hide: close the video, lock and minimize'],
   ['Space', 'Play or pause'], ['← →', '5 seconds (Ctrl: 1 minute)'], [', .', 'One frame'], ['Page Up / Down', 'Previous or next video'], ['O / Shift+O', 'Count, or take one back'], ['F, double-click', 'Fullscreen'], ['V / B', 'Subtitles / audio track'], ['[ ]', 'Speed'], ['S', 'Image viewer: scroll all pages']];
 
 export type Update = { current: string; ready: string | null; checked: number | null; auto: boolean };
@@ -231,7 +252,7 @@ function Updates({ update, setUpdate, say }: { update: Update; setUpdate: (u: Up
       <div className="hz-row">{update.ready && <Button variant="primary" onClick={() => invoke('install_update').catch(say)}>Update now</Button>}
         <Button disabled={state === 'checking'} onClick={check}>{state === 'checking' ? 'Checking…' : 'Check for updates'}</Button>
         <label className="hz-check"><input type="checkbox" checked={update.auto} onChange={(e) => invoke<Update>('set_auto_update', { on: e.target.checked }).then(setUpdate, say)} />Check twice a day</label></div>
-      <p>Updates come from Hizou's page on GitHub. That's the only thing Hizou uses the internet for, and nothing about your library is sent.</p></section>
+      <p>Updates, and the tagger the first time you use it, come from Hizou's page on GitHub. Hizou uses the internet for nothing else, and nothing about your library is sent.</p></section>
   );
 }
 
@@ -244,12 +265,13 @@ export function Settings({ lib, busy, theme, setTheme, addFolder, scan, reload, 
   return (
     <div className="hz-doc hz-settings">
       <section><h2>Library folders</h2>
-        <table className="hz-roots"><thead><tr><th>Folder</th><th>Videos</th><th>Images</th><th>Private</th></tr></thead><tbody>{lib.roots.map((r) => {
+        <table className="hz-roots"><thead><tr><th>Folder</th><th>Videos</th><th>Images</th><th>Private</th><th /></tr></thead><tbody>{lib.roots.map((r) => {
           const set = (c: Partial<typeof r>) => invoke('set_root', { ...r, ...c }).then(reload, say);
-          return <tr key={r.id}><td className="hz-path">{r.path}</td>{(['videos', 'images', 'private'] as const).map((k) => <td key={k}><input type="checkbox" aria-label={`${k}: ${r.path}`} checked={r[k]} disabled={busy} onChange={(e) => set({ [k]: e.target.checked })} /></td>)}</tr>;
+          return <tr key={r.id}><td className="hz-path">{r.path}</td>{(['videos', 'images', 'private'] as const).map((k) => <td key={k}><input type="checkbox" aria-label={`${k}: ${r.path}`} checked={r[k]} disabled={busy} onChange={(e) => set({ [k]: e.target.checked })} /></td>)}
+            <td><Button variant="ghost" disabled={busy} aria-label={`Remove ${r.path}`} onClick={() => invoke('remove_root', { id: r.id }).then(() => { say('Removed from Hizou. The files are still there, and adding the folder again brings its history back.'); reload(); }, say)}>Remove</Button></td></tr>;
         })}</tbody></table>
-        <div className="hz-row"><Button icon="plus" disabled={busy} onClick={addFolder}>Add a folder</Button><Button disabled={busy} onClick={scan}>Check for changes</Button></div>
-        <p>Hizou checks these folders each time it starts. It never moves, changes or deletes your files.</p></section>
+        <div className="hz-row"><Button icon="plus" onClick={addFolder}>Add a folder</Button><Button disabled={busy} onClick={scan}>Check for changes</Button></div>
+        <p>Hizou shows these folders and everything inside them, right where they are, and checks them each time it starts. It never moves, copies, changes or deletes your files.</p></section>
       <section><h2>Private folders</h2>
         <p>Folders ticked Private stay out of sight, with their plays and stats, until you enter the PIN. This hides them inside Hizou. The files themselves aren't encrypted and can still be opened in File Explorer.</p>
         <div className="hz-row">{lib.hasPin && <input className="hz-input" type="password" placeholder="Current PIN" aria-label="Current PIN" value={old} onChange={(e) => setOld(e.target.value)} />}

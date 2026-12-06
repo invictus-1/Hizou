@@ -12,13 +12,23 @@ use rusqlite::params;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 const COVER_WIDTH: u32 = 640;
 
 /// Set when Hizou is closing, so a long run stops at the next file.
 pub static STOP: AtomicBool = AtomicBool::new(false);
+/// Set when something more important wants a turn, such as looking through a folder just added.
+pub static YIELD: AtomicBool = AtomicBool::new(false);
 
-fn load(path: &Path) -> Result<image::DynamicImage, String> {
+/// Covers made since the UI was last told: item, what it has now, width, height.
+pub static MADE: Mutex<Vec<[i64; 4]>> = Mutex::new(Vec::new());
+
+fn stopping() -> bool {
+    STOP.load(Ordering::Relaxed) || YIELD.load(Ordering::Relaxed)
+}
+
+pub fn load(path: &Path) -> Result<image::DynamicImage, String> {
     ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| e.to_string())?.decode().map_err(|e| e.to_string())
 }
 
@@ -99,7 +109,7 @@ fn probe(ffprobe: &Path, j: &mut Job, lib: &Lib) -> Option<()> {
     Some(())
 }
 
-fn frame(ffmpeg: &Path, path: &Path, at: f64, width: u32) -> Option<image::DynamicImage> {
+pub fn frame(ffmpeg: &Path, path: &Path, at: f64, width: u32) -> Option<image::DynamicImage> {
     let out = quiet(ffmpeg)
         .args(["-v", "error", "-ss", &format!("{at:.3}"), "-i"])
         .arg(path)
@@ -141,7 +151,7 @@ fn sprite(ffmpeg: &Path, j: &Job, dur: f64, lib: &Lib) -> Option<()> {
     let mut vtt = String::from("WEBVTT\n\n");
     let clock = |t: f64| format!("{:02}:{:02}:{:06.3}", (t / 3600.0) as u64, (t / 60.0) as u64 % 60, t % 60.0);
     for i in 0..n {
-        if STOP.load(Ordering::Relaxed) {
+        if stopping() {
             return None;
         }
         let step = dur / n as f64;
@@ -164,10 +174,12 @@ fn sprite(ffmpeg: &Path, j: &Job, dur: f64, lib: &Lib) -> Option<()> {
 
 fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) {
     let mut has = j.media;
+    let mut size = (0, 0);
     let cover = lib.media(&format!("cover/{}.jpg", j.item));
     if j.kind == IMAGE {
         if j.wide.is_none() {
             if let Ok((w, h)) = image::image_dimensions(&j.path) {
+                size = (w as i64, h as i64);
                 let _ = lib.db().execute("update files set w=?2,h=?3 where id=?1", params![j.file, w, h]);
             }
         }
@@ -195,10 +207,13 @@ fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) {
             }
         }
     }
-    if STOP.load(Ordering::Relaxed) {
+    if stopping() {
         return; // interrupted isn't the same as failed
     }
     let _ = lib.db().execute("update items set media=?2 where id=?1", [j.item, has | TRIED]);
+    if j.kind == IMAGE {
+        MADE.lock().unwrap_or_else(|e| e.into_inner()).push([j.item, has | TRIED, size.0, size.1]);
+    }
 }
 
 /// Returns how many items were worked on.
@@ -207,8 +222,8 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<usize, String> {
         let db = lib.db();
         let mut st = db
             .prepare(
-                "select i.id,f.id,i.kind,d.path,f.name,i.media,f.dur,f.w from items i join files f on f.item_id=i.id and f.main=1 join folders d on d.id=f.folder_id
-                 where f.missing=0 and i.media&64=0 and ((i.kind=0 and (i.media&7<>7 or f.dur is null)) or (i.kind=1 and (i.media&1=0 or f.w is null)))
+                "select i.id,f.id,i.kind,d.path,f.name,i.media,f.dur,f.w from items i join files f on f.item_id=i.id and f.main=1 join folders d on d.id=f.folder_id join roots r on r.id=d.root_id
+                 where f.missing=0 and (r.videos or r.images) and i.media&64=0 and ((i.kind=0 and (i.media&7<>7 or f.dur is null)) or (i.kind=1 and (i.media&1=0 or f.w is null)))
                  order by i.kind, f.added desc",
             )
             .map_err(err)?;
@@ -226,20 +241,27 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<usize, String> {
     if total == 0 {
         return Ok(0);
     }
-    // ffmpeg uses several cores by itself, so a few at a time keeps the PC usable.
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(3).build().map_err(|e| e.to_string())?;
+    // Images first, on half the cores. ffmpeg uses several by itself, so videos go a few at a time.
+    let (mut images, mut videos): (Vec<Job>, Vec<Job>) = jobs.drain(..).partition(|j| j.kind == IMAGE);
+    let half = std::thread::available_parallelism().map_or(4, |n| n.get() / 2).max(2);
     progress("Making covers and previews", 0, total);
-    pool.install(|| {
-        jobs.par_iter_mut().for_each(|j| {
-            if STOP.load(Ordering::Relaxed) {
-                return;
-            }
-            make(lib, j, ffmpeg.as_deref(), ffprobe.as_deref());
-            let n = done.fetch_add(1, Ordering::Relaxed) + 1;
-            if j.kind == VIDEO || n % 25 == 0 {
-                progress("Making covers and previews", n, total);
-            }
-        })
-    });
+    for (list, threads) in [(&mut images, half), (&mut videos, 3)] {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).start_handler(|_| crate::win::background_thread()).build().map_err(|e| e.to_string())?;
+        pool.install(|| {
+            list.par_iter_mut().for_each(|j| {
+                if stopping() {
+                    return;
+                }
+                // A broken picture can make a decoder panic; that only costs this one.
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(lib, j, ffmpeg.as_deref(), ffprobe.as_deref()))).is_err() {
+                    let _ = lib.db().execute("update items set media=media|?2 where id=?1", [j.item, TRIED]);
+                }
+                let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                if j.kind == VIDEO || n % 25 == 0 {
+                    progress("Making covers and previews", n, total);
+                }
+            })
+        });
+    }
     Ok(total)
 }

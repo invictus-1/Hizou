@@ -88,3 +88,19 @@ pub fn focus_stage(stage: isize) {
         }
     }
 }
+
+/// Takes the keyboard away from whatever is inside the window.
+pub fn focus_window(h: isize) {
+    unsafe { SetFocus(h as HWND) };
+}
+
+/// Lets everything else on the PC go first.
+pub fn background_thread() {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
+}
+
+/// The order File Explorer sorts names in ("2" before "10"). Both must end in a zero.
+pub fn explorer_order(a: &[u16], b: &[u16]) -> std::cmp::Ordering {
+    unsafe { windows_sys::Win32::UI::Shell::StrCmpLogicalW(a.as_ptr(), b.as_ptr()) }.cmp(&0)
+}

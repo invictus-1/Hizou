@@ -77,9 +77,33 @@ impl Lib {
         let version: i64 = db.query_row("pragma user_version", [], |r| r.get(0)).map_err(err)?;
         match version {
             0 => db.execute_batch(&format!("begin; {SCHEMA} pragma user_version=1; commit;")).map_err(err)?,
-            1 => {}
+            1 | 2 => {}
             v => return Err(format!("This library was made by a newer Hizou (version {v}). Update Hizou to open it.")),
         }
+        // Version 2: tags know where they came from.
+        if version == 1 {
+            copy_db(&db, &dir.join("backups").join("before-version-2.db"))?;
+        }
+        if version < 2 {
+            db.execute_batch(
+                "begin;
+                 alter table tags add column kind integer not null default 0;
+                 alter table tags add column blocked integer not null default 0;
+                 alter table tags add column alias_of integer;
+                 alter table item_tags add column src integer not null default 1;
+                 create index item_tags_tag on item_tags(tag_id);
+                 pragma user_version=2; commit;",
+            )
+            .map_err(err)?;
+        }
+        // What the tagger found (tags.rs).
+        db.execute("attach ?1 as auto", [dir.join("auto.db").to_string_lossy()]).map_err(err)?;
+        db.execute_batch(
+            "pragma auto.journal_mode=wal; pragma auto.synchronous=normal;
+             create table if not exists auto.words(id integer primary key, name text not null unique collate nocase, kind integer not null);
+             create table if not exists auto.found(item_id integer primary key, real integer, tags blob not null);",
+        )
+        .map_err(err)?;
         let lib = Lib { dir: dir.to_path_buf(), unlocked: AtomicBool::new(false), busy: AtomicBool::new(false), db: Mutex::new(db) };
         let locked = lib.meta("pin").is_some();
         lib.unlocked.store(!locked, std::sync::atomic::Ordering::Relaxed);
