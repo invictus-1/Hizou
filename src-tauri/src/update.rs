@@ -1,0 +1,204 @@
+//! Updates from Hizou's GitHub releases.
+//!
+//! Twice a day (when Hizou starts, and while it stays open) this asks GitHub for the newest release.
+//! A newer one is downloaded quietly, and the app then offers it as a button; nothing installs until
+//! that is clicked. The setup runs with `--update`: it waits for Hizou to close, installs over it and
+//! opens it again.
+//!
+//! Every release is signed (`npm run release`) with a key kept off GitHub, and Hizou only runs a
+//! setup whose signature matches the public key built in here.
+//!
+//! These requests to GitHub are the only thing Hizou sends over the internet.
+
+use crate::db::{now, Lib};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager};
+
+const REPO: &str = "invictus-1/Hizou";
+const UA: &str = concat!("Hizou/", env!("CARGO_PKG_VERSION"));
+const KEY: &str = include_str!("../update-key.pub");
+const EVERY: i64 = 12 * 3600 * 1000; // milliseconds, like now()
+const LARGEST: u64 = 400 << 20;
+
+/// One check or download at a time.
+static WORKING: Mutex<()> = Mutex::new(());
+
+#[derive(Deserialize)]
+struct Release {
+    tag_name: String,
+}
+
+#[derive(Serialize, Clone)]
+pub struct Status {
+    current: String,
+    /// A newer version, downloaded and ready to install.
+    ready: Option<String>,
+    /// When GitHub last answered.
+    checked: Option<i64>,
+    auto: bool,
+}
+
+/// Tests can pretend to be an older Hizou, only with a test library.
+fn current() -> String {
+    std::env::var("HIZOU_TEST_VERSION").ok().filter(|_| std::env::var_os("HIZOU_DATA").is_some()).unwrap_or_else(|| env!("CARGO_PKG_VERSION").into())
+}
+
+/// "v1.2.3" as numbers. Only plain versions count, so a tag can also be used safely in a file name.
+fn parse(v: &str) -> Option<[u32; 3]> {
+    let parts: Vec<u32> = v.strip_prefix('v').unwrap_or(v).split('.').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+    parts.try_into().ok()
+}
+
+fn newer(a: &str, b: &str) -> bool {
+    matches!((parse(a), parse(b)), (Some(a), Some(b)) if a > b)
+}
+
+fn verify(data: &[u8], sig: &str) -> Result<(), String> {
+    use base64::Engine;
+    let text = |s: &str| base64::engine::general_purpose::STANDARD.decode(s.trim()).ok().and_then(|b| String::from_utf8(b).ok());
+    let ok = || {
+        let key = minisign_verify::PublicKey::decode(&text(KEY)?).ok()?;
+        key.verify(data, &minisign_verify::Signature::decode(&text(sig)?).ok()?, false).ok()
+    };
+    ok().ok_or_else(|| "The update's signature doesn't match, so it won't be installed.".to_string())
+}
+
+fn setup_file(lib: &Lib, version: &str) -> PathBuf {
+    lib.dir.join("update").join(format!("Hizou-Setup-{version}.exe"))
+}
+fn sig_file(setup: &Path) -> PathBuf {
+    setup.with_extension("exe.sig")
+}
+
+/// The downloaded update, if there is one newer than this Hizou.
+fn ready(lib: &Lib) -> Option<String> {
+    lib.meta("update_ready").filter(|v| newer(v, &current()) && setup_file(lib, v).is_file())
+}
+
+fn status(lib: &Lib) -> Status {
+    Status { current: current(), ready: ready(lib), checked: lib.meta("update_checked").and_then(|t| t.parse().ok()), auto: lib.meta("update_auto").as_deref() != Some("off") }
+}
+
+fn agent() -> ureq::Agent {
+    ureq::AgentBuilder::new().https_only(true).timeout_connect(Duration::from_secs(10)).timeout_read(Duration::from_secs(30)).user_agent(UA).build()
+}
+
+fn get(url: &str) -> Result<Vec<u8>, String> {
+    let resp = agent().get(url).call().map_err(|_| "Couldn't download the update. Hizou will try again later.".to_string())?;
+    let mut out = Vec::new();
+    resp.into_reader().take(LARGEST).read_to_end(&mut out).map_err(|_| "The update download was cut off. Hizou will try again later.".to_string())?;
+    Ok(out)
+}
+
+/// Asks GitHub for the newest release and downloads it if it's newer.
+fn check(app: &AppHandle) -> Result<(), String> {
+    let _one = WORKING.lock().unwrap_or_else(|e| e.into_inner());
+    let lib = app.state::<Lib>();
+    let latest = match agent().get(&format!("https://api.github.com/repos/{REPO}/releases/latest")).set("Accept", "application/vnd.github+json").call() {
+        Ok(r) => Some(r.into_json::<Release>().map_err(|_| "GitHub sent something unexpected. Try again later.")?.tag_name.trim_start_matches('v').to_string()),
+        Err(ureq::Error::Status(404, _)) => None, // no releases
+        Err(ureq::Error::Status(403 | 429, _)) => return Err("GitHub is limiting update checks right now. Try again in a while.".into()),
+        Err(ureq::Error::Status(code, _)) => return Err(format!("GitHub answered with an error ({code}). Try again later.")),
+        Err(_) => return Err("Couldn't reach GitHub. Check your internet connection.".into()),
+    };
+    if let Some(v) = latest.filter(|v| newer(v, &current()) && ready(&lib).as_deref() != Some(v)) {
+        let url = format!("https://github.com/{REPO}/releases/download/v{v}/Hizou-Setup-{v}.exe");
+        let sig = String::from_utf8(get(&format!("{url}.sig"))?).map_err(|e| e.to_string())?;
+        let data = get(&url)?;
+        verify(&data, &sig)?;
+        let save = |e: std::io::Error| format!("Couldn't save the update: {e}");
+        let setup = setup_file(&lib, &v);
+        let dir = lib.dir.join("update");
+        if dir.is_dir() {
+            fs::remove_dir_all(&dir).map_err(save)?; // an older download
+        }
+        fs::create_dir_all(&dir).map_err(save)?;
+        fs::write(&setup, data).map_err(save)?;
+        fs::write(sig_file(&setup), sig).map_err(save)?;
+        lib.set_meta("update_ready", Some(&v))?;
+    }
+    lib.set_meta("update_checked", Some(&now().to_string()))
+}
+
+/// Checks whenever twelve hours have passed since GitHub last answered. Offline, it tries again
+/// every half hour.
+pub fn start(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let lib = app.state::<Lib>();
+        if ready(&lib).is_none() {
+            let _ = fs::remove_dir_all(lib.dir.join("update")); // installed by now
+        }
+        std::thread::sleep(Duration::from_secs(10)); // never in the way of starting up
+        let mut failed = 0;
+        loop {
+            let s = status(&lib);
+            // A clock that was set back doesn't stop the checks.
+            let due = s.checked.map_or(true, |t| !(0..EVERY).contains(&(now() - t)));
+            if s.auto && due && now() - failed >= 1_800_000 {
+                failed = if check(&app).is_err() { now() } else { 0 };
+                let _ = app.emit("update", status(&lib));
+            }
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    });
+}
+
+#[tauri::command(async)]
+pub fn update_status(app: AppHandle) -> Status {
+    status(&app.state::<Lib>())
+}
+
+#[tauri::command(async)]
+pub fn check_update(app: AppHandle) -> Result<Status, String> {
+    check(&app)?;
+    let s = status(&app.state::<Lib>());
+    let _ = app.emit("update", &s);
+    Ok(s)
+}
+
+#[tauri::command(async)]
+pub fn set_auto_update(app: AppHandle, on: bool) -> Result<Status, String> {
+    let lib = app.state::<Lib>();
+    lib.set_meta("update_auto", if on { None } else { Some("off") })?;
+    Ok(status(&lib))
+}
+
+/// Starts the downloaded setup and closes Hizou so it can be replaced.
+#[tauri::command(async)]
+pub fn install_update(app: AppHandle) -> Result<(), String> {
+    let _one = WORKING.lock().unwrap_or_else(|e| e.into_inner());
+    let lib = app.state::<Lib>();
+    let gone = || "The update file is missing. Check for updates again.".to_string();
+    let setup = setup_file(&lib, &ready(&lib).ok_or_else(gone)?);
+    // Checked again just before it runs, in case the file changed since the download.
+    verify(&fs::read(&setup).map_err(|_| gone())?, &fs::read_to_string(sig_file(&setup)).map_err(|_| gone())?)?;
+    std::process::Command::new(&setup).arg("--update").spawn().map_err(|e| format!("Couldn't start the update: {e}"))?;
+    // Closing the window the normal way saves everything first.
+    app.get_webview_window("main").ok_or("no window")?.close().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_compare() {
+        assert!(newer("0.10.0", "0.9.9") && newer("v1.0.0", "0.99.0"));
+        assert!(!newer("0.2.0", "0.2.0") && !newer("0.1.9", "0.2.0"));
+        assert!(!newer("9.9", "0.1.0") && !newer("../9.0.0", "0.1.0") && !newer("9.0.0-beta", "0.1.0"));
+    }
+
+    #[test]
+    fn only_the_release_key_is_trusted() {
+        let (data, sig) = (include_bytes!("../tests-data/signed.txt"), include_str!("../tests-data/signed.txt.sig"));
+        assert!(verify(data, sig).is_ok());
+        assert!(verify(b"something else", sig).is_err());
+        assert!(verify(data, "").is_err());
+    }
+}

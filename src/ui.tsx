@@ -1,0 +1,93 @@
+// Small shared pieces, in the suite's look (Gazou's design tokens).
+import React, { useLayoutEffect, useRef, useState } from 'react';
+
+export const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(' ');
+
+const C = (x: number, y: number, r: number) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
+const HEART = 'M12 20S4 15.2 4 9.4A4.4 4.4 0 0 1 12 6.8 4.4 4.4 0 0 1 20 9.4C20 15.2 12 20 12 20z';
+const ICONS = {
+  back: ['M14.5 5.5 8 12l6.5 6.5'], next: ['M9.5 5.5 16 12l-6.5 6.5'], down: ['M6 9.5l6 6 6-6'],
+  film: ['M3.5 5h17v14h-17z', 'M8 5v14M16 5v14M3.5 9.5H8M3.5 14.5H8M16 9.5h4.5M16 14.5h4.5'],
+  image: ['M3.5 5h17v14h-17z', 'M3.5 16l5-5 4 4 2.5-2.5 5.5 5', C(15.5, 9, 1.25)],
+  resume: [C(12, 12, 8.5), 'M10 8.5v7l5.5-3.5z'], history: ['M4.5 5v4.5H9', 'M4.9 9.5A8 8 0 1 1 4 13', 'M12 8v4.5l3 2'],
+  heart: [HEART], 'heart-on': ['F:' + HEART], folder: ['M3.5 18.5V6a1 1 0 0 1 1-1h4.75l2 2.25h8.25a1 1 0 0 1 1 1V18.5z'],
+  stack: ['M12 4 3.5 8.5 12 13l8.5-4.5z', 'M4 12.5l8 4.25 8-4.25', 'M4 16l8 4.25L20 16'], tag: ['M4 4.5h7.5l8.5 8.5-7 7L4.5 11.5z', C(8.5, 8.5, 1)],
+  chart: ['M5 19.5V11M12 19.5V4.5M19 19.5V14'], lock: ['M6 11h12v9H6z', 'M8.5 11V8a3.5 3.5 0 0 1 7 0v3'],
+  settings: ['M4 7h8.5M17.5 7H20M4 17h2.5M11.5 17H20', C(15, 7, 2.25), C(9, 17, 2.25)], search: [C(10.5, 10.5, 6), 'M15 15l5 5'],
+  filter: ['M4 5.5h16l-6.25 7.25V18.5l-3.5 1.5v-7.25z'], grid: ['M4 4h6.5v6.5H4zM13.5 4H20v6.5h-6.5zM4 13.5h6.5V20H4zM13.5 13.5H20V20h-6.5z'],
+  list: ['M4 6.5h16M4 12h16M4 17.5h16'], up: ['M12 19V5M6.5 10.5 12 5l5.5 5.5'], downward: ['M12 5v14M6.5 13.5 12 19l5.5-5.5'],
+  info: [C(12, 12, 8.5), 'M12 11v5.5M12 7.75v.01'], close: ['M6.5 6.5l11 11M17.5 6.5l-11 11'], play: ['F:M8 5.5v13l10.5-6.5z'],
+  plus: ['M12 5v14M5 12h14'], external: ['M14 4h6v6M20 4l-8.5 8.5', 'M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'], undo: ['M9 14 4.5 9.5 9 5', 'M4.5 9.5H15a4.75 4.75 0 0 1 0 9.5h-3.5'],
+} as const;
+export type IconName = keyof typeof ICONS;
+
+export const Icon = ({ name, size }: { name: IconName; size?: number }) => (
+  <svg className="gz-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden
+    style={size ? { width: size, height: size } : undefined}>
+    {ICONS[name].map((d, i) => (d.startsWith('F:') ? <path key={i} d={d.slice(2)} fill="currentColor" stroke="none" /> : <path key={i} d={d} />))}
+  </svg>
+);
+
+export function IconButton({ icon, label, active, className, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { icon: IconName; label: string; active?: boolean }) {
+  return (
+    <button {...rest} type="button" className={cx('gz-iconbtn', className)} aria-label={label} title={label} aria-pressed={active}><Icon name={icon} /></button>
+  );
+}
+
+export function Button({ variant = 'quiet', icon, children, className, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'quiet' | 'ghost' | 'danger'; icon?: IconName }) {
+  return <button type="button" {...rest} className={cx('gz-btn', 'gz-btn-' + variant, className)}>{icon && <Icon name={icon} />}{children}</button>;
+}
+
+export function Pick<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: Record<T, string>; onChange: (v: T) => void }) {
+  return (
+    <label className="hz-pick"><span>{label}</span>
+      <select value={value} onChange={(e) => onChange(e.target.value as T)}>
+        {(Object.keys(options) as T[]).map((k) => <option key={k} value={k}>{options[k]}</option>)}
+      </select>
+    </label>
+  );
+}
+
+export type MenuItem = { icon: IconName; label: string; keys?: string; run: () => void } | '-';
+export function Menu({ x, y, items, onDone }: { x: number; y: number; items: MenuItem[]; onDone: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState({ left: x, top: y });
+  useLayoutEffect(() => {
+    const b = ref.current!.getBoundingClientRect();
+    setAt({ left: Math.max(8, Math.min(x, innerWidth - b.width - 8)), top: Math.max(8, Math.min(y, innerHeight - b.height - 8)) });
+    ref.current!.querySelector('button')?.focus();
+  }, [x, y]);
+  const move = (e: React.KeyboardEvent) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') return onDone();
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const all = [...ref.current!.querySelectorAll('button')];
+    all[(all.indexOf(document.activeElement as HTMLButtonElement) + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length].focus();
+  };
+  return (
+    <div className="hz-cover" onMouseDown={(e) => { if (e.target === e.currentTarget) onDone(); }} onContextMenu={(e) => { e.preventDefault(); onDone(); }}>
+      <div ref={ref} className="gz-menu hz-menu" role="menu" style={at} onKeyDown={move}>
+        {items.map((it, i) => it === '-' ? <div key={i} className="gz-menu-sep" /> : (
+          <button key={i} type="button" role="menuitem" className="gz-menu-item" onClick={() => { onDone(); it.run(); }}>
+            <Icon name={it.icon} /><span className="gz-menu-item-label">{it.label}</span>{it.keys && <kbd className="gz-kbd">{it.keys}</kbd>}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function Dialog({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
+  return (
+    <div className="hz-cover hz-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') onClose(); }}>
+      <div className="hz-dialog" role="dialog" aria-modal="true" aria-label={title}><div className="gz-panel-title">{title}</div>{children}</div>
+    </div>
+  );
+}
+
+/** State that is remembered between runs. */
+export function useSaved<T>(key: string, initial: T) {
+  const [v, set] = useState<T>(() => { try { return JSON.parse(localStorage.getItem('hizou.' + key) ?? '') as T; } catch { return initial; } });
+  return [v, (n: T) => { localStorage.setItem('hizou.' + key, JSON.stringify(n)); set(n); }] as const;
+}

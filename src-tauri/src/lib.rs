@@ -1,0 +1,236 @@
+//! Hizou (秘蔵): a fast, private library for your videos and images.
+
+mod db;
+mod folderhost;
+mod import;
+mod library;
+mod media;
+mod mpv;
+mod player;
+mod scan;
+mod thumbs;
+mod update;
+mod win;
+mod winstate;
+
+use db::Lib;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+
+/// Runs a long job off the UI thread, one at a time, reporting progress as "job" events.
+fn job<T>(app: &AppHandle, work: impl FnOnce(&Lib, import::Progress) -> Result<T, String>) -> Result<T, String> {
+    let lib = app.state::<Lib>();
+    if lib.busy.swap(true, Ordering::SeqCst) {
+        return Err("Hizou is still busy with the last job. Try again when it's done.".into());
+    }
+    struct Done<'a>(&'a AppHandle);
+    impl Drop for Done<'_> {
+        fn drop(&mut self) {
+            self.0.state::<Lib>().busy.store(false, Ordering::SeqCst);
+            let _ = self.0.emit("job", serde_json::Value::Null);
+        }
+    }
+    let _done = Done(app);
+    let last = Mutex::new((String::new(), Instant::now()));
+    work(&lib, &|what, done, total| {
+        // A few updates a second are plenty.
+        let mut l = last.lock().unwrap_or_else(|e| e.into_inner());
+        if l.0 != what || l.1.elapsed() > Duration::from_millis(200) {
+            *l = (what.to_string(), Instant::now());
+            let _ = app.emit("job", serde_json::json!({ "what": what, "done": done, "total": total }));
+        }
+    })
+}
+
+#[tauri::command(async)]
+fn import_stash(app: AppHandle, dir: String) -> Result<import::Report, String> {
+    job(&app, |lib, p| import::run(lib, Path::new(&dir), p))
+}
+
+#[tauri::command(async)]
+fn scan(app: AppHandle) -> Result<scan::Summary, String> {
+    job(&app, scan::run)
+}
+
+#[tauri::command(async)]
+fn make_media(app: AppHandle) -> Result<usize, String> {
+    job(&app, media::run)
+}
+
+/// Loads the page again so newly added library folders can be shown.
+#[tauri::command]
+fn remap(window: WebviewWindow) {
+    folderhost::start(&window);
+}
+
+#[tauri::command]
+fn play(app: AppHandle, queue: Vec<i64>, at: usize, from: Option<f64>) -> Result<(), String> {
+    player::start(&app)?.open(&app, queue, at, from)
+}
+
+/// Called once the library is on screen: gets the playback engine ready.
+#[tauri::command]
+fn warm_player(app: AppHandle) -> Result<(), String> {
+    player::start(&app).map(|_| ())
+}
+
+/// F9: whatever is on screen goes away at once, and private folders lock.
+pub fn hide_now(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.minimize();
+    }
+    if let Some(p) = player::get(app) {
+        p.close(app);
+    }
+    let lib = app.state::<Lib>();
+    if lib.meta("pin").is_some() {
+        lib.unlocked.store(false, Ordering::Relaxed);
+    }
+    let _ = app.emit("locked", ());
+}
+
+#[tauri::command(async)]
+fn hide(app: AppHandle) {
+    hide_now(&app);
+}
+
+#[tauri::command(async)]
+fn lock(lib: State<Lib>) {
+    if lib.meta("pin").is_some() {
+        lib.unlocked.store(false, Ordering::Relaxed);
+    }
+}
+
+#[tauri::command(async)]
+fn is_empty(lib: State<Lib>) -> bool {
+    library::is_empty(&lib)
+}
+
+fn data_dir() -> PathBuf {
+    // Tests point this somewhere else, so they never touch the real library.
+    std::env::var_os("HIZOU_DATA")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("Hizou")))
+        .expect("no APPDATA folder")
+}
+
+pub fn run() {
+    let mut builder = tauri::Builder::default();
+    // Opening Hizou again brings up the one already running. Test copies have their own library.
+    if std::env::var_os("HIZOU_DATA").is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }));
+    }
+    builder
+        .plugin(tauri_plugin_dialog::init())
+        .manage(player::Slot::default())
+        .plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("navigation-guard").on_navigation(|_, url| folderhost::allowed_navigation(url)).build())
+        .setup(|app| {
+            let lib = Lib::open(&data_dir())?;
+            lib.daily_backup()?;
+            app.manage(lib);
+            let config = app.config().app.windows.iter().find(|w| w.label == "main").cloned().expect("main window config");
+            let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+            // The tests drive Hizou through WebView2's DevTools port, only with a test library.
+            let port = std::env::var("HIZOU_E2E_PORT").ok().filter(|p| std::env::var_os("HIZOU_DATA").is_some() && p.parse::<u16>().is_ok());
+            if let Some(port) = port {
+                builder = builder.additional_browser_args(&format!("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"));
+            }
+            if std::env::var_os("HIZOU_DATA").is_some() {
+                builder = builder.data_directory(data_dir().join("webview"));
+            }
+            let win = builder.build()?;
+            winstate::restore(&win);
+            folderhost::start(&win);
+            update::start(app.handle());
+            Ok(())
+        })
+        .on_window_event(|win, event| match event {
+            tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                winstate::track(win);
+                if let Some(p) = player::get(win.app_handle()) {
+                    p.fit(win.is_fullscreen().unwrap_or(false));
+                }
+            }
+            tauri::WindowEvent::Focused(true) => {
+                if let Some(p) = player::get(win.app_handle()) {
+                    p.refocus();
+                }
+            }
+            tauri::WindowEvent::CloseRequested { .. } => {
+                media::STOP.store(true, Ordering::Relaxed);
+                if let Some(p) = player::get(win.app_handle()) {
+                    p.leave(win.app_handle());
+                }
+            }
+            tauri::WindowEvent::Destroyed => winstate::save(win.app_handle()),
+            _ => {}
+        })
+        .invoke_handler(tauri::generate_handler![
+            winstate::show_main,
+            import_stash,
+            scan,
+            make_media,
+            remap,
+            play,
+            warm_player,
+            hide,
+            lock,
+            is_empty,
+            update::update_status,
+            update::check_update,
+            update::set_auto_update,
+            update::install_update,
+            library::library,
+            library::details,
+            library::count_o,
+            library::set_favorite,
+            library::set_title,
+            library::tag_item,
+            library::stats,
+            library::add_root,
+            library::set_root,
+            library::set_pin,
+            library::unlock,
+            library::show_in_folder,
+            library::open_doga,
+            library::guess_stash
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Hizou");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Imports a real Stash folder into a throwaway library and checks every total.
+    /// HIZOU_TEST_STASH=<folder> cargo test -- --ignored --nocapture real_stash
+    #[test]
+    #[ignore]
+    fn real_stash() {
+        let Some(dir) = std::env::var_os("HIZOU_TEST_STASH") else { return };
+        let data = PathBuf::from(std::env::var_os("HIZOU_TEST_DATA").expect("HIZOU_TEST_DATA"));
+        let lib = Lib::open(&data).unwrap();
+        let quiet = |_: &str, _: usize, _: usize| {};
+        for round in 1..=2 {
+            let t = Instant::now();
+            let r = import::run(&lib, Path::new(&dir), &quiet).unwrap();
+            println!("import {round}: {:.1}s, skipped {:?}", t.elapsed().as_secs_f32(), r.skipped);
+            for l in &r.lines {
+                println!("  {:<24}{:>7}{:>7} {}", l.label, l.stash, l.hizou, if l.stash == l.hizou { "" } else { "<-" });
+            }
+        }
+        let t = Instant::now();
+        let s = scan::run(&lib, &quiet).unwrap();
+        println!("scan: {:.1}s, added {} moved {} missing {} offline {}", t.elapsed().as_secs_f32(), s.added, s.moved, s.missing, s.offline.len());
+    }
+}

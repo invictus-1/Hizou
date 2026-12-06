@@ -1,0 +1,3 @@
+# Share Hizou's build cache so Tauri and its dependencies are not compiled twice.
+[build]
+target-dir = "../../src-tauri/target"

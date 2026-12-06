@@ -1,0 +1,52 @@
+[package]
+name = "hizou"
+version = "0.1.0"
+description = "A fast, private library for your videos and images"
+edition = "2021"
+license = "MIT"
+
+[lib]
+name = "hizou_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
+rayon = "1"
+md-5 = "0.10"
+argon2 = { version = "0.5", features = ["std"] }
+# updates (update.rs)
+ureq = { version = "2", features = ["json"] }
+minisign-verify = "0.2"
+base64 = "0.22"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Storage_FileSystem",
+  "Win32_System_LibraryLoader",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+] }
+# The same versions Tauri's webview (wry) uses, for WebView2's folder mapping (folderhost.rs).
+webview2-com = "0.39"
+windows-core = "0.62"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 3

@@ -1,0 +1,42 @@
+# Sends the mouse and keyboard to the player window inside Hizou (and nowhere else).
+#   -Do "move 300 200; click 300 200; key 0x4F; focus"
+param([int]$ProcessId, [string]$Do)
+Add-Type @'
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class P {
+  public delegate bool E(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr h, E e, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern uint MapVirtualKeyW(uint k, uint t);
+  [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint t, ref G g);
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  public struct R { public int L, T, Rt, B; }
+  public struct G { public int size, flags; public IntPtr active, focus, capture, menu, move, caret; public R rc; }
+  public static string Name(IntPtr h) { var s = new StringBuilder(99); GetClassNameW(h, s, 99); return s.ToString(); }
+  public static IntPtr Find(IntPtr top) { IntPtr f = IntPtr.Zero; EnumChildWindows(top, (h, l) => { if (Name(GetParent(h)) == "HizouStage") { f = h; return false; } return true; }, IntPtr.Zero); return f; }
+  [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+  public static string Focus(IntPtr h) { uint p; var g = new G(); g.size = Marshal.SizeOf(typeof(G)); GetGUIThreadInfo(GetWindowThreadProcessId(h, out p), ref g); return Name(g.focus); }
+}
+'@
+[void][P]::SetProcessDPIAware()
+$h = [P]::Find((Get-Process -Id $ProcessId).MainWindowHandle)
+if ($h -eq [IntPtr]::Zero) { 'no player window'; exit 1 }
+foreach ($step in $Do -split ';') {
+  $a = $step.Trim() -split ' '
+  if ($a.Count -gt 2) { $at = [IntPtr](([int]$a[2] -shl 16) -bor [int]$a[1]) }
+  switch ($a[0]) {
+    'move' { [void][P]::PostMessageW($h, 0x200, [IntPtr]0, $at) }
+    'click' { foreach ($m in @(0x200, 0), @(0x201, 1), @(0x202, 0)) { [void][P]::PostMessageW($h, $m[0], [IntPtr]$m[1], $at) } }
+    'key' { $k = [uint32]$a[1]; $s = [P]::MapVirtualKeyW($k, 0) -shl 16; [void][P]::PostMessageW($h, 0x100, [IntPtr][int]$k, [IntPtr][int64]($s -bor 1)); [void][P]::PostMessageW($h, 0x101, [IntPtr][int]$k, [IntPtr][int64]($s -bor 0xC0000001L)) }
+    'wait' { Start-Sleep -Milliseconds $a[1] }
+    'focus' { [P]::Focus($h) }
+    'enabled' { [P]::IsWindowEnabled($h) }
+    'visible' { [P]::IsWindowVisible($h) }
+    'size' { $r = New-Object P+R; [void][P]::GetClientRect($h, [ref]$r); "$($r.Rt) $($r.B)" }
+  }
+}

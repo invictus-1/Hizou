@@ -1,0 +1,17 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+src-tauri/icons/android/
+src-tauri/icons/ios/
+# the playback engine (120 MB), copied from Doga's vendor/mpv
+vendor/
+.claude/
+*.log
+installer/src-tauri/gen/schemas/
+Hizou Setup.exe
+/release/
+# private project notes
+*Handoff.md
+# the update signing key never belongs here
+*.key

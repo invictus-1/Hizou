@@ -1,0 +1,61 @@
+/* Hizou's colours: jade on ink-teal. Based on Gazou's tokens. */
+:root, [data-theme="dark"] {
+  --canvas: #0a1012;
+  --surface: #121b1e;
+  --surface-raised: #1a2629;
+  --scrim: rgba(10, 16, 18, 0.78);
+  --line: #2a393d;
+  --line-strong: #6b7d82;
+  --ink: #e9efee;
+  --ink-muted: #9cacae;
+  --accent: #3fd6b0;
+  --on-accent: #02201a;
+  --accent-soft: #12382f;
+  --accent-ink: #74e5c8;
+  --focus-ring: var(--accent);
+  --danger: #ff7a70;
+  --success: #5cd08e;
+  --checker-a: #1d2a2d;
+  --checker-b: #141e21;
+  --shadow-float: 0 8px 28px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+[data-theme="light"] {
+  --canvas: #e8eeed;
+  --surface: #ffffff;
+  --surface-raised: #f2f6f5;
+  --scrim: rgba(255, 255, 255, 0.84);
+  --line: #d0dad8;
+  --line-strong: #73817f;
+  --ink: #131c1c;
+  --ink-muted: #53615f;
+  --accent: #0b7a66;
+  --on-accent: #ffffff;
+  --accent-soft: #d8f0ea;
+  --accent-ink: #096353;
+  --focus-ring: var(--accent);
+  --danger: #c42b1f;
+  --success: #1c7a44;
+  --checker-a: #ffffff;
+  --checker-b: #e3e4e7;
+  --shadow-float: 0 8px 28px rgba(22, 24, 27, 0.16), 0 0 0 1px rgba(22, 24, 27, 0.08);
+}
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-full: 999px;
+  --size-hit: 32px;
+  --size-icon: 18px;
+  --size-toolbar: 44px;
+  --size-thumb: 56px;
+  --size-filmstrip: 76px;
+  --size-panel: 288px;
+  --font-sans: "IBM Plex Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+}

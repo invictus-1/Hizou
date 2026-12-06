@@ -1,0 +1,90 @@
+//! The Win32 calls the player needs: loading libmpv, and the window the video is drawn in.
+
+use std::ffi::c_void;
+use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
+use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::Graphics::Gdi::{GetStockObject, BLACK_BRUSH};
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_WITH_ALTERED_SEARCH_PATH};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
+
+pub fn load_library(path: &Path) -> Option<*mut c_void> {
+    let w: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let h = unsafe { LoadLibraryExW(w.as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) };
+    (!h.is_null()).then_some(h)
+}
+
+pub fn get_proc(m: *mut c_void, name: &str) -> Option<*mut c_void> {
+    let n: Vec<u8> = name.bytes().chain(Some(0)).collect();
+    unsafe { GetProcAddress(m, n.as_ptr()) }.map(|f| f as *mut c_void)
+}
+
+/// A black, hidden child of the main window for mpv to draw in. Call on the main thread.
+pub fn create_stage(parent: isize) -> isize {
+    unsafe {
+        let class = wide("HizouStage");
+        let instance = GetModuleHandleW(std::ptr::null());
+        let wc = WNDCLASSW {
+            style: 0,
+            lpfnWndProc: Some(DefWindowProcW),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: instance,
+            hIcon: std::ptr::null_mut(),
+            hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
+            hbrBackground: GetStockObject(BLACK_BRUSH),
+            lpszMenuName: std::ptr::null(),
+            lpszClassName: class.as_ptr(),
+        };
+        RegisterClassW(&wc);
+        let name = wide("");
+        CreateWindowExW(0, class.as_ptr(), name.as_ptr(), WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 16, 16, parent as HWND, std::ptr::null_mut(), instance, std::ptr::null()) as isize
+    }
+}
+
+/// Fills the main window with the stage, above the webview. Call on the main thread.
+pub fn fit_stage(parent: isize, stage: isize, show: bool) {
+    unsafe {
+        let mut r: RECT = std::mem::zeroed();
+        GetClientRect(parent as HWND, &mut r);
+        let flags = if show { SWP_SHOWWINDOW } else { SWP_NOACTIVATE };
+        SetWindowPos(stage as HWND, HWND_TOP, 0, 0, r.right, r.bottom, flags);
+    }
+}
+
+pub fn hide_stage(stage: isize) {
+    unsafe { ShowWindow(stage as HWND, SW_HIDE) };
+}
+
+/// Switches the interface (everything in the main window but the stage) on or off. It's off while a
+/// video covers it: otherwise it takes the keyboard back whenever the window is activated.
+pub fn enable_interface(parent: isize, stage: isize, on: bool) {
+    unsafe {
+        let mut h = GetWindow(parent as HWND, GW_CHILD);
+        while !h.is_null() {
+            if h != stage as HWND {
+                EnableWindow(h, on as i32);
+            }
+            h = GetWindow(h, GW_HWNDNEXT);
+        }
+    }
+}
+
+/// Gives the keyboard to mpv's own window inside the stage.
+pub fn focus_stage(stage: isize) {
+    unsafe {
+        let inner = GetWindow(stage as HWND, GW_CHILD);
+        if !inner.is_null() {
+            EnableWindow(inner, 1); // mpv turns its window off when it's inside another one
+        }
+        let to = if inner.is_null() { stage as HWND } else { inner };
+        if GetFocus() != to {
+            SetFocus(to);
+        }
+    }
+}

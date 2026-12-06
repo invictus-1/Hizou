@@ -1,0 +1,29 @@
+[package]
+name = "hizou-setup"
+version = "0.1.0"
+description = "Installs and removes Hizou"
+edition = "2021"
+license = "MIT"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+winreg = "0.52"
+mslnk = "0.1"
+dirs = "5"
+ruzstd = "0.8"
+sha2 = "0.10"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[profile.dev.package."*"]
+opt-level = 3

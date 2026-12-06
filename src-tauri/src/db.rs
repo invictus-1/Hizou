@@ -1,0 +1,215 @@
+//! The library database.
+//!
+//! An *item* is one video or image together with everything known about it: plays, O-count,
+//! resume point, tags, markers. A *file* is a place on disk where that item lives. Keeping the two
+//! apart means a file can move, be renamed or be copied without its history going anywhere.
+//!
+//! Nothing here is ever deleted because a file went away: the file is marked missing.
+
+use rusqlite::{params, Connection, OpenFlags};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, MutexGuard};
+
+pub const VIDEO: i64 = 0;
+pub const IMAGE: i64 = 1;
+
+/// Bits of `items.media`: which generated pictures exist in the media folder.
+pub const HAS_COVER: i64 = 1;
+pub const HAS_PREVIEW: i64 = 2;
+pub const HAS_SPRITE: i64 = 4;
+/// Making them was tried, so a broken file isn't tried again on every start.
+pub const TRIED: i64 = 64;
+
+/// Where a play or O came from.
+pub const SRC_HIZOU: i64 = 0;
+pub const SRC_STASH: i64 = 1;
+
+pub struct Lib {
+    pub dir: PathBuf,
+    /// Private folders are left out of everything while this is false.
+    pub unlocked: AtomicBool,
+    /// A scan, import or media run is going.
+    pub busy: AtomicBool,
+    db: Mutex<Connection>,
+}
+
+const SCHEMA: &str = "
+create table meta(key text primary key, value text) without rowid;
+create table roots(id integer primary key, path text not null unique collate nocase,
+  videos integer not null default 1, images integer not null default 1, private integer not null default 0);
+create table folders(id integer primary key, root_id integer not null references roots(id),
+  parent_id integer references folders(id), path text not null unique collate nocase, name text not null);
+create table items(id integer primary key, kind integer not null, title text, details text, date text, code text,
+  director text, added integer not null, favorite integer not null default 0, organized integer not null default 0,
+  rating integer, resume real not null default 0, watched real not null default 0, media integer not null default 0,
+  stash_id integer, unique(kind, stash_id));
+create table files(id integer primary key, item_id integer not null references items(id), main integer not null default 1,
+  folder_id integer not null references folders(id), name text not null collate nocase, size integer not null,
+  mtime integer not null, btime integer, added integer not null, missing integer not null default 0,
+  w integer, h integer, dur real, fps real, bitrate integer, format text, vcodec text, acodec text,
+  oshash text, md5 text, phash integer, unique(folder_id, name));
+create index files_item on files(item_id);
+create index files_oshash on files(oshash);
+create index files_size on files(size);
+create table plays(id integer primary key, item_id integer not null references items(id), at integer not null, src integer not null default 0);
+create index plays_item on plays(item_id);
+create table os(id integer primary key, item_id integer not null references items(id), at integer, src integer not null default 0);
+create index os_item on os(item_id);
+create table tags(id integer primary key, name text not null unique collate nocase, description text, favorite integer not null default 0);
+create table tag_parents(parent_id integer not null, child_id integer not null, primary key(parent_id, child_id)) without rowid;
+create table item_tags(item_id integer not null, tag_id integer not null, primary key(item_id, tag_id)) without rowid;
+create table markers(id integer primary key, item_id integer not null, title text not null, at real not null, until real, tag_id integer, stash_id integer unique);
+create table urls(item_id integer not null, pos integer not null, url text not null, primary key(item_id, pos)) without rowid;
+create table ext_ids(item_id integer not null, endpoint text not null, ext_id text not null, primary key(item_id, endpoint)) without rowid;
+create table collections(id integer primary key, name text not null, details text, stash_id integer unique);
+create table collection_items(collection_id integer not null, item_id integer not null, pos integer, primary key(collection_id, item_id)) without rowid;
+";
+
+impl Lib {
+    pub fn open(dir: &Path) -> Result<Lib, String> {
+        for d in ["backups", "archive", "media/cover", "media/art", "media/preview", "media/sprite", "media/marker"] {
+            std::fs::create_dir_all(dir.join(d)).map_err(|e| format!("Couldn't create {}: {e}", dir.join(d).display()))?;
+        }
+        let file = dir.join("library.db");
+        let db = Connection::open(&file).map_err(err)?;
+        db.execute_batch("pragma journal_mode=wal; pragma synchronous=full; pragma foreign_keys=on; pragma busy_timeout=5000;").map_err(err)?;
+        let version: i64 = db.query_row("pragma user_version", [], |r| r.get(0)).map_err(err)?;
+        match version {
+            0 => db.execute_batch(&format!("begin; {SCHEMA} pragma user_version=1; commit;")).map_err(err)?,
+            1 => {}
+            v => return Err(format!("This library was made by a newer Hizou (version {v}). Update Hizou to open it.")),
+        }
+        let lib = Lib { dir: dir.to_path_buf(), unlocked: AtomicBool::new(false), busy: AtomicBool::new(false), db: Mutex::new(db) };
+        let locked = lib.meta("pin").is_some();
+        lib.unlocked.store(!locked, std::sync::atomic::Ordering::Relaxed);
+        Ok(lib)
+    }
+
+    /// A poisoned lock only means another thread panicked; SQLite itself rolled back.
+    pub fn db(&self) -> MutexGuard<'_, Connection> {
+        self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn media(&self, rel: &str) -> PathBuf {
+        self.dir.join("media").join(rel)
+    }
+
+    pub fn meta(&self, key: &str) -> Option<String> {
+        self.db().query_row("select value from meta where key=?1", [key], |r| r.get(0)).ok()
+    }
+
+    pub fn set_meta(&self, key: &str, value: Option<&str>) -> Result<(), String> {
+        let db = self.db();
+        match value {
+            Some(v) => db.execute("insert or replace into meta values(?1,?2)", params![key, v]),
+            None => db.execute("delete from meta where key=?1", [key]),
+        }
+        .map(|_| ())
+        .map_err(err)
+    }
+
+    /// Keeps one backup a day and the newest fourteen.
+    pub fn daily_backup(&self) -> Result<(), String> {
+        let name = format!("library-{}.db", chrono::Local::now().format("%Y-%m-%d"));
+        let to = self.dir.join("backups").join(name);
+        if to.exists() {
+            return Ok(());
+        }
+        self.backup_to(&to)?;
+        let mut old: Vec<PathBuf> = std::fs::read_dir(self.dir.join("backups"))
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("library-")) && p.extension().is_some_and(|x| x == "db"))
+            .collect();
+        old.sort();
+        for p in old.iter().rev().skip(14) {
+            let _ = std::fs::remove_file(p);
+        }
+        Ok(())
+    }
+
+    /// Written under a temporary name first, so a half-finished copy is never taken for a backup.
+    pub fn backup_to(&self, to: &Path) -> Result<(), String> {
+        copy_db(&self.db(), to)
+    }
+}
+
+/// A compact, consistent copy of a database, even while something else is writing to it.
+pub fn copy_db(db: &Connection, to: &Path) -> Result<(), String> {
+    let tmp = to.with_extension("partial");
+    let _ = std::fs::remove_file(&tmp);
+    db.execute("vacuum into ?1", [tmp.to_string_lossy()]).map_err(err)?;
+    std::fs::rename(&tmp, to).map_err(|e| e.to_string())
+}
+
+/// Opens someone else's database without leaving anything behind. SQLite normally puts helper
+/// files next to a database even to read it; when the other app isn't using it (no -wal file),
+/// opening it as immutable avoids that.
+pub fn open_readonly(path: &Path) -> Result<Connection, String> {
+    let idle = !PathBuf::from(format!("{}-wal", path.display())).metadata().is_ok_and(|m| m.len() > 0);
+    let mut uri = String::from("file:/");
+    for b in path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/").bytes() {
+        if b.is_ascii_alphanumeric() || b"/:-_.~".contains(&b) {
+            uri.push(b as char);
+        } else {
+            uri += &format!("%{b:02X}");
+        }
+    }
+    uri += if idle { "?immutable=1" } else { "?mode=ro" };
+    let c = Connection::open_with_flags(uri, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(err)?;
+    c.execute_batch("pragma busy_timeout=5000;").map_err(err)?;
+    Ok(c)
+}
+
+pub fn err(e: rusqlite::Error) -> String {
+    format!("Library database: {e}")
+}
+
+pub fn now() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+/// The folder row for `path`, creating it and the folders between it and its root.
+pub fn ensure_folder(db: &Connection, root_id: i64, root: &str, path: &str) -> rusqlite::Result<i64> {
+    if let Ok(id) = db.query_row("select id from folders where path=?1", [path], |r| r.get(0)) {
+        return Ok(id);
+    }
+    let p = Path::new(path);
+    let parent = match p.parent() {
+        Some(up) if path.len() > root.len() => Some(ensure_folder(db, root_id, root, &up.to_string_lossy())?),
+        _ => None,
+    };
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string());
+    db.execute("insert into folders(root_id,parent_id,path,name) values(?1,?2,?3,?4)", params![root_id, parent, path, name])?;
+    Ok(db.last_insert_rowid())
+}
+
+/// Is `path` the folder `root` or inside it? (Windows paths: case doesn't matter.)
+pub fn within(path: &str, root: &str) -> bool {
+    let (p, r) = (path.to_lowercase(), root.trim_end_matches('\\').to_lowercase());
+    p == r || p.strip_prefix(&r).is_some_and(|rest| rest.starts_with('\\'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reading_another_database_leaves_nothing_behind() {
+        let dir = std::env::temp_dir().join(format!("hizou ro #é {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("x.sqlite");
+        Connection::open(&file).unwrap().execute_batch("pragma journal_mode=wal; create table t(a); insert into t values(7);").unwrap();
+        let n: i64 = open_readonly(&file).unwrap().query_row("select a from t", [], |r| r.get(0)).unwrap();
+        assert_eq!((n, std::fs::read_dir(&dir).unwrap().count()), (7, 1));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn within_needs_a_whole_folder_name() {
+        assert!(within(r"E:\Videos\Anime", r"e:\videos"));
+        assert!(within(r"E:\Videos", r"E:\Videos\"));
+        assert!(within(r"E:\x", r"E:\"));
+        assert!(!within(r"E:\Videos2", r"E:\Videos"));
+    }
+}

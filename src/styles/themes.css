@@ -1,0 +1,155 @@
+/* Extra colour themes. Dark and Light live in tokens.css (from the design system); these follow
+   the same token set and the same contrast rules: text 4.5:1 on every surface, accent 3:1.
+   Any element with data-theme takes that theme's colours, which the Settings swatches use. */
+
+[data-theme="dark"], [data-theme="midnight"], [data-theme="oled"], [data-theme="forest"], [data-theme="plum"], [data-theme="nightshade"] { color-scheme: dark; }
+[data-theme="light"], [data-theme="paper"], [data-theme="rose"] { color-scheme: light; }
+
+[data-theme="midnight"] {
+  --canvas: #0a0e17;
+  --surface: #121826;
+  --surface-raised: #1a2233;
+  --scrim: rgba(10, 14, 23, 0.78);
+  --line: #2a3447;
+  --line-strong: #6b7891;
+  --ink: #e8edf5;
+  --ink-muted: #9ba6b8;
+  --accent: #5b9dff;
+  --on-accent: #04122b;
+  --accent-soft: #15284a;
+  --accent-ink: #8bbaff;
+  --focus-ring: var(--accent);
+  --danger: #ff7a70;
+  --success: #5cd08e;
+  --checker-a: #1c2332;
+  --checker-b: #141a26;
+  --shadow-float: 0 8px 28px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(140, 180, 255, 0.08);
+}
+
+/* True black: the photo is the only thing that glows. Accent is plain white. */
+[data-theme="oled"] {
+  --canvas: #000000;
+  --surface: #0b0b0c;
+  --surface-raised: #161618;
+  --scrim: rgba(0, 0, 0, 0.8);
+  --line: #26272a;
+  --line-strong: #6b6e74;
+  --ink: #f2f2f3;
+  --ink-muted: #a3a5aa;
+  --accent: #e9e9eb;
+  --on-accent: #000000;
+  --accent-soft: #2a2b2e;
+  --accent-ink: #ffffff;
+  --focus-ring: var(--accent);
+  --danger: #ff7a70;
+  --success: #5cd08e;
+  --checker-a: #161616;
+  --checker-b: #0b0b0b;
+  --shadow-float: 0 8px 28px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+[data-theme="forest"] {
+  --canvas: #0b100d;
+  --surface: #131a16;
+  --surface-raised: #1b241f;
+  --scrim: rgba(11, 16, 13, 0.78);
+  --line: #2b3830;
+  --line-strong: #6a7d70;
+  --ink: #e6eee8;
+  --ink-muted: #9fb0a5;
+  --accent: #4fc98a;
+  --on-accent: #03190d;
+  --accent-soft: #163223;
+  --accent-ink: #7ddcaa;
+  --focus-ring: var(--accent);
+  --danger: #ff7a70;
+  --success: #8fd19e;
+  --checker-a: #1d2620;
+  --checker-b: #151c18;
+  --shadow-float: 0 8px 28px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(160, 255, 200, 0.06);
+}
+
+[data-theme="plum"] {
+  --canvas: #110c14;
+  --surface: #1a131e;
+  --surface-raised: #241b29;
+  --scrim: rgba(17, 12, 20, 0.78);
+  --line: #382c3e;
+  --line-strong: #7f6f88;
+  --ink: #f0eaf2;
+  --ink-muted: #b0a3b6;
+  --accent: #c18cff;
+  --on-accent: #1c0733;
+  --accent-soft: #2f1f45;
+  --accent-ink: #d6b2ff;
+  --focus-ring: var(--accent);
+  --danger: #ff7a70;
+  --success: #5cd08e;
+  --checker-a: #261d2b;
+  --checker-b: #1b151f;
+  --shadow-float: 0 8px 28px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(220, 180, 255, 0.07);
+}
+
+/* Nightshade: true black with a vivid violet accent. */
+[data-theme="nightshade"] {
+  --canvas: #000000;
+  --surface: #0c0a10;
+  --surface-raised: #17121f;
+  --scrim: rgba(0, 0, 0, 0.8);
+  --line: #2a2236;
+  --line-strong: #74679a;
+  --ink: #f1edf7;
+  --ink-muted: #a99fbd;
+  --accent: #8b4cf2;
+  --on-accent: #ffffff;
+  --accent-soft: #2b1a4a;
+  --accent-ink: #c4a1ff;
+  --focus-ring: var(--accent);
+  --danger: #ff7a70;
+  --success: #5cd08e;
+  --checker-a: #17131d;
+  --checker-b: #0c0a10;
+  --shadow-float: 0 8px 28px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(139, 76, 242, 0.16);
+}
+
+[data-theme="paper"] {
+  --canvas: #efe9df;
+  --surface: #fbf8f2;
+  --surface-raised: #f4efe6;
+  --scrim: rgba(251, 248, 242, 0.85);
+  --line: #ddd3c4;
+  --line-strong: #857a6a;
+  --ink: #2a241c;
+  --ink-muted: #655b4d;
+  --accent: #a2531c;
+  --on-accent: #ffffff;
+  --accent-soft: #f3e2cf;
+  --accent-ink: #8a4413;
+  --focus-ring: var(--accent);
+  --danger: #b3261e;
+  --success: #2b6f39;
+  --checker-a: #fbf8f2;
+  --checker-b: #e9e1d4;
+  --shadow-float: 0 8px 28px rgba(42, 36, 28, 0.16), 0 0 0 1px rgba(42, 36, 28, 0.08);
+}
+
+[data-theme="rose"] {
+  --canvas: #f3ebee;
+  --surface: #fffafb;
+  --surface-raised: #f8f0f3;
+  --scrim: rgba(255, 250, 251, 0.85);
+  --line: #e5d4da;
+  --line-strong: #8a7880;
+  --ink: #2a1c22;
+  --ink-muted: #68555d;
+  --accent: #c2386e;
+  --on-accent: #ffffff;
+  --accent-soft: #fbe1eb;
+  --accent-ink: #a52a5b;
+  --focus-ring: var(--accent);
+  --danger: #b3261e;
+  --success: #2b6f39;
+  --checker-a: #fffafb;
+  --checker-b: #eddfe4;
+  --shadow-float: 0 8px 28px rgba(42, 28, 34, 0.16), 0 0 0 1px rgba(42, 28, 34, 0.08);
+}

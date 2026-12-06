@@ -1,0 +1,265 @@
+// Details, the image viewer, stats, settings and the first-run screen.
+import { invoke } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { open as pickFolder } from '@tauri-apps/plugin-dialog';
+import React, { useEffect, useRef, useState } from 'react';
+import { bytes, clock, coverUrl, dateTime, fileUrl, label, many, mediaUrl, quality, type Library, type Row } from './model';
+import { Button, cx, Icon, IconButton } from './ui';
+
+export type Say = (text: unknown) => void;
+
+/* ---------- Details ---------- */
+type Info = {
+  path: string; plays: number[]; os: Array<number | null>; markers: Array<{ id: number; title: string; at: number }>; urls: string[]; copies: string[];
+  info: { vcodec: string | null; acodec: string | null; fps: number | null; bitrate: number | null; details: string | null; date: string | null };
+};
+type Shot = { t: number; x: number; y: number; w: number; h: number };
+
+function Scenes({ item, play }: { item: number; play: (at: number) => void }) {
+  const [shots, setShots] = useState<Shot[]>([]);
+  useEffect(() => {
+    let on = true;
+    setShots([]);
+    fetch(mediaUrl(`sprite/${item}.vtt`)).then((r) => r.text()).then((t) => {
+      const all = [...t.matchAll(/(\d+):(\d+):([\d.]+) -->.*\r?\n.*#xywh=(\d+),(\d+),(\d+),(\d+)/g)]
+        .map((m) => ({ t: +m[1] * 3600 + +m[2] * 60 + +m[3], x: +m[4], y: +m[5], w: +m[6], h: +m[7] }));
+      const n = Math.min(12, all.length);
+      if (on) setShots(Array.from({ length: n }, (_, i) => all[Math.floor(((i + 0.5) * all.length) / n)]));
+    }).catch(() => {});
+    return () => { on = false; };
+  }, [item]);
+  if (!shots.length) return null;
+  return (
+    <section><h3>Jump to</h3><div className="hz-shots">{shots.map((s, i) => {
+      const k = 78 / s.w;
+      return (
+        <button key={i} type="button" title={`Play from ${clock(s.t)}`} onClick={() => play(s.t)} style={{ height: Math.min(78, s.h * k) }}>
+          <i style={{ width: s.w, height: s.h, transform: `scale(${k})`, backgroundImage: `url(${mediaUrl(`sprite/${item}.jpg`)})`, backgroundPosition: `-${s.x}px -${s.y}px` }} />
+        </button>);
+    })}</div></section>
+  );
+}
+
+export function Details({ lib, row, onClose, play, reload, say }: { lib: Library; row: Row; onClose: () => void; play: (from?: number) => void; reload: () => void; say: Say }) {
+  const [d, setD] = useState<Info | null>(null);
+  const [title, setTitle] = useState('');
+  useEffect(() => { let on = true; invoke<Info>('details', { file: row.id }).then((v) => on && setD(v), say); return () => { on = false; }; }, [row]);
+  useEffect(() => setTitle(row.title ?? ''), [row.id, row.title]);
+  const tags = lib.tags.filter((t) => lib.tagged.get(row.item)?.has(t.id));
+  const tag = (name: string, on: boolean) => invoke('tag_item', { item: row.item, name, on }).then(reload, say);
+  const src = coverUrl(lib, row);
+  const facts: Array<[string, React.ReactNode]> = [
+    ['Modified', dateTime(row.modified)], ['Created', dateTime(row.created)], ['Added', dateTime(row.added)], ['Size', bytes(row.size)],
+    ...(row.w ? [['Picture', `${row.w} × ${row.h}${quality(row) && ` (${quality(row)})`}`] as [string, string]] : []),
+    ...(row.video ? [['Length', clock(row.dur)], ['Format', [d?.info.vcodec, d?.info.acodec, d?.info.fps && `${Math.round(d.info.fps * 100) / 100} fps`].filter(Boolean).join(', ')], ['Watched', clock(row.watched)]] as Array<[string, string]> : []),
+  ];
+  return (
+    <aside className="hz-details" aria-label="Details">
+      <div className="hz-details-head"><b>Details</b><IconButton icon="close" label="Close details" onClick={onClose} /></div>
+      <div className="hz-details-body">
+        {src && <button type="button" className="hz-art" onClick={() => play()} aria-label={row.video ? 'Play' : 'Open'}><img src={src} alt="" /></button>}
+        <input className="hz-input hz-title" aria-label="Title" value={title} placeholder={label({ ...row, title: null })} onChange={(e) => setTitle(e.target.value)}
+          onBlur={() => { if (title.trim() !== (row.title ?? '')) invoke('set_title', { item: row.item, title }).catch(say); }} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+        <div className="hz-row">
+          <Button variant="primary" icon="play" onClick={() => play()}>{!row.video ? 'Open' : row.resume > 5 ? `Resume ${clock(row.resume)}` : 'Play'}</Button>
+          <IconButton icon={row.fav ? 'heart-on' : 'heart'} label={row.fav ? 'Remove from favorites' : 'Add to favorites'} active={row.fav} onClick={() => invoke('set_favorite', { item: row.item, on: !row.fav }).catch(say)} />
+          {row.video && <IconButton icon="external" label="Open in Dōga (plays there aren't counted)" onClick={() => invoke('open_doga', { file: row.id }).catch(say)} />}
+          <IconButton icon="folder" label="Show in File Explorer" onClick={() => invoke('show_in_folder', { file: row.id }).catch(say)} />
+        </div>
+        <div className="hz-counts">
+          <div><b>{row.plays.toLocaleString()}</b><span>{row.plays === 1 ? 'play' : 'plays'}</span></div>
+          <div><b>{row.o.toLocaleString()}</b><span>O-count</span></div>
+          <IconButton icon="undo" label="Take back the last one counted in Hizou" onClick={() => invoke('count_o', { item: row.item, up: false }).catch(say)} />
+          <IconButton icon="plus" label="Add one to the O-count" onClick={() => invoke('count_o', { item: row.item, up: true }).catch(say)} />
+        </div>
+        {row.video && !!(row.media & 4) && <Scenes item={row.item} play={play} />}
+        {!!d?.markers.length && <section><h3>Markers</h3>{d.markers.map((m) => <button key={m.id} type="button" className="hz-mark" onClick={() => play(m.at)}><span>{clock(m.at)}</span>{m.title}</button>)}</section>}
+        <section><h3>Tags</h3><div className="hz-tags">
+          {tags.map((t) => <button key={t.id} type="button" title="Remove this tag" onClick={() => tag(t.name, false)}>{t.name}<Icon name="close" size={12} /></button>)}
+          <input className="hz-input" list="hz-all-tags" placeholder="Add a tag" aria-label="Add a tag" onKeyDown={(e) => { if (e.key === 'Enter' && e.currentTarget.value.trim()) { tag(e.currentTarget.value, true); e.currentTarget.value = ''; } }} />
+          <datalist id="hz-all-tags">{lib.tags.map((t) => <option key={t.id} value={t.name} />)}</datalist>
+        </div></section>
+        <section><h3>File</h3><dl>{facts.map(([k, v]) => <React.Fragment key={k}><dt>{k}</dt><dd>{v}</dd></React.Fragment>)}</dl>
+          <p className="hz-path">{d?.path}</p>{d?.copies.map((c) => <p key={c} className="hz-path">Also at {c}</p>)}</section>
+        {d?.info.details && <section><h3>Notes</h3><p>{d.info.details}</p></section>}
+        {!!d?.urls.length && <section><h3>Links</h3>{d.urls.map((u) => <p key={u} className="hz-path">{u}</p>)}</section>}
+        {!!d?.plays.length && <section><h3>Played</h3>{d.plays.slice(0, 20).map((t, i) => <p key={i} className="hz-when">{dateTime(t)}</p>)}{d.plays.length > 20 && <p className="hz-when">and {d.plays.length - 20} more</p>}</section>}
+      </div>
+    </aside>
+  );
+}
+
+/* ---------- Image viewer ---------- */
+export function Viewer({ lib, rows, start, onClose, say }: { lib: Library; rows: Row[]; start: number; onClose: (at: Row) => void; say: Say }) {
+  const [i, setI] = useState(start);
+  const [strip, setStrip] = useState(false);
+  const r = rows[i];
+  const box = useRef<HTMLDivElement>(null);
+  const last = useRef(0);
+  const go = (by: number) => setI((n) => Math.max(0, Math.min(rows.length - 1, n + by)));
+  const close = () => { getCurrentWindow().setFullscreen(false).catch(() => {}); onClose(r); };
+  useEffect(() => { for (const n of [i + 1, i + 2, i - 1]) if (rows[n]) new Image().src = fileUrl(lib, rows[n]); }, [i]);
+  useEffect(() => { if (strip) box.current?.querySelector(`[data-p="${i}"]`)?.scrollIntoView(); }, [strip]);
+  useEffect(() => {
+    const key = async (e: KeyboardEvent) => {
+      const k = e.key;
+      if (k === 'Escape' || k === 'Backspace') close();
+      else if (k === 's' || k === 'S') setStrip((s) => !s);
+      else if (k === 'o') invoke('count_o', { item: r.item, up: true }).then(() => say('Counted'), say);
+      else if (k === 'f' || k === 'F11') { e.preventDefault(); const w = getCurrentWindow(); w.setFullscreen(!(await w.isFullscreen())).catch(say); }
+      else if (!strip && (k === 'ArrowRight' || k === 'ArrowDown' || k === ' ' || k === 'PageDown')) { e.preventDefault(); go(1); }
+      else if (!strip && (k === 'ArrowLeft' || k === 'ArrowUp' || k === 'PageUp')) { e.preventDefault(); go(-1); }
+      else if (strip && (k === ' ' || k === 'ArrowDown' || k === 'ArrowUp')) { e.preventDefault(); box.current?.scrollBy({ top: (k === 'ArrowUp' ? -0.85 : 0.85) * innerHeight, behavior: 'smooth' }); }
+    };
+    addEventListener('keydown', key);
+    return () => removeEventListener('keydown', key);
+  });
+  // Scrolling keeps the page number right, so switching back lands on the page you were reading.
+  const track = () => {
+    const el = document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest<HTMLElement>('[data-p]');
+    if (el) setI(Number(el.dataset.p));
+  };
+  return (
+    <div className="hz-viewer" role="dialog" aria-label="Image viewer">
+      <div className="hz-viewer-bar">
+        <IconButton icon="back" label="Back (Esc)" onClick={close} /><span className="hz-viewer-name">{label(r)}</span><span className="hz-viewer-n">{i + 1} / {rows.length}</span>
+        <IconButton icon={strip ? 'image' : 'list'} label={strip ? 'One page at a time (S)' : 'Scroll all pages (S)'} onClick={() => setStrip(!strip)} />
+      </div>
+      {strip
+        ? <div ref={box} className="hz-strip" onScroll={track}>{rows.map((p, n) => <img key={p.id} data-p={n} src={fileUrl(lib, p)} alt="" loading="lazy" style={{ aspectRatio: p.w && p.h ? `${p.w} / ${p.h}` : '3 / 4' }} />)}</div>
+        : <div className="hz-page" onClick={(e) => go(e.clientX < innerWidth / 3 ? -1 : 1)} onWheel={(e) => { const t = performance.now(); if (t - last.current > 60) { last.current = t; go(Math.sign(e.deltaY)); } }}>
+          <img key={r.id} src={fileUrl(lib, r)} alt="" draggable={false} /></div>}
+    </div>
+  );
+}
+
+/* ---------- Stats ---------- */
+function Months({ title, data }: { title: string; data: Array<[string, number]> }) {
+  const [at, setAt] = useState<number | null>(null);
+  // Months with nothing still take their place, so gaps look like gaps.
+  const all: Array<[string, number]> = [];
+  if (data.length) {
+    const have = new Map(data), d = new Date(data[0][0] + '-15T12:00'), end = new Date();
+    for (; d <= end || d.getMonth() === end.getMonth() && d.getFullYear() === end.getFullYear(); d.setMonth(d.getMonth() + 1)) {
+      const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      all.push([k, have.get(k) ?? 0]);
+    }
+  }
+  const shown = all.slice(-36), max = Math.max(1, ...shown.map((m) => m[1]));
+  const name = (k: string) => new Date(k + '-15T12:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  return (
+    <section className="hz-chart"><h2>{title}</h2>
+      <p>{at == null ? (shown.length ? `Busiest month: ${max.toLocaleString()}` : 'Nothing yet') : `${name(shown[at][0])}: ${shown[at][1].toLocaleString()}`}</p>
+      <div className="hz-bars" onMouseLeave={() => setAt(null)}>{shown.map(([k, n], i) => (
+        <div key={k} className={cx(at === i && 'on')} onMouseEnter={() => setAt(i)} aria-label={`${name(k)}: ${n}`}><i style={{ height: `${(n / max) * 100}%` }} />{(k.endsWith('-01') || i === 0) && <span>{k.slice(0, 4)}</span>}</div>))}</div>
+    </section>
+  );
+}
+
+export function Stats({ lib, open, say }: { lib: Library; open: (r: Row) => void; say: Say }) {
+  const [s, setS] = useState<{ plays: Array<[string, number]>; os: Array<[string, number]> } | null>(null);
+  useEffect(() => { invoke<any>('stats').then(setS, say); }, [lib]);
+  const main = lib.rows.filter((r) => r.main), videos = main.filter((r) => r.video);
+  const sum = (f: (r: Row) => number) => main.reduce((n, r) => n + f(r), 0);
+  const hours = (n: number) => (n / 3600).toLocaleString(undefined, { maximumFractionDigits: n < 36000 ? 1 : 0 });
+  const tiles: Array<[string, string]> = [[sum((r) => r.plays).toLocaleString(), 'plays'], [sum((r) => r.o).toLocaleString(), 'O-count'], [hours(sum((r) => r.watched)), 'hours watched'],
+    [videos.length.toLocaleString(), 'videos'], [hours(videos.reduce((n, r) => n + r.dur, 0)), 'hours of video'], [(main.length - videos.length).toLocaleString(), 'images'], [bytes(sum((r) => (r.missing ? 0 : r.size))), 'on disk']];
+  const top = (k: 'plays' | 'o') => [...main].filter((r) => r[k] > 0).sort((a, b) => b[k] - a[k]).slice(0, 10);
+  const Top = ({ title, k }: { title: string; k: 'plays' | 'o' }) => (
+    <section><h2>{title}</h2><ol className="hz-top">{top(k).map((r) => <li key={r.id}><button type="button" onClick={() => open(r)}><span>{label(r)}</span><b>{r[k]}</b></button></li>)}</ol></section>
+  );
+  return (
+    <div className="hz-doc hz-stats">
+      <div className="hz-tiles">{tiles.map(([n, l]) => <div key={l}><b>{n}</b><span>{l}</span></div>)}</div>
+      <div className="hz-two"><Months title="Plays by month" data={s?.plays ?? []} /><Months title="O-count by month" data={s?.os ?? []} /></div>
+      <div className="hz-two"><Top title="Most played" k="plays" /><Top title="Highest O-count" k="o" /></div>
+    </div>
+  );
+}
+
+/* ---------- Stash import ---------- */
+type Report = { lines: Array<{ label: string; stash: number; hizou: number }>; skipped: string[] };
+export function StashImport({ busy, after, say, again }: { busy: boolean; after: () => Promise<void>; say: Say; again?: boolean }) {
+  const [dir, setDir] = useState<string | null>(null);
+  const [report, setReport] = useState<Report | null>(null);
+  const [working, setWorking] = useState(false);
+  useEffect(() => { invoke<string | null>('guess_stash').then(setDir, say); }, []);
+  const run = async () => {
+    setWorking(true);
+    try { setReport(await invoke<Report>('import_stash', { dir })); } catch (e) { say(e); }
+    setWorking(false);
+  };
+  if (report) return (
+    <div className="hz-report"><h2>Your Stash library is in</h2>
+      <table><thead><tr><th /><th>Stash</th><th>Hizou</th></tr></thead><tbody>{report.lines.map((l) => <tr key={l.label}><td>{l.label}</td><td>{l.stash.toLocaleString()}</td><td>{l.hizou.toLocaleString()}</td></tr>)}</tbody></table>
+      <p>Hizou makes any missing covers and previews itself, in the background.{report.skipped.length > 0 && ` Not brought over: ${report.skipped.join(', ')}. They stay in the copy of your Stash database that Hizou keeps.`}</p>
+      <Button variant="primary" onClick={after} disabled={busy}>{busy ? 'Checking your folders…' : 'Open my library'}</Button>
+    </div>
+  );
+  return (
+    <div className="hz-import"><p className="hz-path">{dir ?? 'Choose the folder that has stash-go.sqlite in it.'}</p>
+      <div className="hz-row"><Button variant={again ? 'quiet' : 'primary'} disabled={!dir || busy || working} onClick={run}>{working ? 'Importing…' : again ? 'Import again' : 'Import from Stash'}</Button>
+        <Button variant="ghost" disabled={busy || working} onClick={async () => { const d = await pickFolder({ directory: true, title: 'Your Stash folder' }); if (typeof d === 'string') setDir(d); }}>Choose another folder</Button></div>
+    </div>
+  );
+}
+
+export function Welcome({ busy, after, addFolder, say }: { busy: boolean; after: () => Promise<void>; addFolder: () => void; say: Say }) {
+  return (
+    <div className="hz-welcome"><h1>Hizou <span>秘蔵</span></h1>
+      <p>Bring your Stash library over with its plays, O-counts, resume points, covers and previews. Stash itself isn't changed.</p>
+      <StashImport {...{ busy, after, say }} />
+      <p className="hz-or">No Stash? <Button variant="ghost" icon="folder" disabled={busy} onClick={addFolder}>Add a folder</Button></p>
+    </div>
+  );
+}
+
+/* ---------- Settings ---------- */
+export const THEMES: Record<string, string> = { dark: 'Dark', light: 'Light', midnight: 'Midnight', oled: 'True black', forest: 'Forest', plum: 'Plum', nightshade: 'Nightshade', paper: 'Paper', rose: 'Rose' };
+const KEYS: Array<[string, string]> = [['Ctrl+F', 'Search'], ['Arrows, Enter', 'Move around and open'], ['I', 'Details'], ['Alt+←, mouse back', 'Go back'], ['F9', 'Hide: close the video, lock and minimize'],
+  ['Space', 'Play or pause'], ['← →', '5 seconds (Ctrl: 1 minute)'], [', .', 'One frame'], ['Page Up / Down', 'Previous or next video'], ['O / Shift+O', 'Count, or take one back'], ['F, double-click', 'Fullscreen'], ['V / B', 'Subtitles / audio track'], ['[ ]', 'Speed'], ['S', 'Image viewer: scroll all pages']];
+
+export type Update = { current: string; ready: string | null; checked: number | null; auto: boolean };
+
+function Updates({ update, setUpdate, say }: { update: Update; setUpdate: (u: Update) => void; say: Say }) {
+  const [state, setState] = useState<'' | 'checking' | 'done'>('');
+  const check = () => { setState('checking'); invoke<Update>('check_update').then((u) => { setUpdate(u); setState('done'); }, (e) => { say(e); setState(''); }); };
+  return (
+    <section><h2>Updates</h2>
+      <p role="status">{update.ready ? `Hizou ${update.ready} is downloaded and ready. You have ${update.current}. Updating closes Hizou and opens it again.`
+        : `Hizou ${update.current}.${state === 'done' ? ' You have the newest version.' : update.checked ? ` Last checked ${dateTime(update.checked)}.` : ''}`}</p>
+      <div className="hz-row">{update.ready && <Button variant="primary" onClick={() => invoke('install_update').catch(say)}>Update now</Button>}
+        <Button disabled={state === 'checking'} onClick={check}>{state === 'checking' ? 'Checking…' : 'Check for updates'}</Button>
+        <label className="hz-check"><input type="checkbox" checked={update.auto} onChange={(e) => invoke<Update>('set_auto_update', { on: e.target.checked }).then(setUpdate, say)} />Check twice a day</label></div>
+      <p>Updates come from Hizou's page on GitHub. That's the only thing Hizou uses the internet for, and nothing about your library is sent.</p></section>
+  );
+}
+
+export function Settings({ lib, busy, theme, setTheme, addFolder, scan, reload, after, say, update, setUpdate }: {
+  lib: Library; busy: boolean; theme: string; setTheme: (t: string) => void; addFolder: () => void; scan: () => void; reload: () => void; after: () => Promise<void>; say: Say; update: Update | null; setUpdate: (u: Update) => void;
+}) {
+  const [old, setOld] = useState('');
+  const [pin, setPin] = useState('');
+  const savePin = (value: string) => invoke('set_pin', { old, new: value }).then(() => { setOld(''); setPin(''); say(value ? 'PIN saved' : 'PIN removed. Every folder is visible again.'); reload(); }, say);
+  return (
+    <div className="hz-doc hz-settings">
+      <section><h2>Library folders</h2>
+        <table className="hz-roots"><thead><tr><th>Folder</th><th>Videos</th><th>Images</th><th>Private</th></tr></thead><tbody>{lib.roots.map((r) => {
+          const set = (c: Partial<typeof r>) => invoke('set_root', { ...r, ...c }).then(reload, say);
+          return <tr key={r.id}><td className="hz-path">{r.path}</td>{(['videos', 'images', 'private'] as const).map((k) => <td key={k}><input type="checkbox" aria-label={`${k}: ${r.path}`} checked={r[k]} disabled={busy} onChange={(e) => set({ [k]: e.target.checked })} /></td>)}</tr>;
+        })}</tbody></table>
+        <div className="hz-row"><Button icon="plus" disabled={busy} onClick={addFolder}>Add a folder</Button><Button disabled={busy} onClick={scan}>Check for changes</Button></div>
+        <p>Hizou checks these folders each time it starts. It never moves, changes or deletes your files.</p></section>
+      <section><h2>Private folders</h2>
+        <p>Folders ticked Private stay out of sight, with their plays and stats, until you enter the PIN. This hides them inside Hizou. The files themselves aren't encrypted and can still be opened in File Explorer.</p>
+        <div className="hz-row">{lib.hasPin && <input className="hz-input" type="password" placeholder="Current PIN" aria-label="Current PIN" value={old} onChange={(e) => setOld(e.target.value)} />}
+          <input className="hz-input" type="password" placeholder={lib.hasPin ? 'New PIN' : 'Choose a PIN'} aria-label="New PIN" value={pin} onChange={(e) => setPin(e.target.value)} />
+          <Button disabled={!pin} onClick={() => savePin(pin)}>{lib.hasPin ? 'Change PIN' : 'Set PIN'}</Button>{lib.hasPin && <Button variant="danger" disabled={!old} onClick={() => savePin('')}>Remove PIN</Button>}</div></section>
+      <section><h2>Theme</h2><div className="hz-themes">{Object.entries(THEMES).map(([id, name]) => <button key={id} type="button" data-theme={id} aria-pressed={theme === id} onClick={() => setTheme(id)}><i />{name}</button>)}</div></section>
+      <section><h2>Stash</h2><p>Importing again updates the history that came from Stash. Anything counted in Hizou is kept.</p><StashImport again {...{ busy, after, say }} /></section>
+      {update && <Updates {...{ update, setUpdate, say }} />}
+      <section><h2>Keys</h2><dl className="hz-keys">{KEYS.map(([k, v]) => <React.Fragment key={k}><dt>{k}</dt><dd>{v}</dd></React.Fragment>)}</dl></section>
+      <p>{many(lib.rows.filter((r) => r.missing).length, 'file')} in the library can't be found on disk. Their history is kept, and they come back by themselves if the files do.</p>
+    </div>
+  );
+}
