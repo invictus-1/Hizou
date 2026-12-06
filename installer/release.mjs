@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 process.chdir(join(import.meta.dirname, '..'));
 const [version, notes] = process.argv.slice(2);
@@ -25,9 +25,10 @@ for (const f of ['src-tauri/Cargo.toml', 'installer/src-tauri/Cargo.toml']) writ
 execFileSync('npm install --package-lock-only --ignore-scripts', { stdio: 'inherit', shell: true });
 // Without this, the programs would carry this PC's user name in their build paths.
 execFileSync('npm run setup', { stdio: 'inherit', shell: true, env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: `--remap-path-prefix=${homedir()}=.` } });
+const plain = (s) => s.split(sep).join('/').replaceAll('//', '/').toLowerCase();
 for (const f of ['hizou.exe', 'hizou-setup.exe']) {
-  const text = readFileSync(`src-tauri/target/release/${f}`, 'latin1').replaceAll('\\', '/').replaceAll('\', '/').toLowerCase();
-  if (text.includes(homedir().replaceAll('\', '/').toLowerCase())) stop(`${f} still contains ${homedir()}.`);
+  const text = plain(readFileSync(`src-tauri/target/release/${f}`, 'latin1'));
+  if (text.includes(plain(homedir()))) stop(`${f} still contains ${homedir()}.`);
 }
 
 mkdirSync('release', { recursive: true });
