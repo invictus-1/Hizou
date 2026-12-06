@@ -46,13 +46,12 @@ pub struct Slot(Mutex<Option<Arc<Player>>>);
 
 fn find(app: &AppHandle, rel: &str, dev: &str) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut places = vec![exe.parent()?.join(rel)];
     if let Ok(res) = app.path().resource_dir() {
         places.push(res.join(rel));
     }
     if cfg!(debug_assertions) || std::env::var_os("HIZOU_DATA").is_some() {
-        places.push(root.join(dev));
+        places.push(exe.ancestors().nth(3)?.join(dev)); // src-tauri, from target/release/hizou.exe
     }
     places.into_iter().find(|p| p.is_file())
 }
