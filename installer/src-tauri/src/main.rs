@@ -29,6 +29,8 @@ const APP: &str = "Hizou";
 const EXE: &str = "Hizou.exe";
 const UNINSTALLER: &str = "Uninstall Hizou.exe";
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Hizou";
+/// The world the setup showed last. A new Hizou starts in it.
+const WORLD: &str = "world.txt";
 const MAGIC: &[u8; 8] = b"HIZOUPK1";
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -171,6 +173,8 @@ struct Info {
     /// Version already installed, if any (an upgrade or reinstall).
     installed: Option<String>,
     size_mb: f32,
+    /// The world shown last time (ui/worlds.js).
+    world: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -194,6 +198,7 @@ fn info(state: State<AppState>) -> Info {
         has_library: library_dir().join("library.db").is_file(),
         installed: RegKey::predef(HKEY_CURRENT_USER).open_subkey(UNINSTALL_KEY).and_then(|k| k.get_value("DisplayVersion")).ok(),
         size_mb: Payload::open().map(|p| p.total() as f32 / 1_048_576.0).unwrap_or(0.0),
+        world: fs::read_to_string(install_dir().join(WORLD)).unwrap_or_default(),
     }
 }
 
@@ -208,9 +213,15 @@ fn err<E: std::fmt::Display>(what: &str) -> impl FnOnce(E) -> String + '_ {
 }
 
 #[tauri::command]
-async fn install(app: AppHandle, state: State<'_, AppState>, desktop: bool) -> Result<(), String> {
+async fn install(app: AppHandle, state: State<'_, AppState>, desktop: bool, world: String) -> Result<(), String> {
     let update = state.mode == Mode::Update;
-    tauri::async_runtime::spawn_blocking(move || do_install(&app, if update { has_desktop_link() } else { desktop }, update)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        do_install(&app, if update { has_desktop_link() } else { desktop }, update)?;
+        let _ = fs::write(install_dir().join(WORLD), world);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn has_desktop_link() -> bool {
@@ -310,7 +321,7 @@ fn do_uninstall(app: &AppHandle) -> Result<(), String> {
     }
     emit(1);
     fs::remove_file(&exe).or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(err("Couldn't remove Hizou"))?;
-    for f in ["libmpv-2.dll", "onnxruntime.dll", "DirectML.dll"] {
+    for f in [WORLD, "libmpv-2.dll", "onnxruntime.dll", "DirectML.dll"] {
         let _ = fs::remove_file(dir.join(f));
     }
     for d in ["player", "licenses"] {

@@ -4,38 +4,13 @@
   <meta charset="utf-8" />
   <title>Hizou Setup</title>
   <link rel="stylesheet" href="tokens.css" />
+  <link rel="stylesheet" href="worlds.css" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <!-- The storehouse: shelves that fill as Hizou installs, and a lantern that lights when it's done -->
-  <svg class="room" id="room" viewBox="0 0 820 520" aria-hidden="true">
-    <defs>
-      <radialGradient id="light" cx=".5" cy=".5" r=".5">
-        <stop offset="0" stop-color="#f4ead0" stop-opacity=".5" />
-        <stop offset=".35" stop-color="#cfe6cf" stop-opacity=".18" />
-        <stop offset="1" stop-color="#3fd6b0" stop-opacity="0" />
-      </radialGradient>
-      <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#0d171a" /><stop offset="1" stop-color="#14262a" />
-      </linearGradient>
-    </defs>
-    <rect width="820" height="340" fill="url(#wall)" />
-    <g id="shelves"></g>
-    <g id="things"></g>
-    <ellipse class="light" cx="410" cy="96" rx="560" ry="330" fill="url(#light)" />
-    <g class="lantern">
-      <path d="M410 0v52" stroke="#4d6468" stroke-width="2" />
-      <rect x="394" y="50" width="32" height="7" rx="2" fill="#c9a86a" />
-      <rect class="paper" x="383" y="57" width="54" height="66" rx="20" />
-      <path d="M385 73h50M383 90h54M385 107h50" stroke="#0a1012" stroke-opacity=".22" stroke-width="1.5" />
-      <rect x="394" y="123" width="32" height="7" rx="2" fill="#c9a86a" />
-      <path d="M410 130v16" stroke="#3fd6b0" stroke-width="3" stroke-linecap="round" />
-    </g>
-  </svg>
-
-  <!-- The doors -->
-  <div class="door door-l" aria-hidden="true"><b>秘</b><i></i></div>
-  <div class="door door-r" aria-hidden="true"><b>蔵</b><i></i></div>
+  <!-- The place behind the gate (worlds.js): it fills as Hizou installs and lights up when it's done -->
+  <div class="room" id="room"><div class="ws" id="place" aria-hidden="true"></div><div class="dim"></div></div>
+  <div class="wg" id="gate" aria-hidden="true"></div>
 
   <header class="bar" data-tauri-drag-region>
     <span class="bar-title" data-tauri-drag-region id="barTitle">Hizou Setup</span>
@@ -70,7 +45,7 @@
 
     <section class="screen" id="s-progress">
       <div class="say">
-        <h1 id="progTitle">Filling the shelves</h1>
+        <h1 id="progTitle">Getting it ready</h1>
         <p id="progStep" aria-live="polite"></p>
       </div>
       <div class="pct" id="pct" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Progress"><span id="pctNum">0</span><small>%</small></div>
@@ -106,6 +81,6 @@
       </div>
     </section>
   </main>
-  <script src="app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>

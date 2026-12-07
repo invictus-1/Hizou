@@ -238,3 +238,19 @@ dt { color: var(--ink-muted); } dd { margin: 0; }
 .hz-page.zoomed { cursor: grab; }
 .hz-dialog:has(.hz-move) { width: auto; }
 .hz-move-list p { padding: 0 8px; }
+
+/* ---------- small movements (motion.ts) ---------- */
+.hz-heart { position: fixed; z-index: 95; width: 16px; height: 15px; margin: -8px; pointer-events: none; background: var(--accent); clip-path: path("M8 15C3 11 0 8 0 4.4A4.3 4.3 0 0 1 8 2a4.3 4.3 0 0 1 8 2.4C16 8 13 11 8 15z"); }
+.growing .hz-page img { visibility: hidden; }
+.hz-ghost { position: fixed; z-index: 21; object-fit: cover; pointer-events: none; }
+.hz-viewer { animation: hz-dusk 200ms ease; }
+@keyframes hz-dusk { from { background-color: transparent; } }
+.hz-ticker { overflow: hidden; }
+.hz-ticker span { display: block; }
+.hz-counts .hz-ticker span { font-size: inherit; color: inherit; }
+.hz-ticker .up { animation: hz-tick 320ms cubic-bezier(.3, 1.5, .5, 1); --from: 100%; }
+.hz-ticker .down { animation: hz-tick 320ms cubic-bezier(.3, 1.5, .5, 1); --from: -100%; }
+@keyframes hz-tick { from { transform: translateY(var(--from)); } }
+.hz-any { background: conic-gradient(#ff7a59, #ecc46a, #4fdcd8, #8f6bff, #ff3d9a, #ff7a59) !important; }
+.hz-settings h3 { margin: 12px 0 8px; font-size: 13px; font-weight: 500; color: var(--ink-muted); }
+@media (prefers-reduced-motion: reduce) { .hz-viewer, .hz-ticker span { animation: none; } }

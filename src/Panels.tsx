@@ -3,10 +3,12 @@ import { useZoom } from './Files';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as pickFolder } from '@tauri-apps/plugin-dialog';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { bytes, clock, coverUrl, dateTime, fileUrl, label, many, mediaUrl, quality, type Library, type Row, type Tag } from './model';
+import { grow, settle } from './motion';
 import { TagBox } from './Tags';
-import { Button, cx, Icon, IconButton, Pick } from './ui';
+import { Button, cx, Icon, IconButton, Pick, Ticker } from './ui';
+import { SURPRISE, WORLDS } from './worlds';
 
 export type Say = (text: unknown) => void;
 
@@ -65,7 +67,8 @@ function ItemTags({ lib, row, info, play, tag, go }: { lib: Library; row: Row; i
   );
 }
 
-export function Details({ lib, row, onClose, play, tagItems, go, say }: {
+export function Details({ lib, row, onClose, play, tagItems, favorite, go, say }: {
+  favorite: (r: Row) => void;
   lib: Library; row: Row; onClose: () => void; play: (from?: number) => void; tagItems: (items: number[], name: string, on: boolean) => Promise<unknown>; go: (tag: number) => void; say: Say;
 }) {
   const [d, setD] = useState<Info | null>(null);
@@ -88,13 +91,13 @@ export function Details({ lib, row, onClose, play, tagItems, go, say }: {
           onBlur={() => { if (title.trim() !== (row.title ?? '')) invoke('set_title', { item: row.item, title }).catch(say); }} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
         <div className="hz-row">
           <Button variant="primary" icon="play" onClick={() => play()}>{!row.video ? 'Open' : row.resume > 5 ? `Resume ${clock(row.resume)}` : 'Play'}</Button>
-          <IconButton icon={row.fav ? 'heart-on' : 'heart'} label={row.fav ? 'Remove from favorites' : 'Add to favorites'} active={row.fav} onClick={() => invoke('set_favorite', { item: row.item, on: !row.fav }).catch(say)} />
+          <IconButton icon={row.fav ? 'heart-on' : 'heart'} label={row.fav ? 'Remove from favorites' : 'Add to favorites'} active={row.fav} onClick={() => favorite(row)} />
           {row.video && <IconButton icon="external" label="Open in Dōga (plays there aren't counted)" onClick={() => invoke('open_doga', { file: row.id }).catch(say)} />}
           <IconButton icon="folder" label="Show in File Explorer" onClick={() => invoke('show_in_folder', { file: row.id }).catch(say)} />
         </div>
         <div className="hz-counts">
-          <div><b>{row.plays.toLocaleString()}</b><span>{row.plays === 1 ? 'play' : 'plays'}</span></div>
-          <div><b>{row.o.toLocaleString()}</b><span>O-count</span></div>
+          <div><Ticker key={row.id} n={row.plays} /><span>{row.plays === 1 ? 'play' : 'plays'}</span></div>
+          <div><Ticker key={row.id} n={row.o} /><span>O-count</span></div>
           <IconButton icon="undo" label="Take back the last one counted in Hizou" onClick={() => invoke('count_o', { item: row.item, up: false }).catch(say)} />
           <IconButton icon="plus" label="Add one to the O-count" onClick={() => invoke('count_o', { item: row.item, up: true }).catch(say)} />
         </div>
@@ -121,7 +124,16 @@ export function Viewer({ lib, rows, start, onClose, say }: { lib: Library; rows:
   const box = useRef<HTMLDivElement>(null);
   const last = useRef(0);
   const go = (by: number) => setI((n) => Math.max(0, Math.min(rows.length - 1, n + by)));
-  const close = () => { getCurrentWindow().setFullscreen(false).catch(() => {}); onClose(r); };
+  const shell = useRef<HTMLDivElement>(null);
+  const page = () => { const b = shell.current!.getBoundingClientRect(); return new DOMRect(b.x, b.y + 44, b.width, b.height - 44); };
+  useLayoutEffect(() => { grow(rows[start], page()); return settle; }, []);
+  useEffect(() => { if (i !== start || strip) settle(); }, [i, strip]);
+  const close = async () => {
+    const w = getCurrentWindow(), full = await w.isFullscreen().catch(() => false), from = page();
+    if (full) w.setFullscreen(false).catch(() => {});
+    onClose(r);
+    if (!full && !strip) requestAnimationFrame(() => requestAnimationFrame(() => grow(r, from, true)));
+  };
   useEffect(() => { for (const n of [i + 1, i + 2, i - 1]) if (rows[n]) new Image().src = fileUrl(lib, rows[n]); }, [i]);
   useEffect(() => { if (strip) box.current?.querySelector(`[data-p="${i}"]`)?.scrollIntoView(); }, [strip]);
   useEffect(() => {
@@ -146,7 +158,7 @@ export function Viewer({ lib, rows, start, onClose, say }: { lib: Library; rows:
     if (el) setI(Number(el.dataset.p));
   };
   return (
-    <div className="hz-viewer" role="dialog" aria-label="Image viewer">
+    <div ref={shell} className="hz-viewer" role="dialog" aria-label="Image viewer">
       <div className="hz-viewer-bar">
         <IconButton icon="back" label="Back (Esc)" onClick={close} /><span className="hz-viewer-name">{label(r)}</span><span className="hz-viewer-n">{i + 1} / {rows.length}</span>
         <IconButton icon={strip ? 'image' : 'list'} label={strip ? 'One page at a time (S)' : 'Scroll all pages (S)'} onClick={() => setStrip(!strip)} />
@@ -241,7 +253,8 @@ export function Welcome({ busy, after, addFolder, say }: { busy: boolean; after:
 }
 
 /* ---------- Settings ---------- */
-export const THEMES: Record<string, string> = { dark: 'Dark', light: 'Light', midnight: 'Midnight', oled: 'True black', forest: 'Forest', plum: 'Plum', nightshade: 'Nightshade', paper: 'Paper', rose: 'Rose' };
+/** Colours only, with the storehouse's doors. */
+export const THEMES: Record<string, string> = { light: 'Light', midnight: 'Midnight', oled: 'True black', forest: 'Forest', plum: 'Plum', nightshade: 'Nightshade', paper: 'Paper', rose: 'Rose' };
 const KEYS: Array<[string, string]> = [['1 to 6', 'On the home page, go through that door'], ['Ctrl+F', 'Search'], ['Arrows, Enter', 'Move around and open'], ['I', 'Details'], ['Alt+←, mouse back', 'Go back'], ['Ctrl or Shift+click', 'Select files to tag (Ctrl+A for all)'], ['Ctrl+C, or drag', 'Copy files into another app'], ['Delete', 'To the Recycle Bin'], ['-tag', 'In search, leaves a tag out'], ['F9', 'Hide: close the video, lock and minimize'],
   ['Space', 'Play or pause'], ['← →', '5 seconds (Ctrl: 1 minute)'], [', .', 'One frame'], ['Page Up / Down', 'Previous or next video'], ['O / Shift+O', 'Count, or take one back'], ['F, double-click', 'Fullscreen'], ['V / B', 'Subtitles / audio track'], ['[ ]', 'Speed'], ['S', 'Image viewer: scroll all pages. Comparing: slider'], ['Ctrl+wheel', 'Image viewer: zoom, then drag to move']];
 
@@ -276,6 +289,7 @@ export function Settings({ lib, busy, theme, setTheme, addFolder, scan, reload, 
   lib: Library; busy: boolean; theme: string; setTheme: (t: string) => void; addFolder: () => void; scan: () => void; reload: () => void; after: () => Promise<void>; say: Say; update: Update | null; setUpdate: (u: Update) => void;
 }) {
   const [old, setOld] = useState('');
+  const swatches = (list: Record<string, string>) => Object.entries(list).map(([id, name]) => <button key={id} type="button" data-theme={id} aria-pressed={theme === id} onClick={() => setTheme(id)}><i />{name}</button>);
   const [pin, setPin] = useState('');
   const savePin = (value: string) => invoke('set_pin', { old, new: value }).then(() => { setOld(''); setPin(''); say(value ? 'PIN saved' : 'PIN removed. Every folder is visible again.'); reload(); }, say);
   return (
@@ -293,7 +307,9 @@ export function Settings({ lib, busy, theme, setTheme, addFolder, scan, reload, 
         <div className="hz-row">{lib.hasPin && <input className="hz-input" type="password" placeholder="Current PIN" aria-label="Current PIN" value={old} onChange={(e) => setOld(e.target.value)} />}
           <input className="hz-input" type="password" placeholder={lib.hasPin ? 'New PIN' : 'Choose a PIN'} aria-label="New PIN" value={pin} onChange={(e) => setPin(e.target.value)} />
           <Button disabled={!pin} onClick={() => savePin(pin)}>{lib.hasPin ? 'Change PIN' : 'Set PIN'}</Button>{lib.hasPin && <Button variant="danger" disabled={!old} onClick={() => savePin('')}>Remove PIN</Button>}</div></section>
-      <section><h2>Theme</h2><div className="hz-themes">{Object.entries(THEMES).map(([id, name]) => <button key={id} type="button" data-theme={id} aria-pressed={theme === id} onClick={() => setTheme(id)}><i />{name}</button>)}</div></section>
+      <section><h2>World</h2><p>Each has its own way in, its own place behind it and its own colors. The home page changes them too.</p>
+        <div className="hz-themes">{swatches(WORLDS)}<button type="button" aria-pressed={theme === SURPRISE} onClick={() => setTheme(SURPRISE)}><i className="hz-any" />Surprise me every time</button></div>
+        <h3>Or just colors, with the storehouse doors</h3><div className="hz-themes">{swatches(THEMES)}</div></section>
       <section><h2>When Hizou opens</h2><label className="hz-check hz-flush"><input type="checkbox" checked={atHome} onChange={(e) => setAtHome(e.target.checked)} />Open the doors and start on the home page</label></section>
       <section><h2>When you click</h2><div className="hz-row"><Pick label="An image" value={taps.image} options={TAPS} onChange={(image) => setTaps({ ...taps, image })} /><Pick label="A video" value={taps.video} options={TAPS} onChange={(video) => setTaps({ ...taps, video })} /></div>
         <p>With details first, a double-click opens it. Enter always does.</p></section>

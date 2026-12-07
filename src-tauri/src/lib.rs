@@ -19,7 +19,7 @@ mod winstate;
 
 use db::Lib;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
@@ -96,6 +96,21 @@ fn warm_player(app: AppHandle) -> Result<(), String> {
     player::start(&app).map(|_| ())
 }
 
+/// The gate is shut.
+#[tauri::command]
+fn close_now(window: WebviewWindow) {
+    if CLOSING.load(Ordering::Relaxed) {
+        let _ = window.destroy();
+    }
+}
+static CLOSING: AtomicBool = AtomicBool::new(false);
+
+/// The world the installer showed last (installer/src-tauri/src/main.rs).
+fn installed_world() -> Option<String> {
+    let w = std::fs::read_to_string(std::env::current_exe().ok()?.parent()?.join("world.txt")).ok()?;
+    (!w.is_empty() && w.len() < 20 && w.bytes().all(|b| b.is_ascii_lowercase())).then_some(w)
+}
+
 /// F9: whatever is on screen goes away at once, and private folders lock.
 pub fn hide_now(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -162,6 +177,7 @@ pub fn run() {
         .manage(player::Slot::default())
         .plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("navigation-guard").on_navigation(|_, url| folderhost::allowed_navigation(url)).build())
         .setup(|app| {
+            let new = !data_dir().join("library.db").exists();
             let lib = Lib::open(&data_dir())?;
             lib.daily_backup()?;
             app.manage(lib);
@@ -174,6 +190,10 @@ pub fn run() {
             }
             if std::env::var_os("HIZOU_DATA").is_some() {
                 builder = builder.data_directory(data_dir().join("webview"));
+            }
+            // A new install starts in the world its installer showed.
+            if let Some(w) = installed_world().filter(|_| new) {
+                builder = builder.initialization_script(format!("window.hizouWorld = '{w}'"));
             }
             let win = builder.build()?;
             winstate::restore(&win);
@@ -193,10 +213,22 @@ pub fn run() {
                     p.refocus();
                 }
             }
-            tauri::WindowEvent::CloseRequested { .. } => {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 media::STOP.store(true, Ordering::Relaxed);
+                let playing = player::get(win.app_handle()).is_some_and(|p| p.playing());
                 if let Some(p) = player::get(win.app_handle()) {
                     p.leave(win.app_handle());
+                }
+                // The gate falls shut first, unless a video covers it. The page says when it has
+                // (close_now), and a page that doesn't answer is closed anyway.
+                let covered = playing || win.is_minimized().unwrap_or(true) || !win.is_visible().unwrap_or(false);
+                if !covered && !CLOSING.swap(true, Ordering::Relaxed) && win.emit("closing", ()).is_ok() {
+                    api.prevent_close();
+                    let win = win.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(450));
+                        let _ = win.destroy();
+                    });
                 }
             }
             tauri::WindowEvent::Destroyed => winstate::save(win.app_handle()),
@@ -210,6 +242,7 @@ pub fn run() {
             remap,
             play,
             warm_player,
+            close_now,
             hide,
             lock,
             is_empty,

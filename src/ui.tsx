@@ -87,6 +87,13 @@ export function Dialog({ title, children, onClose }: { title: string; children: 
   );
 }
 
+/** A number that ticks over like an old counter. */
+export function Ticker({ n }: { n: number }) {
+  const was = useRef(n), by = Math.sign(n - was.current);
+  useLayoutEffect(() => { was.current = n; });
+  return <b className="hz-ticker"><span key={n} className={cx(by > 0 && 'up', by < 0 && 'down')}>{n.toLocaleString()}</span></b>;
+}
+
 /** State that is remembered between runs. */
 export function useSaved<T>(key: string, initial: T) {
   const [v, set] = useState<T>(() => { try { return JSON.parse(localStorage.getItem('hizou.' + key) ?? '') as T; } catch { return initial; } });

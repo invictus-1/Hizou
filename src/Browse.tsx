@@ -26,7 +26,7 @@ const Card = memo(function Card({ lib, e, i, focus, on, selecting, sort, acts, s
     ? [e.folder.videos && many(e.folder.videos, 'video'), e.folder.images && many(e.folder.images, 'image')].filter(Boolean).join(', ')
     : [fact, e.row.plays > 0 && sort !== 'plays' && many(e.row.plays, 'play'), e.row.o > 0 && sort !== 'o' && `O ${e.row.o}`].filter(Boolean).join(' · ');
   return (
-    <div className={cx('hz-card', focus && 'hz-focus', on && 'hz-on', e.folder && 'hz-card-folder')} style={style} data-i={i} role="button" aria-label={e.folder ? e.folder.name : label(e.row)} aria-pressed={selecting ? on : undefined}
+    <div className={cx('hz-card', focus && 'hz-focus', on && 'hz-on', e.folder && 'hz-card-folder')} style={style} data-i={i} data-file={e.row?.id} role="button" aria-label={e.folder ? e.folder.name : label(e.row)} aria-pressed={selecting ? on : undefined}
       draggable={!!e.row} onDragStart={drag(acts, i)} onClick={(ev) => click(acts.current, i, e, selecting)(ev)} onContextMenu={(ev) => { ev.preventDefault(); acts.current.menu(i, ev.clientX, ev.clientY); }}
       onMouseEnter={() => { if (e.row && e.row.media & 2) timer.current = window.setTimeout(() => setHover(true), 120); }}
       onMouseLeave={() => { clearTimeout(timer.current); setHover(false); }}>

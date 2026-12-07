@@ -6,6 +6,7 @@ import '@fontsource/ibm-plex-mono/400.css';
 import '@fontsource/ibm-plex-mono/500.css';
 import './styles/tokens.css';
 import './styles/themes.css';
+import '../installer/ui/worlds.css';
 import './styles/components.css';
 import './styles/app.css';
 import App from './App';

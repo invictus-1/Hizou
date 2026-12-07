@@ -1,11 +1,14 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open as pickFolder } from '@tauri-apps/plugin-dialog';
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Browse, type Acts } from './Browse';
 import { entries, inPageOrder, loadLibrary, newCovers, loadTags, many, NO_FILTER, patch, retag, tagsOf, SORTS, viewKey, type Filter, type Folder, type Library, type Row, type Sort, type SortKey, type View } from './model';
 import { Compare, Delete, MoveTo } from './Files';
-import { Gate, Home, still } from './Home';
+import { Gate, Home } from './Home';
+import { hearts, slide, still } from './motion';
+import { lookFor, startLook, worldOf } from './worlds';
 import { Details, Settings, Stats, Viewer, Welcome, type Taps, type Update } from './Panels';
 import { Search, TagBox, TagsPage, taggerText, type TaggerNow } from './Tags';
 import { Button, cx, Dialog, Icon, IconButton, Menu, Pick, useSaved, type IconName, type MenuItem } from './ui';
@@ -40,13 +43,16 @@ export default function App() {
   const [atHome, setAtHome] = useSaved('home', true);
   const [first] = useState(() => atHome && !sessionStorage.getItem('hizou.in'));
   const [gate, setGate] = useState<'' | 'shut' | 'open'>(first ? 'shut' : '');
+  const [slam, setSlam] = useState(false);
+  const [gateLook, setGateLook] = useState('');
   const [home, setHome] = useState(first);
   const [view, setView] = useSaved<View>('view', { t: 'videos' });
   const [sort, setSort] = useSaved<Sort>('sort', { by: 'added', desc: true, seed: 1 });
   const [size, setSize] = useSaved('size', 260);
   const [mode, setMode] = useSaved<'grid' | 'list'>('mode', 'grid');
   const [deep, setDeep] = useSaved('deep', false);
-  const [theme, setTheme] = useSaved('theme', 'dark');
+  const [theme, saveTheme] = useSaved('theme', 'dark');
+  const [look, setLook] = useState(() => startLook(theme));
   const [tree, setTree] = useSaved<number[]>('tree', []);
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
   const [filters, setFilters] = useState(false);
@@ -76,7 +82,31 @@ export default function App() {
       freshTags();
     } catch (e) { say(e); }
   }, []);
-  useEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
+  useLayoutEffect(() => { document.documentElement.dataset.theme = look; }, [look]);
+  const setTheme = (t: string) => { saveTheme(t); setLook(lookFor(t)); };
+  /** The gate falls shut, quickly. */
+  const shutGate = async () => {
+    setSlam(true); setGate('open');
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    setGate('shut');
+    await new Promise((r) => setTimeout(r, 240));
+  };
+  const travelling = useRef(false);
+  /** To another world from the home page: its gate closes in front of you and opens on the new place. */
+  const travel = async (t: string) => {
+    if (travelling.current) return;
+    if (still()) return setTheme(t);
+    travelling.current = true;
+    saveTheme(t);
+    const next = lookFor(t);
+    flushSync(() => setGateLook(next));
+    await shutGate();
+    setLook(next); setGateLook('');
+    await new Promise((r) => setTimeout(r, 450));
+    setSlam(false); setGate('open');
+    await new Promise((r) => setTimeout(r, 1300));
+    setGate(''); travelling.current = false;
+  };
 
   /** Checks the folders, then fills in covers and previews. */
   const scan = useCallback(async (loud: boolean) => {
@@ -97,6 +127,8 @@ export default function App() {
       listen<Update>('update', (e) => setUpdate(e.payload)),
       listen<TaggerNow>('tagger', (e) => { setTagger(e.payload); if (e.payload.phase === 'tagging' && e.payload.done && Date.now() - tagged.current > 60000) freshTags(); }),
       listen('tags', reload),
+      // Closing: the gate falls shut first, unless there's nobody to see it. Hizou closes by itself if this hangs.
+      listen('closing', async () => { if (!still() && localStorage.getItem('hizou.home') !== 'false' && !document.hidden && !document.querySelector('.wg')) await shutGate(); invoke('close_now'); }),
       listen<string>('notice', (e) => say(e.payload)),
       listen('locked', () => { setViewer(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setCompare([]); setMoving([]); setDeleting([]); setPast([]); setView({ t: 'videos' }); setHome(localStorage.getItem('hizou.home') !== 'false'); reload(); }),
     ];
@@ -125,13 +157,17 @@ export default function App() {
 
   const go = (v: View) => {
     if (viewKey(v) === viewKey(view)) return;
-    setPast([...past.slice(-50), view]);
+    setPast([...past.slice(-50), view]); way.current = 1;
     setView(v); setFocus(-1); setSearch(''); setPicked(new Set());
   };
+  const favorite = (r: Row) => { if (!r.fav) hearts(); invoke('set_favorite', { item: r.item, on: !r.fav }).catch(say); };
   const back = () => {
     if (!past.length) return;
+    way.current = -1;
     setView(past[past.length - 1]); setPast(past.slice(0, -1)); setFocus(-1); setSearch(''); setPicked(new Set());
   };
+  const way = useRef(0), body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (way.current && !home) slide(body.current, way.current); way.current = 0; }, [viewKey(view)]);
   const pickSort = (by: SortKey) => setSort({ by, desc: sort.by === by ? !sort.desc : by !== 'name', seed: Date.now() % 1e9 });
 
   // A leading minus is for leaving a tag out, not for names.
@@ -206,7 +242,7 @@ export default function App() {
       '-',
       { icon: 'info', label: 'Details', keys: 'I', run: () => setDetail(r.id) },
       ...(pictures(some) ? [{ icon: 'columns', label: `Compare ${some.length} images`, run: () => setCompare(some.map((x) => x.id)) }] as MenuItem[] : []),
-      { icon: r.fav ? 'heart-on' : 'heart', label: r.fav ? 'Remove from favorites' : 'Add to favorites', run: () => invoke('set_favorite', { item: r.item, on: !r.fav }).catch(say) },
+      { icon: r.fav ? 'heart-on' : 'heart', label: r.fav ? 'Remove from favorites' : 'Add to favorites', run: () => favorite(r) },
       { icon: 'plus', label: 'Add one to the O-count', run: () => invoke('count_o', { item: r.item, up: true }).catch(say) },
       { icon: 'check', label: picked.has(r.id) ? 'Unselect' : 'Select', keys: 'Ctrl+click', run: () => acts.pick(i, false) },
       '-',
@@ -247,7 +283,7 @@ export default function App() {
     return () => { removeEventListener('keydown', key); removeEventListener('mouseup', mouse); };
   });
 
-  const doors = gate && <Gate open={gate === 'open'} />;
+  const doors = gate && <Gate open={gate === 'open'} slam={slam} look={gateLook || look} />;
   if (empty) return <>{doors}{<Welcome busy={!!job} after={afterImport} addFolder={addFolder} say={say} />}{job && <div className="hz-toast">{job.what}{job.total > 0 && ` ${job.done.toLocaleString()} of ${job.total.toLocaleString()}`}</div>}{toast && !job && <div className="hz-toast">{toast}</div>}</>;
   if (!lib) return <>{doors}{toast && <div className="hz-toast">{toast}</div>}</>;
 
@@ -264,7 +300,7 @@ export default function App() {
   return (
     <>
     {doors}
-    {home && <Home {...{ lib, update, setUpdate, go, say }} lit={gate !== 'shut'} asking={asking} unlock={() => setAsking(true)} leave={() => setHome(false)}
+    {home && <Home {...{ lib, update, setUpdate, go, say, theme, travel }} world={worldOf(look)} lit={gate !== 'shut' || slam} asking={asking} unlock={() => setAsking(true)} leave={() => setHome(false)}
       work={job ? job.what + (job.total > 0 ? ` ${job.done.toLocaleString()} / ${job.total.toLocaleString()}` : '') : taggerText(tagger)} />}
     <div className="hz-app" {...(home ? { inert: '' } : {})}>
       <nav className="hz-side">
@@ -313,12 +349,12 @@ export default function App() {
           <label className="hz-check"><input type="checkbox" checked={filter.missing} onChange={(e) => setFilter({ ...filter, missing: e.target.checked })} />Missing files</label>
           {filtering && <Button variant="ghost" onClick={() => setFilter(NO_FILTER)}>Clear</Button>}
         </div>}
-        <div className="hz-body">
+        <div className="hz-body" ref={body}>
           {view.t === 'tags' ? <TagsPage {...{ lib, say }} now={tagger} refresh={freshTags} go={(id) => go({ t: 'tag', id })} /> : view.t === 'stats' ? <Stats lib={lib} say={say} open={(r) => setDetail(r.id)} />
             : view.t === 'settings' ? <Settings {...{ lib, theme, setTheme, addFolder, reload, say, update, setUpdate, atHome, setAtHome, taps, setTaps }} busy={!!job} scan={() => scan(true)} after={afterImport} />
               : list.length ? <Browse {...{ lib, list, size, mode, sort, acts, focus, picked }} setFocus={(i) => { setFocus(i); const r = list[i]?.row; if (detail != null && r) setDetail(r.id); }} place={viewKey(view)} onSort={pickSort} />
                 : <div className="hz-none"><p>{typed || filtering ? 'Nothing matches.' : view.t === 'favorites' ? 'Nothing here yet. Right-click a video or image to add it.' : 'Nothing here yet.'}</p></div>}
-          {shown && <Details lib={lib} row={shown} tagItems={tagItems} go={(id) => go({ t: 'tag', id })} say={say} onClose={() => setDetail(null)} play={(from) => openRow(shown, from)} />}
+          {shown && <Details lib={lib} row={shown} tagItems={tagItems} favorite={favorite} go={(id) => go({ t: 'tag', id })} say={say} onClose={() => setDetail(null)} play={(from) => openRow(shown, from)} />}
         </div>
         {browsing && picked.size > 0 && <div className="hz-picked"><b>{picked.size.toLocaleString()} selected</b>
           <TagBox className="hz-input" up fresh list={lib.tags} value={tagText[0]} onChange={(t) => setTagText([t, ''])} label="Add a tag to the selected files" placeholder="Add a tag" onPick={(n) => tagPicked(n, true)} />
@@ -328,7 +364,7 @@ export default function App() {
           <IconButton icon="trash" label="Delete (Del)" onClick={() => setDeleting(chosen())} /><Button variant="ghost" onClick={() => setPicked(new Set())}>Done</Button></div>}
       </main>
       {menu && <Menu x={menu.x} y={menu.y} items={menuItems(menu.i)} onDone={() => setMenu(null)} />}
-      {compared.length > 1 && <Compare {...{ lib }} rows={compared} onClose={() => setCompare([])} drop={(r) => setDeleting([r])} fav={(r) => invoke('set_favorite', { item: r.item, on: !r.fav }).catch(say)} />}
+      {compared.length > 1 && <Compare {...{ lib }} rows={compared} onClose={() => setCompare([])} drop={(r) => setDeleting([r])} fav={favorite} />}
       {moving.length > 0 && <MoveTo {...{ lib, say }} rows={moving} onClose={() => setMoving([])} after={changedFiles} />}
       {deleting.length > 0 && <Delete {...{ say }} rows={deleting} onClose={() => setDeleting([])} after={changedFiles} />}
       {viewer && <Viewer lib={lib} {...viewer} say={say} onClose={(r) => { setViewer(null); setFocus(list.findIndex((e) => e.row?.id === r.id)); }} />}

@@ -11,9 +11,9 @@ button { font: inherit; }
 svg { display: block; }
 
 /* ---------- title bar ---------- */
-.bar { position: absolute; inset: 0 0 auto; height: 36px; display: flex; align-items: center; z-index: 30; padding-left: 16px; }
-.bar-title { flex: 1; font-size: 12px; line-height: 36px; color: var(--ink-muted); }
-.bar-btn { width: 46px; height: 36px; border: 0; background: transparent; color: var(--ink-muted); display: grid; place-items: center; }
+.bar { position: absolute; inset: 0 0 auto; height: 36px; display: flex; align-items: center; z-index: 30; padding-left: 16px; background: linear-gradient(rgba(0, 0, 0, .5), transparent); }
+.bar-title { flex: 1; font-size: 12px; line-height: 36px; color: #e8e4e0; }
+.bar-btn { width: 46px; height: 36px; border: 0; background: transparent; color: #e8e4e0; display: grid; place-items: center; }
 .bar-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
 .bar-btn:hover { background: rgba(255, 255, 255, .1); color: var(--ink); }
 .bar-close:hover { background: #c42b1f; color: #fff; }
@@ -21,44 +21,39 @@ svg { display: block; }
 .bar-btn:disabled { opacity: .3; pointer-events: none; }
 
 /* ---------- the room ---------- */
-.room { position: absolute; inset: 0; width: 100%; height: 100%; transform: scale(1.12); transform-origin: 50% 30%; transition: transform 1.8s var(--out) .35s; }
-body.open .room { transform: none; }
-.thing { opacity: 0; transform: translateY(-46px) rotate(var(--tilt)); transform-box: fill-box; transform-origin: 50% 100%;
-  transition: transform 380ms ease-in, opacity 300ms ease-in, filter 700ms ease; filter: brightness(.62); }
-.thing.in { opacity: 1; transform: none; transition: transform 520ms var(--land), opacity 160ms, filter 700ms ease; }
-.light { opacity: .22; transition: opacity 1.2s ease; }
-.paper { fill: #5d6f68; transition: fill 900ms ease; }
-.lantern { transform-origin: 410px 0; animation: sway 5s ease-in-out infinite; }
-@keyframes sway { 0%, 100% { transform: rotate(-1.6deg); } 50% { transform: rotate(1.6deg); } }
+.room { position: absolute; inset: 0 0 180px; overflow: hidden; }
+.room .ws { transform: scale(1.12); transition: transform 1.8s var(--out) .35s; }
+body.open .room .ws { transform: none; }
+.dim { position: absolute; inset: 0; background: #000; opacity: .45; transition: opacity 900ms ease; pointer-events: none; }
+.lit .dim { opacity: 0; }
+.trouble .dim { animation: flicker 1.1s steps(1) 2; }
+@keyframes flicker { 0%, 30%, 60% { opacity: .1; } 15%, 45%, 75% { opacity: .75; } }
 
-/* lit: the light spreads out from the lantern across the shelves */
-.lit .light { opacity: 1; }
-.lit .paper { fill: #f4ead0; }
-.lit .thing.in { filter: none; transition-delay: 0ms, 0ms, var(--far); }
-.cheer .thing.in { animation: hop 560ms var(--out) var(--far); }
-@keyframes hop { 40% { transform: translateY(-9px) rotate(calc(var(--tilt) * .3)); } }
-.trouble .paper { animation: flicker 1.1s steps(1) 2; }
-@keyframes flicker { 0%, 30%, 60% { fill: #f4ead0; } 15%, 45%, 75% { fill: #3a4744; } }
+/* the storehouse's lantern */
+.room .ws.w-dark { background: linear-gradient(#0d171a, #14262a); }
+.room .ws-lantern { height: 62%; }
+.room .ws-chandelier { height: 74%; }
+.room:has(.w-dark)::after { content: ""; position: absolute; inset: -40% -20%; pointer-events: none; opacity: .2; transition: opacity 1.2s ease; background: radial-gradient(closest-side at 50% 42%, rgba(244, 234, 208, .45), rgba(207, 230, 207, .16) 40%, transparent); }
+.room.lit:has(.w-dark)::after { opacity: 1; }
 
-/* ---------- the doors ---------- */
-.door { position: absolute; top: 0; bottom: 0; width: 50%; z-index: 10; transition: transform 1.15s var(--slide); will-change: transform;
-  background: repeating-linear-gradient(90deg, rgba(255, 255, 255, .028) 0 1px, transparent 1px 41px), linear-gradient(#16292d, #0e1b1e); }
-.door-l { left: 0; box-shadow: inset -2px 0 #3fd6b0; }
-.door-r { right: 0; box-shadow: inset 2px 0 #3fd6b0; }
-/* iron bands across the top and at the floor line */
-.door::before, .door::after { content: ""; position: absolute; left: 0; right: 0; height: 10px; background: #0a1012; border-block: 1px solid #2a393d; }
-.door::before { top: 52px; }
-.door::after { top: 340px; }
-.door b { position: absolute; top: 112px; left: 0; right: 0; text-align: center; font: 600 150px/170px "Yu Mincho", "BIZ UDPMincho", "MS Mincho", serif; color: #e9e4d0; }
-.door i { position: absolute; top: 178px; width: 34px; height: 34px; border-radius: 50%; border: 5px solid #c9a86a; box-shadow: 0 3px 6px rgba(0, 0, 0, .5); }
-.door-l i { right: 20px; }
-.door-r i { left: 20px; }
-body.open .door-l { transform: translateX(-101%); }
-body.open .door-r { transform: translateX(101%); }
+/* What comes in while Hizou installs: things drop into place, lamps light, signs flicker on, dials spin up. */
+.wk { transform-box: fill-box; transform-origin: 50% 100%; }
+.wk-drop { opacity: 0; transform: translateY(-46px) rotate(12deg); transition: transform 380ms ease-in, opacity 300ms ease-in; }
+.wk-drop.in { opacity: 1; transform: none; transition: transform 520ms var(--land), opacity 160ms; }
+.wk .lamp { opacity: 0; transition: opacity 420ms ease; }
+.wk.in .lamp { opacity: 1; }
+.wk-sign { opacity: .16; }
+.wk-sign.in { opacity: 1; animation: buzz 420ms steps(1); }
+@keyframes buzz { 0%, 30% { opacity: 1; } 15%, 45% { opacity: .2; } 60% { opacity: 1; } }
+.wk-dial .needle { transform: rotate(-130deg); transition: transform 700ms var(--land); }
+.wk-dial.in .needle { transform: rotate(var(--n)); }
+.cheer .wk-drop { animation: hop 560ms var(--out) var(--far); }
+@keyframes hop { 40% { transform: translateY(-9px) rotate(3deg); } }
 
 /* ---------- the floor: what it says and what you can do ---------- */
+.wg { z-index: 10; }
 .floor { position: absolute; inset: 340px 0 0; z-index: 20; }
-.floor::before { content: ""; position: absolute; inset: 0; background: var(--canvas); border-top: 2px solid #2a4247; opacity: 0; transition: opacity 500ms ease 500ms; }
+.floor::before { content: ""; position: absolute; inset: 0; background: var(--canvas); border-top: 2px solid var(--line); opacity: 0; transition: opacity 500ms ease 500ms; }
 body.open .floor::before { opacity: 1; }
 .screen { position: absolute; inset: 0; padding: 0 40px; display: flex; align-items: center; justify-content: space-between; gap: 40px;
   visibility: hidden; opacity: 0; transform: translateY(16px); transition: opacity 200ms ease, transform 200ms ease, visibility 0s 200ms; }

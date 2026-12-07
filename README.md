@@ -7,8 +7,9 @@ A fast, private library for your videos and images. It runs on Windows, keeps ev
 - **Tag** everything automatically: anime art, photos and videos, on your own graphics card. Search by tag, leave tags out with `-tag`, rename, merge or remove them, or select files and tag them yourself. In videos, each tag jumps to the moment it shows.
 - **Compare** up to four images with zoom locked together, or two behind a slider.
 - **Use your files anywhere**: drag them out or copy them into a chat, a website or a folder. Move them, or send them to the Recycle Bin, and their history stays.
+- **Nine animated worlds** to open into: a storehouse, a shrine at night, a night train, the deep sea, a moon castle, a snowed-in inn, a neon city, a clockwork hall and a crimson manor. Pick one, or be surprised every time. They rest when you look away.
 - **Private folders** stay out of sight behind a PIN, and F9 hides everything at once. This hides files inside Hizou; it doesn't encrypt them.
-- **Your files are never moved, changed or deleted.** If one goes missing, its history is kept.
+- **Your files stay where they are: they only move, or go to the Recycle Bin, when you ask.** If one goes missing, its history is kept.
 
 ## Install
 

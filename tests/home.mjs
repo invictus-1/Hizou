@@ -9,12 +9,12 @@ const title = () => h.run(`return document.querySelector('.hz-trail').textConten
 const size = (width, height) => h.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
 const theme = (t) => h.run(`document.documentElement.dataset.theme=${JSON.stringify(t)}`);
 try {
-  await h.until(`document.querySelector('.hm-gate')`);
+  await h.until(`document.querySelector('.wg')`);
   console.log('     doors on screen after', Math.round(performance.now() - h.started), 'ms');
   await h.shot(out + '/h1-shut.png');
-  await h.until(`document.querySelector('.hm-gate.open')`); await sleep(350);
+  await h.until(`document.querySelector('.wg.open')`); await sleep(350);
   await h.shot(out + '/h2-opening.png');
-  await h.until(`!document.querySelector('.hm-gate')`); await sleep(900);
+  await h.until(`!document.querySelector('.wg')`); await sleep(900);
   check('home page with six doors', (await h.run(`return document.querySelectorAll('.hm-door').length`)) === 6);
   check('the library behind it is out of reach', await h.run(`return document.querySelector('.hz-app').inert`));
   check('no covers on it', !(await has('.hm img')));
@@ -45,7 +45,7 @@ try {
   await h.key('Escape', 'Escape', 27); await sleep(200);
   check('Esc goes back to where you were', !(await has('.hm')) && (await title()).startsWith('Folders'));
   await h.run(`setTimeout(() => window.__TAURI_INTERNALS__.invoke('remap'), 50)`); await sleep(1500);
-  check('no doors when a folder is added', (await has('.hz-side')) && !(await has('.hm')) && !(await has('.hm-gate')));
+  check('no doors when a folder is added', (await has('.hz-side')) && !(await has('.hm')) && !(await has('.wg')));
   check('no errors', !h.errors.length, h.errors.slice(0, 3).join(' | '));
 } catch (e) { fails++; console.log('FAIL', e.message); }
 await h.close();
