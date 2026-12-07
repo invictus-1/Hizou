@@ -171,7 +171,7 @@ pub struct Done {
     pub failed: usize,
 }
 
-fn delete(lib: &Lib, owner: isize, files: &[i64]) -> Res<Done> {
+pub fn delete(lib: &Lib, owner: isize, files: &[i64]) -> Res<Done> {
     let _turn = turn(lib)?;
     let paths: Vec<(i64, PathBuf)> = files.iter().filter_map(|f| Some((*f, file_path(lib, *f).ok()?.1))).filter(|f| f.1.is_file()).collect();
     if paths.is_empty() {

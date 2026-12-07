@@ -6,6 +6,8 @@ A fast, private library for your videos and images. It runs on Windows, keeps ev
 - **Watch** in the built-in player (mpv), with resume, hover previews and scene pictures, or open the file in [Dōga](https://github.com/invictus-1/Doga).
 - **Tag** everything automatically: anime art, photos and videos, on your own graphics card. Search by tag, leave tags out with `-tag`, rename, merge or remove them, or select files and tag them yourself. In videos, each tag jumps to the moment it shows.
 - **Compare** up to four images with zoom locked together, or two behind a slider.
+- **Find duplicates**, even in another size, quality or format. Hizou picks the best one, and what you keep gets all the plays and favorites.
+- **Find something**: save a search as a collection that fills itself, get more like what you're looking at, start a slideshow, or press R for a surprise.
 - **Use your files anywhere**: drag them out or copy them into a chat, a website or a folder. Move them, or send them to the Recycle Bin, and their history stays.
 - **Nine animated worlds** to open into: a storehouse, a shrine at night, a night train, the deep sea, a moon castle, a snowed-in inn, a neon city, a clockwork hall and a crimson manor. Pick one, or be surprised every time. They rest when you look away.
 - **Private folders** stay out of sight behind a PIN, and F9 hides everything at once. This hides files inside Hizou; it doesn't encrypt them.

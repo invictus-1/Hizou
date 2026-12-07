@@ -45,7 +45,7 @@
 .hm-floor p { color: var(--ink-muted); }
 .hm-floor p, .hm-floor .gz-btn { font-size: clamp(13px, 1.6vh, 20px); }
 .hm-floor .gz-btn { height: max(32px, 4vh); padding-inline: max(12px, 1.8vh); }
-.hm-floor > div:first-child { flex: 1; }
+.hm-floor > div:first-child { flex: 1; min-width: 0; }
 .hm-update { display: flex; align-items: center; gap: 16px; text-align: right; }
 
 /* Each world's hall and doors. */

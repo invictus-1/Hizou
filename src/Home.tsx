@@ -39,8 +39,8 @@ const DOORS: Door[] = [
 const inside = (things: Thing[], i: number, pairs: string[][]) => `<svg class="hm-inside" viewBox="0 0 160 320" preserveAspectRatio="xMidYMax slice">${[0, 1, 2, 3].map((row) => `<rect y="${72 + row * 80}" width="160" height="8" class="ws-plank"/>${
   [-50, 0, 50].map((x, col) => { const [a, b] = pairs[((row * 3 + col) * 5 + i) % pairs.length]; return `<g transform="translate(${80 + x} ${72 + row * 80})">${things[(row + col) % things.length](a, b)}</g>`; }).join('')}`).join('')}</svg>`;
 
-export function Home({ lib, lit, world, theme, travel, asking, unlock, work, update, setUpdate, go, leave, say }: {
-  world: string; theme: string; travel: (theme: string) => void;
+export function Home({ lib, lit, world, theme, travel, surprise, asking, unlock, work, update, setUpdate, go, leave, say }: {
+  world: string; theme: string; travel: (theme: string) => void; surprise: () => void;
   /** The PIN box is open in front of the hall. */
   asking: boolean; unlock: () => void;
   lib: Library; lit: boolean; work: string; update: Update | null; setUpdate: (u: Update) => void; go: (v: View) => void; leave: () => void; say: Say;
@@ -51,7 +51,7 @@ export function Home({ lib, lit, world, theme, travel, asking, unlock, work, upd
   const shelves = useMemo(() => DOORS.map((d, i) => inside(d.things, i, palette(world))), [world]);
   const place = useMemo(() => scene(world), [world]);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const worlds: MenuItem[] = [...Object.entries<string>(WORLDS).map(([id, name]): MenuItem => ({ icon: theme === id ? 'check' : 'image', label: name, run: () => travel(id) })), '-', { icon: theme === SURPRISE ? 'check' : 'undo', label: 'Surprise me every time', run: () => travel(SURPRISE) }];
+  const worlds: MenuItem[] = [...Object.entries<string>(WORLDS).map(([id, name]): MenuItem => ({ icon: theme === id ? 'check' : 'image', label: name, run: () => travel(id) })), '-', { icon: theme === SURPRISE ? 'check' : 'undo', label: 'A different one every time', run: () => travel(SURPRISE) }];
   const update_ = useUpdateCheck(setUpdate, say);
   const doors = () => [...(hall.current?.querySelectorAll<HTMLButtonElement>('.hm-door') ?? [])];
 
@@ -77,6 +77,7 @@ export function Home({ lib, lit, world, theme, travel, asking, unlock, work, upd
       if (e.ctrlKey || e.altKey) { if (e.key !== 'F4') e.preventDefault(); return; }
       const n = Number(e.key), all = doors(), at = all.indexOf(document.activeElement as HTMLButtonElement);
       if (n >= 1 && n <= DOORS.length) enter(n - 1);
+      else if ((e.key === 'r' || e.key === 'R') && into < 0) surprise();
       else if (e.key === 'Escape' && into < 0) leave();
       else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); all[(at + 1) % all.length].focus(); }
       else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); all[((at < 0 ? 0 : at) + all.length - 1) % all.length].focus(); }
@@ -99,6 +100,7 @@ export function Home({ lib, lit, world, theme, travel, asking, unlock, work, upd
       </nav>
       <footer className="hm-floor">
         <div><h1>Where to?</h1><p role="status">{work || `${many(inView(lib, () => true), 'file')} in your library`}</p></div>
+        <Button icon="dice" title="Opens something at random (R)" onClick={surprise}>Surprise me</Button>
         <Button icon="image" aria-haspopup="menu" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.top - 372 }); }}>Change world</Button>
         {lib.locked && lib.hasPin && <Button icon="lock" onClick={unlock}>Unlock private folders</Button>}
         {update && <div className="hm-update"><p role="status">{update.ready ? `Hizou ${update.ready} is ready. You have ${update.current}.` : `Hizou ${update.current}${update_.state === 'done' ? ' is the newest version' : ''}`}</p>

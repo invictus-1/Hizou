@@ -7,7 +7,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { bytes, clock, coverUrl, dateTime, fileUrl, label, many, mediaUrl, quality, type Library, type Row, type Tag } from './model';
 import { grow, settle } from './motion';
 import { TagBox } from './Tags';
-import { Button, cx, Icon, IconButton, Pick, Ticker } from './ui';
+import { Button, cx, Icon, IconButton, Pick, Ticker, useSaved } from './ui';
 import { SURPRISE, WORLDS } from './worlds';
 
 export type Say = (text: unknown) => void;
@@ -67,8 +67,8 @@ function ItemTags({ lib, row, info, play, tag, go }: { lib: Library; row: Row; i
   );
 }
 
-export function Details({ lib, row, onClose, play, tagItems, favorite, go, say }: {
-  favorite: (r: Row) => void;
+export function Details({ lib, row, onClose, play, tagItems, favorite, like, go, say }: {
+  favorite: (r: Row) => void; like: (r: Row) => void;
   lib: Library; row: Row; onClose: () => void; play: (from?: number) => void; tagItems: (items: number[], name: string, on: boolean) => Promise<unknown>; go: (tag: number) => void; say: Say;
 }) {
   const [d, setD] = useState<Info | null>(null);
@@ -92,6 +92,7 @@ export function Details({ lib, row, onClose, play, tagItems, favorite, go, say }
         <div className="hz-row">
           <Button variant="primary" icon="play" onClick={() => play()}>{!row.video ? 'Open' : row.resume > 5 ? `Resume ${clock(row.resume)}` : 'Play'}</Button>
           <IconButton icon={row.fav ? 'heart-on' : 'heart'} label={row.fav ? 'Remove from favorites' : 'Add to favorites'} active={row.fav} onClick={() => favorite(row)} />
+          <IconButton icon="spark" label="More like this" onClick={() => like(row)} />
           {row.video && <IconButton icon="external" label="Open in Dōga (plays there aren't counted)" onClick={() => invoke('open_doga', { file: row.id }).catch(say)} />}
           <IconButton icon="folder" label="Show in File Explorer" onClick={() => invoke('show_in_folder', { file: row.id }).catch(say)} />
         </div>
@@ -115,9 +116,14 @@ export function Details({ lib, row, onClose, play, tagItems, favorite, go, say }
 }
 
 /* ---------- Image viewer ---------- */
-export function Viewer({ lib, rows, start, onClose, say }: { lib: Library; rows: Row[]; start: number; onClose: (at: Row) => void; say: Say }) {
+const PACES = { 2: '2 seconds', 4: '4 seconds', 7: '7 seconds', 12: '12 seconds', 30: '30 seconds' };
+
+export function Viewer({ lib, rows, start, show, onClose, say }: { lib: Library; rows: Row[]; start: number; show?: boolean; onClose: (at: Row) => void; say: Say }) {
   const [i, setI] = useState(start);
   const [strip, setStrip] = useState(false);
+  const [playing, setPlaying] = useState(!!show);
+  const [pace, setPace] = useSaved<string>('pace', '7');
+  const [quiet, setQuiet] = useState(false);
   const zoom = useZoom();
   useEffect(zoom.reset, [i, strip]);
   const r = rows[i];
@@ -126,7 +132,7 @@ export function Viewer({ lib, rows, start, onClose, say }: { lib: Library; rows:
   const go = (by: number) => setI((n) => Math.max(0, Math.min(rows.length - 1, n + by)));
   const shell = useRef<HTMLDivElement>(null);
   const page = () => { const b = shell.current!.getBoundingClientRect(); return new DOMRect(b.x, b.y + 44, b.width, b.height - 44); };
-  useLayoutEffect(() => { grow(rows[start], page()); return settle; }, []);
+  useLayoutEffect(() => { if (!show) grow(rows[start], page()); return settle; }, []);
   useEffect(() => { if (i !== start || strip) settle(); }, [i, strip]);
   const close = async () => {
     const w = getCurrentWindow(), full = await w.isFullscreen().catch(() => false), from = page();
@@ -143,6 +149,8 @@ export function Viewer({ lib, rows, start, onClose, say }: { lib: Library; rows:
       if (e.ctrlKey) return;
       if (k === 'Escape' || k === 'Backspace') close();
       else if (k === 's' || k === 'S') setStrip((s) => !s);
+      else if ((k === 'p' || k === 'P') && !strip) setPlaying(!playing);
+      else if (k === ' ' && playing) { e.preventDefault(); setPlaying(false); }
       else if (k === 'o') invoke('count_o', { item: r.item, up: true }).then(() => say('Counted'), say);
       else if (k === 'f' || k === 'F11') { e.preventDefault(); const w = getCurrentWindow(); w.setFullscreen(!(await w.isFullscreen())).catch(say); }
       else if (!strip && (k === 'ArrowRight' || k === 'ArrowDown' || k === ' ' || k === 'PageDown')) { e.preventDefault(); go(1); }
@@ -152,15 +160,37 @@ export function Viewer({ lib, rows, start, onClose, say }: { lib: Library; rows:
     addEventListener('keydown', key);
     return () => removeEventListener('keydown', key);
   });
+  // A slideshow: the next picture is ready before it's shown, and the last one leads back to the first.
+  const on = playing && !strip;
+  useEffect(() => {
+    if (!on || zoom.at.k > 1) return;
+    let live = true;
+    const next = (i + 1) % rows.length, img = new Image();
+    img.src = fileUrl(lib, rows[next]);
+    const t = setTimeout(() => img.decode().catch(() => {}).then(() => { if (live) setI(next); }), Number(pace) * 1000);
+    return () => { live = false; clearTimeout(t); };
+  }, [on, i, pace, zoom.at.k > 1]);
+  // Meanwhile the bar and the mouse get out of the way, and the screen stays on.
+  useEffect(() => {
+    if (!on) return setQuiet(false);
+    let t = window.setTimeout(() => setQuiet(true), 1500), lock: { release: () => void } | undefined, over = false;
+    const wake = () => { setQuiet(false); clearTimeout(t); t = window.setTimeout(() => setQuiet(true), 2000); };
+    (navigator as any).wakeLock?.request('screen').then((l: typeof lock) => { if (over) l?.release(); else lock = l; }, () => {});
+    addEventListener('pointermove', wake);
+    return () => { over = true; clearTimeout(t); removeEventListener('pointermove', wake); lock?.release(); };
+  }, [on]);
+  useEffect(() => { if (show) getCurrentWindow().setFullscreen(true).catch(() => {}); }, []);
   // Scrolling keeps the page number right, so switching back lands on the page you were reading.
   const track = () => {
     const el = document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest<HTMLElement>('[data-p]');
     if (el) setI(Number(el.dataset.p));
   };
   return (
-    <div ref={shell} className="hz-viewer" role="dialog" aria-label="Image viewer">
+    <div ref={shell} className={cx('hz-viewer', on && 'hz-show', quiet && 'hz-quiet')} role="dialog" aria-label="Image viewer">
       <div className="hz-viewer-bar">
         <IconButton icon="back" label="Back (Esc)" onClick={close} /><span className="hz-viewer-name">{label(r)}</span><span className="hz-viewer-n">{i + 1} / {rows.length}</span>
+        {on && <Pick label="" value={pace} options={PACES as Record<string, string>} onChange={setPace} />}
+        {rows.length > 1 && !strip && <IconButton icon={on ? 'pause' : 'play'} label={on ? 'Stop the slideshow (P)' : 'Slideshow (P)'} onClick={() => setPlaying(!playing)} />}
         <IconButton icon={strip ? 'image' : 'list'} label={strip ? 'One page at a time (S)' : 'Scroll all pages (S)'} onClick={() => setStrip(!strip)} />
       </div>
       {strip
@@ -255,8 +285,8 @@ export function Welcome({ busy, after, addFolder, say }: { busy: boolean; after:
 /* ---------- Settings ---------- */
 /** Colours only, with the storehouse's doors. */
 export const THEMES: Record<string, string> = { light: 'Light', midnight: 'Midnight', oled: 'True black', forest: 'Forest', plum: 'Plum', nightshade: 'Nightshade', paper: 'Paper', rose: 'Rose' };
-const KEYS: Array<[string, string]> = [['1 to 6', 'On the home page, go through that door'], ['Ctrl+F', 'Search'], ['Arrows, Enter', 'Move around and open'], ['I', 'Details'], ['Alt+←, mouse back', 'Go back'], ['Ctrl or Shift+click', 'Select files to tag (Ctrl+A for all)'], ['Ctrl+C, or drag', 'Copy files into another app'], ['Delete', 'To the Recycle Bin'], ['-tag', 'In search, leaves a tag out'], ['F9', 'Hide: close the video, lock and minimize'],
-  ['Space', 'Play or pause'], ['← →', '5 seconds (Ctrl: 1 minute)'], [', .', 'One frame'], ['Page Up / Down', 'Previous or next video'], ['O / Shift+O', 'Count, or take one back'], ['F, double-click', 'Fullscreen'], ['V / B', 'Subtitles / audio track'], ['[ ]', 'Speed'], ['S', 'Image viewer: scroll all pages. Comparing: slider'], ['Ctrl+wheel', 'Image viewer: zoom, then drag to move']];
+const KEYS: Array<[string, string]> = [['1 to 6', 'On the home page, go through that door'], ['R', 'Surprise me: open something at random'], ['Ctrl+F', 'Search'], ['Arrows, Enter', 'Move around and open'], ['I', 'Details'], ['Alt+←, mouse back', 'Go back'], ['Ctrl or Shift+click', 'Select files to tag (Ctrl+A for all)'], ['Ctrl+C, or drag', 'Copy files into another app'], ['Delete', 'To the Recycle Bin'], ['-tag', 'In search, leaves a tag out'], ['F9', 'Hide: close the video, lock and minimize'],
+  ['Space', 'Play or pause'], ['← →', '5 seconds (Ctrl: 1 minute)'], [', .', 'One frame'], ['Page Up / Down', 'Previous or next video'], ['O / Shift+O', 'Count, or take one back'], ['F, double-click', 'Fullscreen'], ['V / B', 'Subtitles / audio track'], ['[ ]', 'Speed'], ['P', 'Image viewer: slideshow'], ['S', 'Image viewer: scroll all pages. Comparing: slider'], ['Ctrl+wheel', 'Image viewer: zoom, then drag to move']];
 
 export type Update = { current: string; ready: string | null; checked: number | null; auto: boolean };
 
@@ -308,7 +338,7 @@ export function Settings({ lib, busy, theme, setTheme, addFolder, scan, reload, 
           <input className="hz-input" type="password" placeholder={lib.hasPin ? 'New PIN' : 'Choose a PIN'} aria-label="New PIN" value={pin} onChange={(e) => setPin(e.target.value)} />
           <Button disabled={!pin} onClick={() => savePin(pin)}>{lib.hasPin ? 'Change PIN' : 'Set PIN'}</Button>{lib.hasPin && <Button variant="danger" disabled={!old} onClick={() => savePin('')}>Remove PIN</Button>}</div></section>
       <section><h2>World</h2><p>Each has its own way in, its own place behind it and its own colors. The home page changes them too.</p>
-        <div className="hz-themes">{swatches(WORLDS)}<button type="button" aria-pressed={theme === SURPRISE} onClick={() => setTheme(SURPRISE)}><i className="hz-any" />Surprise me every time</button></div>
+        <div className="hz-themes">{swatches(WORLDS)}<button type="button" aria-pressed={theme === SURPRISE} onClick={() => setTheme(SURPRISE)}><i className="hz-any" />A different one every time</button></div>
         <h3>Or just colors, with the storehouse doors</h3><div className="hz-themes">{swatches(THEMES)}</div></section>
       <section><h2>When Hizou opens</h2><label className="hz-check hz-flush"><input type="checkbox" checked={atHome} onChange={(e) => setAtHome(e.target.checked)} />Open the doors and start on the home page</label></section>
       <section><h2>When you click</h2><div className="hz-row"><Pick label="An image" value={taps.image} options={TAPS} onChange={(image) => setTaps({ ...taps, image })} /><Pick label="A video" value={taps.video} options={TAPS} onChange={(video) => setTaps({ ...taps, video })} /></div>

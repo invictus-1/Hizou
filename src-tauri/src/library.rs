@@ -90,6 +90,9 @@ pub fn library(lib: State<Lib>) -> Res<tauri::ipc::Response> {
         "collections": list(&db, &format!("select c.id,c.name from collections c where exists(select 1 from collection_items ci where ci.collection_id=c.id and ci.item_id in {see}) order by c.name"), [], |r| {
             Ok(json!({ "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)? }))
         })?,
+        "smart": list(&db, "select id,name,rule from smart where ?1 or private=0 order by name collate nocase", [all], |r| {
+            Ok(json!({ "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "rule": r.get::<_, String>(2)? }))
+        })?,
         "collectionItems": list(&db, &format!("select collection_id,item_id from collection_items where item_id in {see} order by collection_id,pos,item_id"), [], |r| {
             Ok(json!([r.get::<_, i64>(0)?, r.get::<_, i64>(1)?]))
         })?,
@@ -168,6 +171,24 @@ pub fn set_title(app: AppHandle, lib: State<Lib>, item: i64, title: String) -> R
     lib.db().execute("update items set title=nullif(trim(?2),'') where id=?1", params![item, title]).map_err(err)?;
     changed(&app, item);
     Ok(())
+}
+
+/// Saves a search as a smart collection, or changes one. One made while private folders are open
+/// stays out of sight while they're locked: its name may say what's in them.
+#[tauri::command(async)]
+pub fn save_smart(lib: State<Lib>, id: Option<i64>, name: String, rule: String) -> Res<i64> {
+    let private = lib.meta("pin").is_some() && open(&lib);
+    let db = lib.db();
+    match id {
+        Some(id) => db.execute("update smart set name=?2,rule=?3 where id=?1", params![id, name.trim(), rule]).map(|_| id),
+        None => db.execute("insert into smart(name,rule,private) values(?1,?2,?3)", params![name.trim(), rule, private]).map(|_| db.last_insert_rowid()),
+    }
+    .map_err(err)
+}
+
+#[tauri::command(async)]
+pub fn delete_smart(lib: State<Lib>, id: i64) -> Res<()> {
+    lib.db().execute("delete from smart where id=?1", [id]).map(|_| ()).map_err(err)
 }
 
 #[tauri::command(async)]

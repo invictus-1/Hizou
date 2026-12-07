@@ -2,6 +2,7 @@
 
 mod ai;
 mod db;
+mod dupes;
 mod files;
 mod folderhost;
 mod import;
@@ -58,15 +59,25 @@ fn import_stash(app: AppHandle, dir: String) -> Result<import::Report, String> {
     job(&app, |lib, p| import::run(lib, Path::new(&dir), p))
 }
 
-#[tauri::command(async)]
-fn scan(app: AppHandle) -> Result<scan::Summary, String> {
-    // Making covers steps aside for this and anything else finishes first, so folders can be added
-    // one after another.
+/// Making covers steps aside and anything else finishes first, so folders can be added one after
+/// another.
+fn my_turn(app: &AppHandle) {
     media::YIELD.store(true, Ordering::Relaxed);
     while app.state::<Lib>().busy.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(50));
     }
     media::YIELD.store(false, Ordering::Relaxed);
+}
+
+#[tauri::command(async)]
+fn find_duplicates(app: AppHandle) -> Result<usize, String> {
+    my_turn(&app);
+    job(&app, dupes::find)
+}
+
+#[tauri::command(async)]
+fn scan(app: AppHandle) -> Result<scan::Summary, String> {
+    my_turn(&app);
     let found = job(&app, scan::run);
     tagger::start(&app);
     found
@@ -239,6 +250,12 @@ pub fn run() {
             import_stash,
             scan,
             make_media,
+            find_duplicates,
+            dupes::duplicates,
+            dupes::not_duplicates,
+            dupes::keep_one,
+            library::save_smart,
+            library::delete_smart,
             remap,
             play,
             warm_player,

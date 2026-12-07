@@ -4,8 +4,9 @@ import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Browse, type Acts } from './Browse';
-import { entries, inPageOrder, loadLibrary, newCovers, loadTags, many, NO_FILTER, patch, retag, tagsOf, SORTS, viewKey, type Filter, type Folder, type Library, type Row, type Sort, type SortKey, type View } from './model';
+import { entries, inPageOrder, loadLibrary, newCovers, loadTags, label, many, NO_FILTER, patch, retag, tagsOf, SORTS, viewKey, type Filter, type Folder, type Library, type Row, type Sort, type Rule, type Smart, type SortKey, type View } from './model';
 import { Compare, Delete, MoveTo } from './Files';
+import { Duplicates } from './Duplicates';
 import { Gate, Home } from './Home';
 import { hearts, slide, still } from './motion';
 import { lookFor, startLook, worldOf } from './worlds';
@@ -60,7 +61,9 @@ export default function App() {
   const [focus, setFocus] = useState(-1);
   const [detail, setDetail] = useState<number | null>(null);
   const [menu, setMenu] = useState<{ i: number; x: number; y: number } | null>(null);
-  const [viewer, setViewer] = useState<{ rows: Row[]; start: number } | null>(null);
+  const [viewer, setViewer] = useState<{ rows: Row[]; start: number; show?: boolean } | null>(null);
+  const [saving, setSaving] = useState<{ id?: number; name: string; rule: Rule } | null>(null);
+  const [smartMenu, setSmartMenu] = useState<{ s: Smart; x: number; y: number } | null>(null);
   const [taps, setTaps] = useSaved<Taps>('taps', { image: 'details', video: 'open' });
   const [compare, setCompare] = useState<number[]>([]);
   const [moving, setMoving] = useState<Row[]>([]);
@@ -130,7 +133,7 @@ export default function App() {
       // Closing: the gate falls shut first, unless there's nobody to see it. Hizou closes by itself if this hangs.
       listen('closing', async () => { if (!still() && localStorage.getItem('hizou.home') !== 'false' && !document.hidden && !document.querySelector('.wg')) await shutGate(); invoke('close_now'); }),
       listen<string>('notice', (e) => say(e.payload)),
-      listen('locked', () => { setViewer(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setCompare([]); setMoving([]); setDeleting([]); setPast([]); setView({ t: 'videos' }); setHome(localStorage.getItem('hizou.home') !== 'false'); reload(); }),
+      listen('locked', () => { setViewer(null); setSaving(null); setSmartMenu(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setCompare([]); setMoving([]); setDeleting([]); setPast([]); setView({ t: 'videos' }); setHome(localStorage.getItem('hizou.home') !== 'false'); reload(); }),
     ];
     invoke<Update>('update_status').then(setUpdate, say);
     (async () => {
@@ -172,10 +175,10 @@ export default function App() {
 
   // A leading minus is for leaving a tag out, not for names.
   const typed = useDeferredValue(search.startsWith('-') ? '' : search);
-  const list = useMemo(() => (lib && view.t !== 'stats' && view.t !== 'settings' && view.t !== 'tags' ? entries(lib, view, sort, filter, typed, deep) : []), [lib, view, sort, filter, typed, deep]);
+  const browsing = !['stats', 'settings', 'tags', 'duplicates'].includes(view.t);
+  const list = useMemo(() => (lib && browsing ? entries(lib, view, sort, filter, typed, deep) : []), [lib, view, sort, filter, typed, deep]);
   const byId = useMemo(() => new Map(lib?.rows.map((r) => [r.id, r])), [lib]);
 
-  const browsing = view.t !== 'stats' && view.t !== 'settings' && view.t !== 'tags';
 
   const compared = compare.flatMap((id) => byId.get(id) ?? []).filter((r) => !r.missing);
   const openRow = (r: Row, from?: number) => {
@@ -189,6 +192,27 @@ export default function App() {
       setViewer({ rows, start: rows.findIndex((x) => x.id === r.id) });
     }
   };
+  /** Something at random: from what's on the page, or from everything. Videos first, as that's what's hard to choose. */
+  const surprise = () => {
+    if (!lib) return;
+    const here = home || !browsing ? [] : list.flatMap((e) => (e.row && !e.row.missing ? [e.row] : []));
+    const all = here.length ? here : lib.rows.filter((r) => r.main && !r.missing), videos = all.filter((r) => r.video), from = here.length || !videos.length ? all : videos;
+    const fresh = from.filter((r) => !lately.current.includes(r.id)), pool = fresh.length ? fresh : from, r = pool[Math.floor(Math.random() * pool.length)];
+    if (!r) return say('There is nothing to open yet.');
+    lately.current = [...lately.current.slice(-50), r.id];
+    setHome(false); setFocus(here.length ? list.findIndex((e) => e.row?.id === r.id) : -1);
+    openRow(r);
+  };
+  const lately = useRef<number[]>([]);
+  const slideshow = () => {
+    const pics = list.flatMap((e) => (e.row && !e.row.video && !e.row.missing && (!picked.size || picked.has(e.row.id)) ? [e.row] : []));
+    if (pics.length) setViewer({ rows: pics, start: Math.max(0, pics.findIndex((r) => r.id === list[focus]?.row?.id)), show: true });
+  };
+  const moreLike = (r: Row) => { if (lib && tagsOf(lib, r.item).length) { setFilter(NO_FILTER); go({ t: 'like', id: r.item }); } else say('More like this goes by tags, and this one has none yet. Tag your library on the Tags page.'); };
+  const saveSmart = (s: NonNullable<typeof saving>) => invoke<number>('save_smart', { id: s.id ?? null, name: s.name, rule: JSON.stringify(s.rule) }).then(async (id) => {
+    setSaving(null); await reload();
+    if (s.id == null) { setFilter(NO_FILTER); go({ t: 'smart', id }); }
+  }, say);
   const acts: Acts = {
     open: (i) => { const e = list[i]; if (!e) return; if (e.folder) go({ t: 'folder', id: e.folder.id }); else { setFocus(i); openRow(e.row); } },
     tap: (i, x, y) => {
@@ -242,6 +266,7 @@ export default function App() {
       '-',
       { icon: 'info', label: 'Details', keys: 'I', run: () => setDetail(r.id) },
       ...(pictures(some) ? [{ icon: 'columns', label: `Compare ${some.length} images`, run: () => setCompare(some.map((x) => x.id)) }] as MenuItem[] : []),
+      { icon: 'spark', label: 'More like this', run: () => moreLike(r) },
       { icon: r.fav ? 'heart-on' : 'heart', label: r.fav ? 'Remove from favorites' : 'Add to favorites', run: () => favorite(r) },
       { icon: 'plus', label: 'Add one to the O-count', run: () => invoke('count_o', { item: r.item, up: true }).catch(say) },
       { icon: 'check', label: picked.has(r.id) ? 'Unselect' : 'Select', keys: 'Ctrl+click', run: () => acts.pick(i, false) },
@@ -274,6 +299,7 @@ export default function App() {
       else if (['F5', 'F3', 'F7'].includes(e.key) || (e.ctrlKey && ['r', 'p', 'g', 'j', 'u'].includes(e.key))) e.preventDefault(); // browser keys
       else if (!(e.target as HTMLElement).closest('input,select,textarea,.hz-cover') && !viewer && !menu && compared.length < 2) {
         if (e.key === 'Delete' && browsing) { const rows = chosen(); if (rows.length) setDeleting(rows); }
+        if ((e.key === 'r' || e.key === 'R') && browsing && !e.ctrlKey && !e.altKey) surprise();
         if (e.key === 'Backspace') back();
         if (e.key === 'Escape') { if (picked.size) setPicked(new Set()); else setDetail(null); }
       }
@@ -290,7 +316,7 @@ export default function App() {
   const folder = view.t === 'folder' ? lib.folders.get(view.id) : undefined;
   const trail: Folder[] = [];
   for (let f = folder; f; f = f.parent == null ? undefined : lib.folders.get(f.parent)) trail.unshift(f);
-  const title = NAV.find((n) => n[0] === view.t)?.[2] ?? (view.t === 'stats' ? 'Stats' : view.t === 'settings' ? 'Settings' : view.t === 'collection' ? lib.collections.find((c) => c.id === view.id)?.name : view.t === 'tag' ? lib.tags.find((t) => t.id === view.id)?.name : '');
+  const title = NAV.find((n) => n[0] === view.t)?.[2] ?? (view.t === 'stats' ? 'Stats' : view.t === 'duplicates' ? 'Duplicates' : view.t === 'smart' ? lib.smart.find((s) => s.id === view.id)?.name : view.t === 'like' ? `More like ${((r) => (r ? label(r) : 'this'))(lib.rows.find((r) => r.item === view.id && r.main))}` : view.t === 'settings' ? 'Settings' : view.t === 'collection' ? lib.collections.find((c) => c.id === view.id)?.name : view.t === 'tag' ? lib.tags.find((t) => t.id === view.id)?.name : '');
   const inFolders = view.t === 'folder' || view.t === 'folders';
   const filtering = JSON.stringify(filter) !== JSON.stringify(NO_FILTER);
   const files = list.filter((e) => e.row).length;
@@ -300,7 +326,7 @@ export default function App() {
   return (
     <>
     {doors}
-    {home && <Home {...{ lib, update, setUpdate, go, say, theme, travel }} world={worldOf(look)} lit={gate !== 'shut' || slam} asking={asking} unlock={() => setAsking(true)} leave={() => setHome(false)}
+    {home && <Home {...{ lib, update, setUpdate, go, say, theme, travel, surprise }} world={worldOf(look)} lit={gate !== 'shut' || slam} asking={asking} unlock={() => setAsking(true)} leave={() => setHome(false)}
       work={job ? job.what + (job.total > 0 ? ` ${job.done.toLocaleString()} / ${job.total.toLocaleString()}` : '') : taggerText(tagger)} />}
     <div className="hz-app" {...(home ? { inert: '' } : {})}>
       <nav className="hz-side">
@@ -311,13 +337,16 @@ export default function App() {
           <div className="hz-head"><button type="button" className={cx('hz-nav', view.t === 'folders' && 'on')} onClick={() => go({ t: 'folders' })}><Icon name="folder" /><span>Folders</span></button>
             <IconButton icon="plus" label="Add folders" onClick={addFolder} /></div>
           {lib.top.map((f) => <Tree key={f.id} f={f} depth={0} view={view} go={go} openIds={new Set(tree)} toggle={(id) => setTree(tree.includes(id) ? tree.filter((x) => x !== id) : [...tree, id])} />)}
-          {lib.collections.length > 0 && <div className="hz-label">Collections</div>}
+          {lib.collections.length + lib.smart.length > 0 && <div className="hz-label">Collections</div>}
+          {lib.smart.map((s) => <button key={'s' + s.id} type="button" className={cx('hz-nav', view.t === 'smart' && view.id === s.id && 'on')} title="Right-click to rename or delete" onClick={() => { setFilter(NO_FILTER); go({ t: 'smart', id: s.id }); }}
+            onContextMenu={(e) => { e.preventDefault(); setSmartMenu({ s, x: e.clientX, y: e.clientY }); }}><Icon name="spark" /><span>{s.name}</span></button>)}
           {lib.collections.map((c) => <button key={c.id} type="button" className={cx('hz-nav', view.t === 'collection' && view.id === c.id && 'on')} onClick={() => go({ t: 'collection', id: c.id })}><Icon name="stack" /><span>{c.name}</span></button>)}
         </div>
         {job && <div className="hz-job"><span>{job.what}{job.total > 0 && ` ${job.done.toLocaleString()} / ${job.total.toLocaleString()}`}</span><i style={{ width: job.total ? `${(job.done / job.total) * 100}%` : '100%' }} /></div>}
         {tagger.phase && <button type="button" className="hz-job" onClick={() => go({ t: 'tags' })}><span>{taggerText(tagger)}</span><i style={{ width: `${(tagger.done / Math.max(1, tagger.total)) * 100}%` }} /></button>}
         <div className="hz-foot">
           {update?.ready && <button type="button" className="hz-nav hz-update" title="Hizou closes, updates and opens again" onClick={() => invoke('install_update').catch(say)}><Icon name="downward" /><span>Update to {update.ready}</span></button>}
+          <button type="button" className={cx('hz-nav', view.t === 'duplicates' && 'on')} onClick={() => go({ t: 'duplicates' })}><Icon name="twins" /><span>Duplicates</span></button>
           <button type="button" className={cx('hz-nav', view.t === 'stats' && 'on')} onClick={() => go({ t: 'stats' })}><Icon name="chart" /><span>Stats</span></button>
           <button type="button" className={cx('hz-nav', view.t === 'settings' && 'on')} onClick={() => go({ t: 'settings' })}><Icon name="settings" /><span>Settings</span></button>
           {lib.hasPin && <button type="button" className="hz-nav" onClick={() => (lib.locked ? setAsking(true) : invoke('lock').then(() => { setView({ t: 'videos' }); setPast([]); setDetail(null); reload(); }))}><Icon name="lock" /><span>{lib.locked ? 'Unlock' : 'Lock'}</span></button>}
@@ -331,11 +360,14 @@ export default function App() {
           {browsing && <Search {...{ lib, filter }} setFilter={(f) => { setFilter(f); setFocus(-1); }} text={search} setText={(t) => { setSearch(t); setFocus(-1); }} where={folder?.name} inputRef={find} />}
         </header>
         {browsing && <div className="hz-tools">
-          {view.t !== 'recent' && <><Pick label="Sort by" value={sort.by} options={SORTS} onChange={(by) => setSort({ by, desc: by !== 'name', seed: Date.now() % 1e9 })} />
+          {view.t !== 'recent' && view.t !== 'like' && <><Pick label="Sort by" value={sort.by} options={SORTS} onChange={(by) => setSort({ by, desc: by !== 'name', seed: Date.now() % 1e9 })} />
             <IconButton icon={sort.by === 'random' ? 'undo' : sort.desc ? 'downward' : 'up'} label={sort.by === 'random' ? 'Shuffle again' : sort.by === 'name' ? (sort.desc ? 'Z to A' : 'A to Z') : /^(modified|created|added|played)$/.test(sort.by) ? (sort.desc ? 'Newest first' : 'Oldest first') : sort.desc ? 'Highest first' : 'Lowest first'}
               onClick={() => setSort({ ...sort, desc: !sort.desc, seed: Date.now() % 1e9 })} /></>}
           {inFolders && <label className="hz-check"><input type="checkbox" checked={deep} onChange={(e) => setDeep(e.target.checked)} />Include subfolders</label>}
           <span className="hz-gap" />
+          {(filtering || typed.trim()) && view.t !== 'like' && view.t !== 'smart' && <Button variant="ghost" icon="spark" title="Keeps this search in the sidebar. New files that match join by themselves." onClick={() => setSaving({ name: [typed.trim(), ...filter.tags.map((t) => lib.tagById.get(t)?.name)].filter(Boolean).join(', '), rule: { view, filter, search: typed, deep: true } })}>Save search</Button>}
+          <IconButton icon="dice" label="Surprise me (R)" onClick={surprise} />
+          {list.some((e) => e.row && !e.row.video) && <IconButton icon="play" label="Slideshow" onClick={slideshow} />}
           <Button variant="ghost" icon="filter" aria-expanded={filters} className={cx(filtering && 'hz-hot')} onClick={() => setFilters(!filters)}>{filtering ? 'Filtered' : 'Filter'}</Button>
           {mode === 'grid' && <input type="range" className="hz-size" min={140} max={460} step={10} value={size} aria-label="Thumbnail size" title="Thumbnail size" onChange={(e) => setSize(+e.target.value)} />}
           <IconButton icon="grid" label="Grid" active={mode === 'grid'} onClick={() => setMode('grid')} /><IconButton icon="list" label="List" active={mode === 'list'} onClick={() => setMode('list')} />
@@ -350,11 +382,11 @@ export default function App() {
           {filtering && <Button variant="ghost" onClick={() => setFilter(NO_FILTER)}>Clear</Button>}
         </div>}
         <div className="hz-body" ref={body}>
-          {view.t === 'tags' ? <TagsPage {...{ lib, say }} now={tagger} refresh={freshTags} go={(id) => go({ t: 'tag', id })} /> : view.t === 'stats' ? <Stats lib={lib} say={say} open={(r) => setDetail(r.id)} />
+          {view.t === 'duplicates' ? <Duplicates {...{ lib, say }} busy={!!job} after={reload} compare={(r) => setCompare(r.map((x) => x.id))} open={openRow} /> : view.t === 'tags' ? <TagsPage {...{ lib, say }} now={tagger} refresh={freshTags} go={(id) => go({ t: 'tag', id })} /> : view.t === 'stats' ? <Stats lib={lib} say={say} open={(r) => setDetail(r.id)} />
             : view.t === 'settings' ? <Settings {...{ lib, theme, setTheme, addFolder, reload, say, update, setUpdate, atHome, setAtHome, taps, setTaps }} busy={!!job} scan={() => scan(true)} after={afterImport} />
               : list.length ? <Browse {...{ lib, list, size, mode, sort, acts, focus, picked }} setFocus={(i) => { setFocus(i); const r = list[i]?.row; if (detail != null && r) setDetail(r.id); }} place={viewKey(view)} onSort={pickSort} />
                 : <div className="hz-none"><p>{typed || filtering ? 'Nothing matches.' : view.t === 'favorites' ? 'Nothing here yet. Right-click a video or image to add it.' : 'Nothing here yet.'}</p></div>}
-          {shown && <Details lib={lib} row={shown} tagItems={tagItems} favorite={favorite} go={(id) => go({ t: 'tag', id })} say={say} onClose={() => setDetail(null)} play={(from) => openRow(shown, from)} />}
+          {shown && <Details lib={lib} row={shown} tagItems={tagItems} favorite={favorite} like={moreLike} go={(id) => go({ t: 'tag', id })} say={say} onClose={() => setDetail(null)} play={(from) => openRow(shown, from)} />}
         </div>
         {browsing && picked.size > 0 && <div className="hz-picked"><b>{picked.size.toLocaleString()} selected</b>
           <TagBox className="hz-input" up fresh list={lib.tags} value={tagText[0]} onChange={(t) => setTagText([t, ''])} label="Add a tag to the selected files" placeholder="Add a tag" onPick={(n) => tagPicked(n, true)} />
@@ -363,6 +395,12 @@ export default function App() {
           <IconButton icon="copy" label="Copy (Ctrl+C)" onClick={() => copy(chosen())} /><IconButton icon="folder" label="Move to another folder" onClick={() => setMoving(chosen())} />
           <IconButton icon="trash" label="Delete (Del)" onClick={() => setDeleting(chosen())} /><Button variant="ghost" onClick={() => setPicked(new Set())}>Done</Button></div>}
       </main>
+      {smartMenu && <Menu x={smartMenu.x} y={smartMenu.y} onDone={() => setSmartMenu(null)} items={[
+        { icon: 'tag', label: 'Rename', run: () => setSaving(smartMenu.s) },
+        { icon: 'trash', label: 'Delete (the files stay)', run: () => invoke('delete_smart', { id: smartMenu.s.id }).then(() => { if (view.t === 'smart' && view.id === smartMenu.s.id) { setView({ t: 'videos' }); setPast([]); } reload(); }, say) }]} />}
+      {saving && <Dialog title={saving.id == null ? 'Save this search' : 'Rename'} onClose={() => setSaving(null)}><form onSubmit={(e) => { e.preventDefault(); if (saving.name.trim()) saveSmart(saving); }}>
+        <input className="hz-input" autoFocus value={saving.name} aria-label="Name" placeholder="Name" onFocus={(e) => e.target.select()} onChange={(e) => setSaving({ ...saving, name: e.target.value })} />
+        <div className="hz-row"><Button variant="primary" type="submit" disabled={!saving.name.trim()}>Save</Button><Button variant="ghost" onClick={() => setSaving(null)}>Cancel</Button></div></form></Dialog>}
       {menu && <Menu x={menu.x} y={menu.y} items={menuItems(menu.i)} onDone={() => setMenu(null)} />}
       {compared.length > 1 && <Compare {...{ lib }} rows={compared} onClose={() => setCompare([])} drop={(r) => setDeleting([r])} fav={favorite} />}
       {moving.length > 0 && <MoveTo {...{ lib, say }} rows={moving} onClose={() => setMoving([])} after={changedFiles} />}

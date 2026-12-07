@@ -24,7 +24,7 @@ pub static YIELD: AtomicBool = AtomicBool::new(false);
 /// Covers made since the UI was last told: item, what it has now, width, height.
 pub static MADE: Mutex<Vec<[i64; 4]>> = Mutex::new(Vec::new());
 
-fn stopping() -> bool {
+pub fn stopping() -> bool {
     STOP.load(Ordering::Relaxed) || YIELD.load(Ordering::Relaxed)
 }
 

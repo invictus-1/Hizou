@@ -79,7 +79,7 @@ impl Lib {
         let version: i64 = db.query_row("pragma user_version", [], |r| r.get(0)).map_err(err)?;
         match version {
             0 => db.execute_batch(&format!("begin; {SCHEMA} pragma user_version=1; commit;")).map_err(err)?,
-            1..=3 => {}
+            1..=4 => {}
             v => return Err(format!("This library was made by a newer Hizou (version {v}). Update Hizou to open it.")),
         }
         // Version 2: tags know where they came from.
@@ -105,13 +105,28 @@ impl Lib {
         if version < 3 {
             db.execute_batch("begin; create table not_tags(item_id integer not null, tag_id integer not null, primary key(item_id, tag_id)) without rowid; pragma user_version=3; commit;").map_err(err)?;
         }
-        // What the tagger found (tags.rs).
+        // Version 4: saved searches, and what you said isn't a duplicate.
+        if version == 3 {
+            copy_db(&db, &dir.join("backups").join("before-version-4.db"))?;
+        }
+        if version < 4 {
+            db.execute_batch(
+                "begin;
+                 create table smart(id integer primary key, name text not null, rule text not null, private integer not null default 0);
+                 create table not_same(a integer not null, b integer not null, primary key(a, b)) without rowid;
+                 pragma user_version=4; commit;",
+            )
+            .map_err(err)?;
+        }
+        // What the tagger found (tags.rs) and what looks alike (dupes.rs).
         db.execute("attach ?1 as auto", [dir.join("auto.db").to_string_lossy()]).map_err(err)?;
         db.execute_batch(
             "pragma auto.journal_mode=wal; pragma auto.synchronous=normal;
              create table if not exists auto.words(id integer primary key, name text not null unique collate nocase, kind integer not null);
              create table if not exists auto.found(item_id integer primary key, real integer, tags blob not null);
-             create table if not exists auto.redo(item_id integer primary key);",
+             create table if not exists auto.redo(item_id integer primary key);
+             create table if not exists auto.prints(item_id integer primary key, stamp integer not null, print blob not null);
+             create table if not exists auto.alike(a integer not null, b integer not null, near integer not null, primary key(a, b)) without rowid;",
         )
         .map_err(err)?;
         let lib = Lib { dir: dir.to_path_buf(), unlocked: AtomicBool::new(false), busy: AtomicBool::new(false), files: Mutex::new(()), db: Mutex::new(db) };
