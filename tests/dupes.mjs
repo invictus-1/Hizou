@@ -73,7 +73,7 @@ try {
   check('new files join it', (await title()).startsWith('Evenings4 files'), await title());
 
   // More like this
-  await h.run(`document.querySelector('[data-file="${items.find((r) => r[5] === all[3])[0]}"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 300, clientY: 300 }))`); await sleep(200);
+  await h.run(`document.querySelector('[data-file="${items.find((r) => r[5] === all[3])[0]}"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }))`); await sleep(200);
   await button('More like this', '.hz-menu'); await sleep(500);
   await h.shot(work + '/4-like.png');
   const like = await h.run(`return [...document.querySelectorAll('.hz-card .hz-name')].map((n) => n.textContent)`);
@@ -86,9 +86,11 @@ try {
   const a = await at(); await sleep(2600); const b = await at();
   check('the slideshow moves on', a && b && a !== b, `${a} > ${b}`);
   await h.shot(work + '/5-show.png');
-  check('and fills the screen', await h.run(`return innerHeight === screen.height`));
-  await h.key('p', 'KeyP', 80); await sleep(200); const c = await at(); await sleep(2600);
-  check('P stops it', (await at()) === c);
+  const [tall, screenTall, focus] = await h.run(`return [innerHeight, screen.height, document.hasFocus()]`);
+  check('and fills the screen', tall === screenTall, `${tall} of ${screenTall}, focus ${focus}`);
+  const play = () => h.run(`return [...document.querySelectorAll('[aria-label*="(P)"]')].map((b) => b.ariaLabel).join()`), before = await play();
+  await h.key('p', 'KeyP', 80); await sleep(200); const c = await at(), after = await play(); await sleep(2600); const d = await at();
+  check('P stops it', d === c, `${c} > ${d}, ${before} > ${after}`);
   await h.key('Escape', 'Escape', 27); await sleep(600);
   await h.key('r', 'KeyR', 82); await sleep(600);
   check('R opens something', !!(await at())); await h.key('Escape', 'Escape', 27); await sleep(400);

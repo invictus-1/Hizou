@@ -8,6 +8,7 @@ import { entries, inPageOrder, loadLibrary, newCovers, loadTags, label, many, NO
 import { Compare, Delete, MoveTo } from './Files';
 import { Duplicates } from './Duplicates';
 import { Gate, Home } from './Home';
+import type { Mode } from './layout';
 import { hearts, slide, still } from './motion';
 import { lookFor, startLook, SURPRISE, worldOf, WORLDS } from './worlds';
 import { Details, Settings, Stats, Viewer, Welcome, type Taps, type Update } from './Panels';
@@ -50,7 +51,7 @@ export default function App() {
   const [view, setView] = useSaved<View>('view', { t: 'videos' });
   const [sort, setSort] = useSaved<Sort>('sort', { by: 'added', desc: true, seed: 1 });
   const [size, setSize] = useSaved('size', 260);
-  const [mode, setMode] = useSaved<'grid' | 'list'>('mode', 'grid');
+  const [mode, setMode] = useSaved<Mode>('mode', 'grid');
   const [deep, setDeep] = useSaved('deep', false);
   const [theme, saveTheme] = useSaved('theme', 'dark');
   const [look, setLook] = useState(() => startLook(theme));
@@ -401,8 +402,8 @@ export default function App() {
           <IconButton icon="dice" label="Surprise me (R)" onClick={surprise} />
           {list.some((e) => e.row && !e.row.video) && <IconButton icon="play" label="Slideshow" onClick={slideshow} />}
           <Button variant="ghost" icon="filter" aria-expanded={filters} className={cx(filtering && 'hz-hot')} onClick={() => setFilters(!filters)}>{filtering ? 'Filtered' : 'Filter'}</Button>
-          {mode === 'grid' && <input type="range" className="hz-size" min={140} max={460} step={10} value={size} aria-label="Thumbnail size" title="Thumbnail size" onChange={(e) => setSize(+e.target.value)} />}
-          <IconButton icon="grid" label="Grid" active={mode === 'grid'} onClick={() => setMode('grid')} /><IconButton icon="list" label="List" active={mode === 'list'} onClick={() => setMode('list')} />
+          {mode !== 'list' && <input type="range" className="hz-size" min={140} max={460} step={10} value={size} aria-label="Thumbnail size" title="Thumbnail size" onChange={(e) => setSize(+e.target.value)} />}
+          <IconButton icon="grid" label="Grid: all the same size" active={mode === 'grid'} onClick={() => setMode('grid')} /><IconButton icon="flow" label="Flow: everything keeps its own shape" active={mode === 'flow'} onClick={() => setMode('flow')} /><IconButton icon="list" label="List" active={mode === 'list'} onClick={() => setMode('list')} />
         </div>}
         {browsing && filters && <div className="hz-tools hz-filters">
           <Pick label="Type" value={filter.kind} options={{ all: 'Any', video: 'Videos', image: 'Images' }} onChange={(kind) => setFilter({ ...filter, kind })} />

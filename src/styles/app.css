@@ -87,6 +87,8 @@ button.hz-job:hover { color: var(--ink); }
 .hz-on .hz-tick { background: var(--accent); border-color: var(--accent); }
 .hz-card:hover .hz-fav, .hz-tick-on ~ .hz-fav { left: 40px; }
 .hz-name { margin-top: 8px; font-weight: 500; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.hz-flow .hz-name, .hz-flow .hz-sub { text-align: center; }
+.hz-flow .hz-pic { border-radius: var(--radius-md); }
 .hz-sub { font-size: 12px; color: var(--ink-muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .hz-badge { position: absolute; right: 6px; bottom: 8px; padding: 1px 6px; border-radius: var(--radius-sm); background: rgba(0, 0, 0, .72); color: #fff; font: 500 11px/16px var(--font-mono); white-space: pre; }
 .hz-badge-folder { right: auto; left: 6px; padding: 4px 6px; }

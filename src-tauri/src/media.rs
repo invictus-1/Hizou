@@ -6,7 +6,7 @@
 
 use crate::db::{err, Lib, HAS_COVER, HAS_PREVIEW, HAS_SPRITE, IMAGE, TRIED, VIDEO};
 use crate::import::Progress;
-use image::{imageops::FilterType, ImageReader, RgbImage};
+use image::{imageops::FilterType, metadata::Orientation, ImageDecoder, ImageReader, RgbImage};
 use rayon::prelude::*;
 use rusqlite::params;
 use std::path::{Path, PathBuf};
@@ -28,8 +28,70 @@ pub fn stopping() -> bool {
     STOP.load(Ordering::Relaxed) || YIELD.load(Ordering::Relaxed)
 }
 
+/// A picture's decoder, and how it has to be turned: phones often save photos on their side.
+fn reader(path: &Path) -> Result<(impl ImageDecoder, Orientation), String> {
+    let mut d = ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| e.to_string())?.into_decoder().map_err(|e| e.to_string())?;
+    let turn = d.orientation().unwrap_or(Orientation::NoTransforms);
+    Ok((d, turn))
+}
+
 pub fn load(path: &Path) -> Result<image::DynamicImage, String> {
-    ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| e.to_string())?.decode().map_err(|e| e.to_string())
+    let (d, turn) = reader(path)?;
+    let mut img = image::DynamicImage::from_decoder(d).map_err(|e| e.to_string())?;
+    img.apply_orientation(turn);
+    Ok(img)
+}
+
+/// Width and height, the right way up.
+fn dimensions(path: &Path) -> Result<(u32, u32), String> {
+    let (d, turn) = reader(path)?;
+    let (w, h) = d.dimensions();
+    Ok(if matches!(turn, Orientation::Rotate90 | Orientation::Rotate270 | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH) { (h, w) } else { (w, h) })
+}
+
+/// Up to 0.7, photos that have to be turned got covers on their side. Once per library, those are
+/// found and made again.
+fn turn_covers(lib: &Lib, progress: Progress) -> Result<(), String> {
+    if lib.meta("covers_turned").is_some() {
+        return Ok(());
+    }
+    let all: Vec<(i64, PathBuf)> = {
+        let db = lib.db();
+        let mut st = db
+            .prepare(
+                "select i.id,d.path,f.name from items i join files f on f.item_id=i.id and f.main=1 join folders d on d.id=f.folder_id
+                 where i.kind=1 and f.missing=0 and i.media&1 and (f.name like '%.jpg' or f.name like '%.jpeg' or f.name like '%.webp')",
+            )
+            .map_err(err)?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, Path::new(&r.get::<_, String>(1)?).join(r.get::<_, String>(2)?)))).map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)?
+    };
+    let done = AtomicUsize::new(0);
+    let turned: Vec<i64> = all
+        .par_iter()
+        .filter(|(_, path)| {
+            let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+            if n % 500 == 0 {
+                progress("Checking which way up photos are", n, all.len());
+            }
+            !stopping() && std::panic::catch_unwind(|| reader(path).is_ok_and(|r| r.1 != Orientation::NoTransforms)).unwrap_or(false)
+        })
+        .map(|x| x.0)
+        .collect();
+    if stopping() {
+        return Ok(()); // again next time
+    }
+    {
+        let mut db = lib.db();
+        let tx = db.transaction().map_err(err)?;
+        for id in turned {
+            tx.execute("update items set media=media&~?2 where id=?1", [id, HAS_COVER | TRIED]).map_err(err)?;
+            tx.execute("update files set w=null,h=null where item_id=?1", [id]).map_err(err)?;
+            tx.execute("delete from auto.prints where item_id=?1", [id]).map_err(err)?;
+        }
+        tx.commit().map_err(err)?;
+    }
+    lib.set_meta("covers_turned", Some("1"))
 }
 
 fn save_jpg(img: &RgbImage, to: &Path) -> Result<(), String> {
@@ -178,7 +240,7 @@ fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) {
     let cover = lib.media(&format!("cover/{}.jpg", j.item));
     if j.kind == IMAGE {
         if j.wide.is_none() {
-            if let Ok((w, h)) = image::image_dimensions(&j.path) {
+            if let Ok((w, h)) = dimensions(&j.path) {
                 size = (w as i64, h as i64);
                 let _ = lib.db().execute("update files set w=?2,h=?3 where id=?1", params![j.file, w, h]);
             }
@@ -218,6 +280,7 @@ fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) {
 
 /// Returns how many items were worked on.
 pub fn run(lib: &Lib, progress: Progress) -> Result<usize, String> {
+    turn_covers(lib, progress)?;
     let mut jobs: Vec<Job> = {
         let db = lib.db();
         let mut st = db

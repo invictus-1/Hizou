@@ -246,7 +246,8 @@ export function inPageOrder(lib: Library, rows: Row[]) {
 }
 
 /* ---------- Addresses and formatting ---------- */
-export const coverUrl = (lib: Library, r: Row) => (r.media & 1 ? `https://media.hizou.example/cover/${r.item}.jpg` : r.video ? null : fileUrl(lib, r));
+/** The size is in the address so a cover that's made again in another shape isn't taken from the cache. */
+export const coverUrl = (lib: Library, r: Row) => (r.media & 1 ? `https://media.hizou.example/cover/${r.item}.jpg?${r.w}x${r.h}` : r.video ? null : fileUrl(lib, r));
 export const mediaUrl = (path: string) => `https://media.hizou.example/${path}`;
 export function fileUrl(lib: Library, r: Row) {
   const f = lib.folders.get(r.folder)!;

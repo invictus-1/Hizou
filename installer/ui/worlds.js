@@ -110,28 +110,65 @@ function train() {
 /* ---------- Neon city ---------- */
 const NEON = ['#29e6ff', '#ff3d9a', '#ffe14a', '#8f6bff', '#3dffa8'];
 function neon() {
-  const block = (seed, base, lo, hi, w0, fill, lights) => {
+  const GROUND = 380, DARK = '#0d0818', f = (n) => n.toFixed(0);
+  /** A row of buildings. `roofs` collects where they stand, for what goes on them. */
+  const block = (seed, lo, hi, w0, fill, lights, edge = '', roofs = []) => {
     const r = dice(seed); let out = '';
-    for (let x = -10; x < W;) {
-      const w = w0 + r() * w0, h = lo + r() * (hi - lo), y = base - h;
-      out += `<rect x="${x.toFixed(0)}" y="${y.toFixed(0)}" width="${w.toFixed(0)}" height="${H}" fill="${fill}"/>`;
-      if (r() > 0.6) out += `<path d="M${(x + w / 2).toFixed(0)} ${y.toFixed(0)}v${-(14 + r() * 26).toFixed(0)}" stroke="${fill}" stroke-width="3"/>`;
-      for (let a = x + 6; a < x + w - 8; a += 11) for (let b = y + 9; b < base; b += 14) if (r() < lights) out += `<rect x="${a.toFixed(0)}" y="${b.toFixed(0)}" width="5" height="6" fill="${r() > 0.8 ? NEON[Math.floor(r() * 3)] : '#c9b8ff'}" opacity="${(0.2 + r() * 0.5).toFixed(2)}"/>`;
+    for (let x = -10, n = 0; x < W; n++) {
+      const w = w0 + r() * w0, h = lo + r() * (hi - lo), y = GROUND - h;
+      out += `<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" fill="${fill}"/>`;
+      roofs.push([x, y, w]);
+      const window = (a, b, ww, hh) => { const c = r() > 0.82 ? NEON[Math.floor(r() * 3)] : r() > 0.45 ? '#c9b8ff' : '#ffd9a0'; return `<rect x="${f(a)}" y="${f(b)}" width="${ww}" height="${hh}" fill="${c}" opacity="${(0.2 + r() * 0.55).toFixed(2)}"/>`; };
+      if (edge && n % 3 === 1) { // offices: long rows of light
+        for (let b2 = y + 12; b2 < GROUND - 6; b2 += 13) { out += `<path d="M${f(x + 7)} ${f(b2 + 8)}h${f(w - 14)}" stroke="#000" stroke-opacity=".3" stroke-width="2"/>`; for (let a2 = x + 8; a2 < x + w - 24; a2 += 19) if (r() < lights * 1.5) out += window(a2, b2, 16, 4.5); }
+      } else for (let a2 = x + 7; a2 < x + w - 9; a2 += 11) for (let b2 = y + 11; b2 < GROUND - 4; b2 += 14) if (r() < lights) { out += window(a2, b2, 5, 7); if (edge && r() > 0.86) out += `<rect x="${f(a2 - 1)}" y="${f(b2 + 8)}" width="8" height="4" fill="#3b2463"/>`; }
+      if (edge) out += `<rect x="${f(x + w * 0.8)}" y="${f(y)}" width="${f(w * 0.2)}" height="${f(h)}" fill="#05030c" opacity=".38"/><path d="M${f(x)} ${GROUND}V${f(y)}" stroke="${edge}" stroke-width="1.5"/><rect x="${f(x - 2)}" y="${f(y - 3)}" width="${f(w + 4)}" height="5" fill="${edge}"/>${n % 4 === 2 ? `<path d="M${f(x + 3)} ${f(y + 6)}V${GROUND}" stroke="${NEON[n % 5]}" stroke-width="2" opacity=".75"/>` : ''}`;
+      else if (r() > 0.45) { const t = y - 14 - r() * 26; out += `<path d="M${f(x + w / 2)} ${f(y)}V${f(t)}" stroke="${fill}" stroke-width="3"/><circle cx="${f(x + w / 2)}" cy="${f(t)}" r="6" fill="#ff4455" opacity=".25"/><circle cx="${f(x + w / 2)}" cy="${f(t)}" r="2" fill="#ff6a75"/>`; }
       x += w + 3;
     }
     return out;
   };
-  const r = dice(41), SIGNS = ['秘蔵', '動画', '画像', '二四時', '電脳', '夜市', '喫茶', '映画', '酒場', '書店'];
-  const signs = each(22, (i) => {
-    const x = 36 + i * 73, c = NEON[(i * 3) % NEON.length], y = 132 + r() * 110, text = SIGNS[i % SIGNS.length];
-    const body = i % 4 === 2 ? `<path d="M-18 0L0-28 18 0z" fill="none" stroke="${c}" stroke-width="4"/><circle cy="18" r="10" fill="none" stroke="${c}" stroke-width="4"/>` : i % 4 === 3 ? `<rect x="-26" y="-12" width="52" height="24" rx="12" fill="none" stroke="${c}" stroke-width="4"/><path d="M-14 0h28" stroke="${c}" stroke-width="5"/>`
-      : `<rect x="-17" y="-24" width="34" height="${text.length * 28 + 12}" rx="4" fill="#0d0818" stroke="${c}" stroke-width="3"/>${[...text].map((t, k) => `<text y="${3 + k * 28}" text-anchor="middle" font-size="25" font-weight="700" font-family="Yu Gothic UI, Meiryo, sans-serif" fill="${c}">${t}</text>`).join('')}`;
-    return at(x.toFixed(0), y.toFixed(0), wk((i * 53) % 400, `<ellipse class="lamp" rx="62" ry="76" cy="12" fill="url(#ws-n${(i * 3) % NEON.length})"/>${body}`, 'wk-sign'));
-  });
-  return svg(`<defs>${fade('ws-sky', [[0, '#070512'], [0.5, '#1c0d38'], [0.85, '#5a1a63'], [1, '#b02d78']])}${NEON.map((c, i) => ball(`ws-n${i}`, [[0, c, 0.4], [1, c, 0]])).join('')}</defs><rect width="${W}" height="${H}" fill="url(#ws-sky)"/>${stars(50, 31, 130)}
-    <circle cx="800" cy="250" r="120" fill="#ff3d9a" opacity=".5"/>${each(6, (i) => `<rect x="670" y="${226 + i * 24}" width="260" height="${4 + i * 2.4}" fill="#5a1a63"/>`)}
-    ${block(51, 400, 120, 270, 44, '#24103f', 0.16)}${block(77, 400, 70, 200, 70, '#150a28', 0.26)}${signs}${block(93, 400, 14, 62, 110, '#0b0617', 0.3)}`)
-    + `<i class="ws-rain"></i>` + each(6, (i) => `<i class="ws-car" style="top:${14 + i * 9}%;--t:${6 + (i * 2.7) % 7}s;--d:-${i * 2.1}s;--c:${NEON[i % 3]};animation-direction:${i % 2 ? 'reverse' : 'normal'};scale:${i % 2 ? -1 : 1} 1"></i>`);
+  const r = dice(41), SIGNS = ['秘蔵', '動画', '画像', '深夜', '電脳', '夜市', '喫茶', '映画', '酒場', '書店'], roofs = [];
+  const middle = block(77, 105, 246, 62, '#190c31', 0.3, '#4a2c7a', roofs);
+  let n = 0;
+  const sign = (x, y, body) => { const i = n++; return at(f(x), f(y), wk((i * 53) % 400, `<ellipse class="lamp" rx="62" ry="76" cy="12" fill="url(#ws-n${(i * 3) % NEON.length})"/>${body(NEON[(i * 3) % NEON.length])}`, 'wk-sign')); };
+  /** Fixed to the front of a building. */
+  const front = (x, y, text) => sign(x, y + 38, (c) => `<rect x="-17" y="-24" width="34" height="${text.length * 28 + 12}" rx="4" fill="${DARK}" stroke="${c}" stroke-width="3"/>${[...text].map((t, k) => `<text y="${3 + k * 28}" text-anchor="middle" font-size="25" font-weight="700" font-family="Yu Gothic UI, Meiryo, sans-serif" fill="${c}">${t}</text>`).join('')}`);
+  /** Standing on a roof. */
+  const roof = (x, y, k) => sign(x, y - 32, (c) => `<path d="M-13 8V30M13 8V30M-13 12l26 16M13 12l-26 16" stroke="#7a59b0" stroke-width="2" fill="none"/>${k ? `<rect x="-26" y="-14" width="52" height="24" rx="12" fill="${DARK}" stroke="${c}" stroke-width="4"/><path d="M-14-2h28" stroke="${c}" stroke-width="5"/>` : `<path d="M-22 8L0-28 22 8z" fill="${DARK}" stroke="${c}" stroke-width="4"/><circle cy="-4" r="5" fill="none" stroke="${c}" stroke-width="3"/>`}`);
+  /** A water tank, or fans and an aerial, where there's no sign. */
+  const top = (x, y, k) => at(f(x), f(y - 2), k ? '<path d="M-11 0v-9M11 0v-9M0 0v-9" stroke="#4a2c7a" stroke-width="2.5"/><rect x="-15" y="-31" width="30" height="23" rx="2" fill="#2d1853"/><path d="M-17-30L0-40 17-30z" fill="#4a2c7a"/><path d="M-15-20h30" stroke="#4a2c7a" stroke-width="2"/>'
+    : '<rect x="-24" y="-11" width="20" height="11" fill="#2d1853"/><circle cx="-14" cy="-5.5" r="3.5" fill="none" stroke="#5b3d8c" stroke-width="1.5"/><rect x="0" y="-8" width="14" height="8" fill="#37205f"/><path d="M22 0v-34M16-28h12M18-21h8" stroke="#4a2c7a" stroke-width="2"/>');
+  const signs = roofs.map(([x, y, w], i) => {
+    const text = SIGNS[i % SIGNS.length], left = Math.max(x, 0), right = Math.min(x + w, W), mid = (left + right) / 2;
+    if (right - left < 44) return '';
+    if (302 - y - 14 < text.length * 28 + 12) return roof(mid, y, i % 2);
+    if (right - left > 92 && r() > 0.35) return top(mid, y, i % 2) + front(left + 27, y, text) + front(right - 27, y, SIGNS[(i + 5) % SIGNS.length].slice(0, 2));
+    return (i % 3 === 1 ? roof(mid, y, i % 2) : top(mid, y, i % 2)) + front(mid, y, text);
+  }).join('');
+  // Cables from roof to roof, and the shops along the street.
+  const cables = roofs.slice(1).map(([x, y, w], i) => { const [a, b, c] = roofs[i]; return i % 2 ? '' : `<path d="M${f(a + c * 0.7)} ${f(b)}Q${f(x)} ${f(Math.max(b, y) + 34)} ${f(x + w * 0.35)} ${f(y)}" fill="none" stroke="#6a4a9e" stroke-opacity=".6" stroke-width="1.2"/>`; }).join('');
+  const shops = []; block(93, 42, 70, 96, DARK, 0, '', shops);
+  const street = shops.map(([x, y, w], i) => {
+    const c = NEON[(i * 2 + 1) % 5], n2 = Math.floor((w - 12) / 12);
+    return `<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(GROUND - y)}" fill="${DARK}"/><path d="M${f(x)} ${f(y)}h${f(w)}" stroke="#3a2263" stroke-width="2"/>`
+      + `<rect x="${f(x + 10)}" y="${GROUND - 25}" width="${f(w - 46)}" height="25" fill="${i % 2 ? '#ffcf8a' : '#bfe9ff'}" opacity=".5"/>${each(Math.floor((w - 46) / 22), (k) => `<path d="M${f(x + 10 + k * 22)} ${GROUND - 25}v25" stroke="${DARK}" stroke-width="2"/>`)}<rect x="${f(x + w - 28)}" y="${GROUND - 24}" width="15" height="24" fill="${c}" opacity=".35"/>`
+      + each(n2, (k) => `<path d="M${f(x + 6 + k * 12)} ${GROUND - 34}h12v8a6 4 0 0 1-12 0z" fill="${k % 2 ? '#2d1853' : c}" opacity=".85"/>`)
+      + (i % 2 ? each(3, (k) => `<circle cx="${f(x + 24 + k * 26)}" cy="${GROUND - 18}" r="10" fill="#ff5a3d" opacity=".25"/><ellipse cx="${f(x + 24 + k * 26)}" cy="${GROUND - 18}" rx="4.5" ry="5.5" fill="#ff6a4d"/>`) : '');
+  }).join('');
+  const wet = `<rect y="${GROUND}" width="${W}" height="${H - GROUND}" fill="#0c0719"/><path d="M0 ${GROUND}h${W}" stroke="#5b3d8c" stroke-width="1.5"/>${each(34, (i) => `<ellipse cx="${f(r() * W)}" cy="${f(GROUND + 5 + r() * 12)}" rx="${f(18 + r() * 46)}" ry="${(0.8 + r() * 1.6).toFixed(1)}" fill="${NEON[i % 5]}" opacity="${(0.18 + r() * 0.3).toFixed(2)}"/>`)}`;
+  // Rain: drawn once, with a second copy below and a little to the left, so sliding from one to the other never ends.
+  const rain = (cls, seed, count, long, wide) => {
+    const d = dice(seed);
+    return `<i class="ws-rain ${cls}">${svg(each(count, () => { const x = d() * 1760 - 20, y = d() * 400, l = long * (0.6 + d() * 0.8), c = d() > 0.8 ? NEON[Math.floor(d() * 5)] : '#cfe9ff', o = (0.35 + d() * 0.65).toFixed(2); return [[0, 0], [-60, 400], [60, -400]].map(([a, b]) => `<path d="M${f(x + a)} ${f(y + b)}l${(-l * 0.15).toFixed(1)} ${f(l)}" stroke="${c}" stroke-opacity="${o}" stroke-width="${wide}" stroke-linecap="round"/>`).join(''); }), 'ws-drops', '0 0 1600 800', 'none')}</i>`;
+  };
+  const walker = (i) => `<i class="ws-walker" style="--t:${46 + i * 13}s;--d:-${i * 17 + 5}s;${i % 2 ? 'animation-direction:reverse' : ''}">${svg(`<path d="M14 21h8l2 17h-4l-2-10-2 10h-4z" fill="#05030c"/><circle cx="18" cy="17" r="4" fill="#05030c"/><path d="M18 22V5" stroke="#05030c" stroke-width="1.5"/><path d="M3 13a15 11 0 0 1 30 0q-4-3-7.500 0-3.500-3-7.500 0-4-3-7.500 0Q7 10 3 13z" fill="${NEON[(i * 2 + 1) % 5]}" opacity=".9"/>`, '', '0 0 36 40', 'xMidYMax meet')}</i>`;
+  return svg(`<defs>${fade('ws-sky', [[0, '#070512'], [0.5, '#1c0d38'], [0.85, '#5a1a63'], [1, '#b02d78']])}${fade('ws-haze', [[0, '#d63a8c', 0], [1, '#d63a8c', 0.42]])}${NEON.map((c, i) => ball(`ws-n${i}`, [[0, c, 0.4], [1, c, 0]])).join('')}</defs><rect width="${W}" height="${H}" fill="url(#ws-sky)"/>${stars(50, 31, 130)}
+    <circle cx="800" cy="196" r="120" fill="#ff3d9a" opacity=".55"/>${each(7, (i) => `<rect x="670" y="${146 + i * 23}" width="260" height="${3 + i * 2}" fill="#1c0d38"/>`)}
+    ${block(51, 130, 285, 44, '#2a1450', 0.16)}<rect y="180" width="${W}" height="200" fill="url(#ws-haze)"/>${middle}${cables}${signs}${street}${wet}`)
+    + each(6, (i) => `<i class="ws-car" style="top:${10 + i * 8}%;--t:${6 + (i * 2.7) % 7}s;--d:-${i * 2.1}s;--c:${NEON[i % 3]};animation-direction:${i % 2 ? 'reverse' : 'normal'};scale:${i % 2 ? -1 : 1} 1"></i>`)
+    + rain('far', 11, 150, 20, 1) + each(4, walker) + rain('mid', 23, 70, 44, 1.5) + rain('near', 37, 20, 110, 2.4)
+    + each(26, (i) => `<i class="ws-splash" style="left:${(i * 41 + 3) % 100}%;bottom:${(i * 7) % 5}%;--d:-${((i * 0.37) % 1.1).toFixed(2)}s;--t:${0.8 + (i % 4) * 0.15}s"></i>`);
 }
 
 /* ---------- Clockwork ---------- */

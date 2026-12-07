@@ -1,7 +1,8 @@
-// The grid and the list. Only the rows on screen exist in the page, so 100 files and 100,000 files
+// The grid, the flow and the list. Only the rows on screen exist in the page, so 100 files and 100,000 files
 // scroll the same.
-import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { bytes, clock, coverUrl, date, label, many, mediaUrl, quality, SORTS, type Entry, type Library, type Sort, type SortKey } from './model';
+import { above, GAP, plan, rowAt, type Mode } from './layout';
 import { cx, Icon } from './ui';
 
 export type Acts = { open: (i: number) => void; tap: (i: number, x: number, y: number) => void; drag: (i: number) => void; info: (i: number) => void; menu: (i: number, x: number, y: number) => void; pick: (i: number, range: boolean) => void };
@@ -61,11 +62,10 @@ const Line = memo(function Line({ lib, e, i, focus, on, selecting, acts, style }
   );
 });
 
-const GAP = 16, CAPTION = 46, LINE = 44;
 const scrolls = new Map<string, number>();
 
 export function Browse({ lib, list, place, size, mode, sort, onSort, acts, focus, setFocus, picked }: {
-  lib: Library; list: Entry[]; place: string; size: number; mode: 'grid' | 'list'; sort: Sort; onSort: (by: SortKey) => void;
+  lib: Library; list: Entry[]; place: string; size: number; mode: Mode; sort: Sort; onSort: (by: SortKey) => void;
   acts: Acts; focus: number; setFocus: (i: number) => void; picked: Set<number>;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -81,45 +81,52 @@ export function Browse({ lib, list, place, size, mode, sort, onSort, acts, focus
     return () => see.disconnect();
   }, []);
   // Going back to a place returns to where you were in it.
-  useLayoutEffect(() => { const t = scrolls.get(place) ?? 0; ref.current!.scrollTop = t; setTop(ref.current!.scrollTop); }, [place, mode, box.w > 0]);
+  useLayoutEffect(() => { const t = scrolls.get(place) ?? 0; ref.current!.scrollTop = t; setTop(ref.current!.scrollTop); }, [place, box.w > 0]);
 
-  const grid = mode === 'grid';
-  const inner = box.w - GAP * 2;
-  const cols = grid ? Math.max(1, Math.floor((inner + GAP) / (size + GAP))) : 1;
-  const w = grid ? Math.floor((inner - GAP * (cols - 1)) / cols) : inner;
-  const tall = list.length > 0 && list.reduce((n, e) => n + (e.row ? (e.row.video ? 1 : -1) : e.folder.videos >= e.folder.images ? 1 : -1), 0) < 0;
-  const pic = Math.round(w * (tall ? 4 / 3 : 9 / 16));
-  const rowH = grid ? pic + CAPTION + GAP : LINE;
-  const rows = Math.ceil(list.length / cols);
-  const head = grid ? GAP : 0;
-  const first = Math.max(0, Math.floor((top - head) / rowH) - 2);
-  const last = Math.min(rows, Math.ceil((top + box.h) / rowH) + 2);
+  const upright = useMemo(() => list.length > 0 && list.reduce((n, e) => n + (e.row ? (e.row.video ? 1 : -1) : e.folder.videos >= e.folder.images ? 1 : -1), 0) < 0, [list]);
+  const p = useMemo(() => plan(list, mode, box.w, size, upright), [list, mode, box.w, size, upright]);
 
-  // When the columns change (details opening, a new size), what you were looking at stays where it was.
-  const was = useRef({ cols, rowH, head });
+  // When the layout changes (details opening, a new size, another view), what you were looking at stays where it was.
+  const was = useRef({ p, list, place, ready: false });
   useLayoutEffect(() => {
     const el = ref.current!, o = was.current;
-    was.current = { cols, rowH, head };
-    if (!box.w || o.head !== head || o.rowH <= 0 || (o.cols === cols && o.rowH === rowH)) return;
-    const y = (i: number, s: typeof o) => s.head + Math.floor(i / s.cols) * s.rowH;
-    const seen = focus >= 0 && y(focus, o) + o.rowH > el.scrollTop && y(focus, o) < el.scrollTop + box.h;
-    const i = seen ? focus : Math.max(0, Math.round((el.scrollTop - o.head) / o.rowH)) * o.cols;
-    el.scrollTop += y(i, was.current) - y(i, o);
+    was.current = { p, list, place, ready: box.w > 0 };
+    if (!o.ready || !box.w || o.p === p || o.list !== list || o.place !== place || !list.length) return;
+    const r = focus >= 0 ? o.p.rowOf(focus) : -1, seen = r >= 0 && o.p.top(r) + o.p.tall(r) > top && o.p.top(r) < top + box.h;
+    if (top <= 0) {
+      // At the start you stay at the start, unless that hides the file you're on.
+      const n = seen ? p.rowOf(focus) : 0, end = p.top(n) + p.tall(n) - box.h;
+      if (seen && end > 0) { el.scrollTop = end; setTop(el.scrollTop); }
+      return;
+    }
+    const at = rowAt(o.p, top), i = seen ? focus : o.p.first(Math.min(o.p.rows - 1, top - o.p.top(at) > o.p.tall(at) / 2 ? at + 1 : at));
+    el.scrollTop = top + p.top(p.rowOf(i)) - o.p.top(o.p.rowOf(i));
     setTop(el.scrollTop);
-  }, [cols, rowH]);
+  }, [p]);
 
   useEffect(() => {
-    if (focus < 0 || !box.w) return;
-    const el = ref.current!, y = head + Math.floor(focus / cols) * rowH;
-    if (y < el.scrollTop) el.scrollTop = y - head;
-    else if (y + rowH > el.scrollTop + box.h) el.scrollTop = y + rowH - box.h;
+    if (focus < 0 || focus >= list.length || !box.w) return;
+    const el = ref.current!, r = p.rowOf(focus), y = p.top(r);
+    if (y < el.scrollTop) el.scrollTop = r ? y - GAP : 0;
+    else if (y + p.tall(r) > el.scrollTop + box.h) el.scrollTop = y + p.tall(r) - box.h;
   }, [focus]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest('input,select,textarea,.hz-cover,.hz-viewer') || document.querySelector('.hz-cover,.hz-viewer') || e.ctrlKey || e.altKey) return;
-      const page = cols * Math.max(1, Math.floor(box.h / rowH));
-      const by = ({ ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols, PageDown: page, PageUp: -page, Home: -1e9, End: 1e9 } as Record<string, number>)[e.key];
-      if (by && list.length) { e.preventDefault(); setFocus(focus < 0 ? 0 : Math.max(0, Math.min(list.length - 1, focus + by))); }
+      const to = (): number | undefined => {
+        const r = focus < 0 ? 0 : p.rowOf(focus), page = Math.max(1, Math.floor(box.h / Math.max(1, p.tall(r))));
+        switch (e.key) {
+          case 'ArrowRight': return focus + 1;
+          case 'ArrowLeft': return focus - 1;
+          case 'ArrowDown': return above(p, focus, 1, list.length);
+          case 'ArrowUp': return above(p, focus, -1, list.length);
+          case 'PageDown': return above(p, focus, page, list.length);
+          case 'PageUp': return above(p, focus, -page, list.length);
+          case 'Home': return 0;
+          case 'End': return list.length - 1;
+        }
+      };
+      if (/^(Arrow|Page|Home|End)/.test(e.key) && list.length) { e.preventDefault(); setFocus(focus < 0 || focus >= list.length ? 0 : Math.max(0, Math.min(list.length - 1, to() ?? focus))); }
       else if (e.key === 'Enter' && focus >= 0 && !(e.target as HTMLElement).closest('button')) live.current.open(focus);
       else if ((e.key === 'i' || e.key === 'I') && list[focus]?.row) live.current.info(focus);
     };
@@ -128,22 +135,23 @@ export function Browse({ lib, list, place, size, mode, sort, onSort, acts, focus
   });
 
   const shown: React.ReactNode[] = [];
-  if (box.w) {
-    for (let i = first * cols; i < Math.min(list.length, last * cols); i++) {
-      const e = list[i], k = e.row ? 'f' + e.row.id : 'd' + e.folder.id;
-      const y = head + Math.floor(i / cols) * rowH;
-      const on = !!e.row && picked.has(e.row.id), selecting = picked.size > 0;
-      shown.push(grid
-        ? <Card key={k} {...{ lib, e, i, pic, on, selecting }} sort={sort.by} focus={i === focus} acts={live} style={{ transform: `translate(${GAP + (i % cols) * (w + GAP)}px,${y}px)`, width: w }} />
-        : <Line key={k} {...{ lib, e, i, on, selecting }} focus={i === focus} acts={live} style={{ transform: `translateY(${y}px)` }} />);
+  if (box.w && list.length) {
+    const selecting = picked.size > 0;
+    for (let r = Math.max(0, rowAt(p, top) - 2), last = Math.min(p.rows - 1, rowAt(p, top + box.h) + 2); r <= last; r++) {
+      p.cells(r).forEach(([x, w], c) => {
+        const i = p.first(r) + c, e = list[i], k = e.row ? 'f' + e.row.id : 'd' + e.folder.id, on = !!e.row && picked.has(e.row.id);
+        shown.push(mode === 'list'
+          ? <Line key={k} {...{ lib, e, i, on, selecting }} focus={i === focus} acts={live} style={{ transform: `translateY(${p.top(r)}px)` }} />
+          : <Card key={k} {...{ lib, e, i, on, selecting }} pic={p.pic(r)} sort={sort.by} focus={i === focus} acts={live} style={{ transform: `translate(${x}px,${p.top(r)}px)`, width: w }} />);
+      });
     }
   }
   return (
     <div className="hz-browse">
-      {!grid && <div className="hz-line hz-line-head">{COLUMNS.map(([k, name]) => k === 'where' ? <span key={k}>{name}</span> : (
+      {mode === 'list' && <div className="hz-line hz-line-head">{COLUMNS.map(([k, name]) => k === 'where' ? <span key={k}>{name}</span> : (
         <button key={k} type="button" title={`Sort by ${SORTS[k].toLowerCase()}`} aria-pressed={sort.by === k} onClick={() => onSort(k)}>{name}{sort.by === k && <Icon name={sort.desc ? 'downward' : 'up'} size={12} />}</button>))}</div>}
       <div ref={ref} className="hz-scroll" onScroll={(e) => { const t = e.currentTarget.scrollTop; scrolls.set(place, t); setTop(t); }}>
-        <div className="hz-space" style={{ height: rows * rowH + head }}>{shown}</div>
+        <div className={cx('hz-space', mode === 'flow' && 'hz-flow')} style={{ height: p.height }}>{shown}</div>
       </div>
     </div>
   );

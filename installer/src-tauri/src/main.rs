@@ -271,8 +271,19 @@ fn do_install(app: &AppHandle, desktop: bool, wait: bool) -> Result<(), String> 
 
     // 3: Settings → Apps → Installed apps
     register(&dir, &exe, (total + start) / 1024).map_err(err("Couldn't add Hizou to Installed apps"))?;
+    refresh_icons();
     emit(3, 1.0);
     Ok(())
+}
+
+/// Windows keeps a copy of every icon. This has it look again, so an update can bring a new one.
+fn refresh_icons() {
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHChangeNotify(event: i32, flags: u32, a: *const std::ffi::c_void, b: *const std::ffi::c_void);
+    }
+    const SHCNE_ASSOCCHANGED: i32 = 0x0800_0000;
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, 0, std::ptr::null(), std::ptr::null()) }
 }
 
 fn make_link(exe: &Path, at: &Path) -> Result<(), String> {

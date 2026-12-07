@@ -207,6 +207,8 @@ pub fn run() {
                 builder = builder.initialization_script(format!("window.hizouWorld = '{w}'"));
             }
             let win = builder.build()?;
+            // The simpler drawing: the taskbar has no room for the shelves.
+            let _ = win.set_icon(tauri::include_image!("icons/window.png"));
             winstate::restore(&win);
             folderhost::start(&win);
             update::start(app.handle());
