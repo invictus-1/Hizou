@@ -42,7 +42,7 @@ Free · No account · Nothing leaves your PC
 
 **Stash:** Hizou brings your library over, with plays, counts, history, resume points, tags, markers, covers and previews. Your Stash stays as it is.
 
-**Eagle:** add the folders your files are in, and Hizou tags them for you. Eagle's own tags and folders don't come over yet.
+**Eagle:** there's nothing to import. Eagle keeps a second copy of every picture; Hizou just opens the folders you already have and tags what's in them. Tags you made in Eagle don't come over.
 
 | | Hizou | Stash | Eagle |
 |---|---|---|---|
