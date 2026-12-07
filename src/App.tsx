@@ -4,6 +4,7 @@ import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Browse, type Acts } from './Browse';
 import { entries, inPageOrder, loadLibrary, newCovers, loadTags, many, NO_FILTER, patch, retag, tagsOf, SORTS, viewKey, type Filter, type Folder, type Library, type Row, type Sort, type SortKey, type View } from './model';
+import { Gate, Home, still } from './Home';
 import { Details, Settings, Stats, Viewer, Welcome, type Update } from './Panels';
 import { Search, TagBox, TagsPage, taggerText, type TaggerNow } from './Tags';
 import { Button, cx, Dialog, Icon, IconButton, Menu, Pick, useSaved, type IconName, type MenuItem } from './ui';
@@ -34,6 +35,11 @@ export default function App() {
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [tagText, setTagText] = useState(['', '']);
   const [past, setPast] = useState<View[]>([]);
+  // The doors open once per start, not when the page reloads for a new folder.
+  const [atHome, setAtHome] = useSaved('home', true);
+  const [first] = useState(() => atHome && !sessionStorage.getItem('hizou.in'));
+  const [gate, setGate] = useState<'' | 'shut' | 'open'>(first ? 'shut' : '');
+  const [home, setHome] = useState(first);
   const [view, setView] = useSaved<View>('view', { t: 'videos' });
   const [sort, setSort] = useSaved<Sort>('sort', { by: 'added', desc: true, seed: 1 });
   const [size, setSize] = useSaved('size', 260);
@@ -86,17 +92,27 @@ export default function App() {
       listen<TaggerNow>('tagger', (e) => { setTagger(e.payload); if (e.payload.phase === 'tagging' && e.payload.done && Date.now() - tagged.current > 60000) freshTags(); }),
       listen('tags', reload),
       listen<string>('notice', (e) => say(e.payload)),
-      listen('locked', () => { setViewer(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setPast([]); setView({ t: 'videos' }); reload(); }),
+      listen('locked', () => { setViewer(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setPast([]); setView({ t: 'videos' }); setHome(localStorage.getItem('hizou.home') !== 'false'); reload(); }),
     ];
     invoke<Update>('update_status').then(setUpdate, say);
     (async () => {
-      const none = await invoke<boolean>('is_empty');
-      setEmpty(none);
-      if (!none) await reload();
-      await new Promise(requestAnimationFrame);
-      await invoke('show_main');
-      invoke('warm_player').catch(say);
-      if (!none) scan(false);
+      const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      let shut = Promise.resolve<unknown>(0);
+      if (first) {
+        // Hizou is on screen at once, doors shut, while the library loads behind them.
+        await Promise.race([document.fonts.ready.then(() => new Promise(requestAnimationFrame)), wait(300)]);
+        await invoke('show_main');
+        invoke('warm_player').catch(say);
+        shut = wait(still() ? 0 : 750);
+      }
+      try {
+        const none = await invoke<boolean>('is_empty');
+        setEmpty(none);
+        if (!none) { await reload(); sessionStorage.setItem('hizou.in', '1'); }
+        await Promise.all([shut, new Promise(requestAnimationFrame)]);
+        if (first) { setGate('open'); await wait(still() ? 50 : 1300); } else { await invoke('show_main'); invoke('warm_player').catch(say); }
+        if (!none) scan(false);
+      } finally { setGate(''); }
     })().catch(say);
     return () => off.forEach((p) => p.then((f) => f()));
   }, []);
@@ -194,13 +210,14 @@ export default function App() {
         if (e.key === 'Escape') { if (picked.size) setPicked(new Set()); else setDetail(null); }
       }
     };
-    const mouse = (e: MouseEvent) => { if (e.button === 3) { e.preventDefault(); if (!viewer) back(); } };
+    const mouse = (e: MouseEvent) => { if (e.button === 3) { e.preventDefault(); if (!viewer && !home) back(); } };
     addEventListener('keydown', key); addEventListener('mouseup', mouse);
     return () => { removeEventListener('keydown', key); removeEventListener('mouseup', mouse); };
   });
 
-  if (empty) return <>{<Welcome busy={!!job} after={afterImport} addFolder={addFolder} say={say} />}{job && <div className="hz-toast">{job.what}{job.total > 0 && ` ${job.done.toLocaleString()} of ${job.total.toLocaleString()}`}</div>}{toast && !job && <div className="hz-toast">{toast}</div>}</>;
-  if (!lib) return toast ? <div className="hz-toast">{toast}</div> : null;
+  const doors = gate && <Gate open={gate === 'open'} />;
+  if (empty) return <>{doors}{<Welcome busy={!!job} after={afterImport} addFolder={addFolder} say={say} />}{job && <div className="hz-toast">{job.what}{job.total > 0 && ` ${job.done.toLocaleString()} of ${job.total.toLocaleString()}`}</div>}{toast && !job && <div className="hz-toast">{toast}</div>}</>;
+  if (!lib) return <>{doors}{toast && <div className="hz-toast">{toast}</div>}</>;
 
   const folder = view.t === 'folder' ? lib.folders.get(view.id) : undefined;
   const trail: Folder[] = [];
@@ -214,9 +231,14 @@ export default function App() {
   const pinned = lib.tags.filter((t) => t.fav && t.n > 0);
 
   return (
-    <div className="hz-app">
+    <>
+    {doors}
+    {home && <Home {...{ lib, update, setUpdate, go, say }} lit={gate !== 'shut'} asking={asking} unlock={() => setAsking(true)} leave={() => setHome(false)}
+      work={job ? job.what + (job.total > 0 ? ` ${job.done.toLocaleString()} / ${job.total.toLocaleString()}` : '') : taggerText(tagger)} />}
+    <div className="hz-app" {...(home ? { inert: '' } : {})}>
       <nav className="hz-side">
         <div className="hz-side-scroll">
+          <button type="button" className="hz-nav hz-home" onClick={() => setHome(true)}><b aria-hidden="true">蔵</b><span>Home</span></button>
           {NAV.map(([t, icon, name]) => <button key={t} type="button" className={cx('hz-nav', view.t === t && 'on')} onClick={() => go({ t } as View)}><Icon name={icon} /><span>{name}</span></button>)}
           {pinned.map((t) => <button key={t.id} type="button" className={cx('hz-nav hz-pinned', view.t === 'tag' && view.id === t.id && 'on')} onClick={() => go({ t: 'tag', id: t.id })}><span>{t.name}</span><em>{t.n.toLocaleString()}</em></button>)}
           <div className="hz-head"><button type="button" className={cx('hz-nav', view.t === 'folders' && 'on')} onClick={() => go({ t: 'folders' })}><Icon name="folder" /><span>Folders</span></button>
@@ -262,7 +284,7 @@ export default function App() {
         </div>}
         <div className="hz-body">
           {view.t === 'tags' ? <TagsPage {...{ lib, say }} now={tagger} refresh={freshTags} go={(id) => go({ t: 'tag', id })} /> : view.t === 'stats' ? <Stats lib={lib} say={say} open={(r) => setDetail(r.id)} />
-            : view.t === 'settings' ? <Settings {...{ lib, theme, setTheme, addFolder, reload, say, update, setUpdate }} busy={!!job} scan={() => scan(true)} after={afterImport} />
+            : view.t === 'settings' ? <Settings {...{ lib, theme, setTheme, addFolder, reload, say, update, setUpdate, atHome, setAtHome }} busy={!!job} scan={() => scan(true)} after={afterImport} />
               : list.length ? <Browse {...{ lib, list, size, mode, sort, acts, focus, setFocus, picked }} place={viewKey(view)} onSort={pickSort} />
                 : <div className="hz-none"><p>{typed || filtering ? 'Nothing matches.' : view.t === 'favorites' ? 'Nothing here yet. Right-click a video or image to add it.' : 'Nothing here yet.'}</p></div>}
           {shown && <Details lib={lib} row={shown} tagItems={tagItems} go={(id) => go({ t: 'tag', id })} say={say} onClose={() => setDetail(null)} play={(from) => openRow(shown, from)} />}
@@ -274,10 +296,11 @@ export default function App() {
       </main>
       {menu && <Menu x={menu.x} y={menu.y} items={menuItems(menu.i)} onDone={() => setMenu(null)} />}
       {viewer && <Viewer lib={lib} {...viewer} say={say} onClose={(r) => { setViewer(null); setFocus(list.findIndex((e) => e.row?.id === r.id)); }} />}
+    </div>
       {asking && <Dialog title="Unlock private folders" onClose={() => { setAsking(false); setWrong(''); }}>
         <form onSubmit={(e) => { e.preventDefault(); const pin = String(new FormData(e.currentTarget).get('pin')); invoke('unlock', { pin }).then(() => { setAsking(false); setWrong(''); reload(); }, (x) => setWrong(String(x))); }}>
           <input className="hz-input" name="pin" type="password" autoFocus aria-label="PIN" placeholder="PIN" />{wrong && <p role="alert" className="hz-wrong">{wrong}</p>}<div className="hz-row"><Button variant="primary" type="submit">Unlock</Button></div></form></Dialog>}
-      {toast && <div className={cx('hz-toast', picked.size > 0 && 'hz-toast-up')} role="status">{toast}</div>}
-    </div>
+    {toast && <div className={cx('hz-toast', picked.size > 0 && 'hz-toast-up')} role="status">{toast}</div>}
+    </>
   );
 }

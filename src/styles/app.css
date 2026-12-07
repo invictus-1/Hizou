@@ -159,14 +159,14 @@ dt { color: var(--ink-muted); } dd { margin: 0; }
 .hz-path { font: 11px/16px var(--font-mono); color: var(--ink-muted); overflow-wrap: anywhere; }
 .hz-when { font-size: 12px; color: var(--ink-muted); }
 
-.hz-cover { position: fixed; inset: 0; z-index: 30; }
+.hz-cover { position: fixed; inset: 0; z-index: 70; }
 .hz-scrim { background: rgba(0, 0, 0, .5); display: grid; place-items: center; }
 .hz-menu { position: absolute; }
 .hz-dialog { width: 320px; padding: 20px; background: var(--surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-float); }
 .hz-dialog form { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
 .hz-wrong { color: var(--danger); }
 .hz-toast-up { margin-bottom: 56px; }
-.hz-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 40; max-width: 560px; padding: 10px 16px; background: var(--surface-raised); color: var(--ink); border-radius: var(--radius-lg); box-shadow: var(--shadow-float); }
+.hz-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 90; max-width: 560px; padding: 10px 16px; background: var(--surface-raised); color: var(--ink); border-radius: var(--radius-lg); box-shadow: var(--shadow-float); }
 
 .hz-viewer { position: fixed; inset: 0; z-index: 20; background: #000; color: #fff; display: flex; flex-direction: column; }
 .hz-viewer-bar { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px; flex: none; background: #111; }
@@ -210,3 +210,4 @@ dt { color: var(--ink-muted); } dd { margin: 0; }
 .hz-import, .hz-report { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
 .hz-report table { border-collapse: collapse; min-width: 380px; } .hz-report th, .hz-report td { text-align: right; padding: 5px 0 5px 24px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .hz-report th { font-weight: 500; color: var(--ink-muted); } .hz-report td:first-child { text-align: left; padding-left: 0; }
+.hz-flush { padding-left: 0; }

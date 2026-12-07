@@ -237,14 +237,20 @@ export function Welcome({ busy, after, addFolder, say }: { busy: boolean; after:
 
 /* ---------- Settings ---------- */
 export const THEMES: Record<string, string> = { dark: 'Dark', light: 'Light', midnight: 'Midnight', oled: 'True black', forest: 'Forest', plum: 'Plum', nightshade: 'Nightshade', paper: 'Paper', rose: 'Rose' };
-const KEYS: Array<[string, string]> = [['Ctrl+F', 'Search'], ['Arrows, Enter', 'Move around and open'], ['I', 'Details'], ['Alt+←, mouse back', 'Go back'], ['Ctrl or Shift+click', 'Select files to tag (Ctrl+A for all)'], ['-tag', 'In search, leaves a tag out'], ['F9', 'Hide: close the video, lock and minimize'],
+const KEYS: Array<[string, string]> = [['1 to 6', 'On the home page, go through that door'], ['Ctrl+F', 'Search'], ['Arrows, Enter', 'Move around and open'], ['I', 'Details'], ['Alt+←, mouse back', 'Go back'], ['Ctrl or Shift+click', 'Select files to tag (Ctrl+A for all)'], ['-tag', 'In search, leaves a tag out'], ['F9', 'Hide: close the video, lock and minimize'],
   ['Space', 'Play or pause'], ['← →', '5 seconds (Ctrl: 1 minute)'], [', .', 'One frame'], ['Page Up / Down', 'Previous or next video'], ['O / Shift+O', 'Count, or take one back'], ['F, double-click', 'Fullscreen'], ['V / B', 'Subtitles / audio track'], ['[ ]', 'Speed'], ['S', 'Image viewer: scroll all pages']];
 
 export type Update = { current: string; ready: string | null; checked: number | null; auto: boolean };
 
-function Updates({ update, setUpdate, say }: { update: Update; setUpdate: (u: Update) => void; say: Say }) {
+/** Asks GitHub for a new version, and downloads it if there is one. */
+export function useUpdateCheck(setUpdate: (u: Update) => void, say: Say) {
   const [state, setState] = useState<'' | 'checking' | 'done'>('');
   const check = () => { setState('checking'); invoke<Update>('check_update').then((u) => { setUpdate(u); setState('done'); }, (e) => { say(e); setState(''); }); };
+  return { state, check };
+}
+
+function Updates({ update, setUpdate, say }: { update: Update; setUpdate: (u: Update) => void; say: Say }) {
+  const { state, check } = useUpdateCheck(setUpdate, say);
   return (
     <section><h2>Updates</h2>
       <p role="status">{update.ready ? `Hizou ${update.ready} is downloaded and ready. You have ${update.current}. Updating closes Hizou and opens it again.`
@@ -256,7 +262,8 @@ function Updates({ update, setUpdate, say }: { update: Update; setUpdate: (u: Up
   );
 }
 
-export function Settings({ lib, busy, theme, setTheme, addFolder, scan, reload, after, say, update, setUpdate }: {
+export function Settings({ lib, busy, theme, setTheme, addFolder, scan, reload, after, say, update, setUpdate, atHome, setAtHome }: {
+  atHome: boolean; setAtHome: (on: boolean) => void;
   lib: Library; busy: boolean; theme: string; setTheme: (t: string) => void; addFolder: () => void; scan: () => void; reload: () => void; after: () => Promise<void>; say: Say; update: Update | null; setUpdate: (u: Update) => void;
 }) {
   const [old, setOld] = useState('');
@@ -278,6 +285,7 @@ export function Settings({ lib, busy, theme, setTheme, addFolder, scan, reload, 
           <input className="hz-input" type="password" placeholder={lib.hasPin ? 'New PIN' : 'Choose a PIN'} aria-label="New PIN" value={pin} onChange={(e) => setPin(e.target.value)} />
           <Button disabled={!pin} onClick={() => savePin(pin)}>{lib.hasPin ? 'Change PIN' : 'Set PIN'}</Button>{lib.hasPin && <Button variant="danger" disabled={!old} onClick={() => savePin('')}>Remove PIN</Button>}</div></section>
       <section><h2>Theme</h2><div className="hz-themes">{Object.entries(THEMES).map(([id, name]) => <button key={id} type="button" data-theme={id} aria-pressed={theme === id} onClick={() => setTheme(id)}><i />{name}</button>)}</div></section>
+      <section><h2>When Hizou opens</h2><label className="hz-check hz-flush"><input type="checkbox" checked={atHome} onChange={(e) => setAtHome(e.target.checked)} />Open the doors and start on the home page</label></section>
       <section><h2>Stash</h2><p>Importing again updates the history that came from Stash. Anything counted in Hizou is kept.</p><StashImport again {...{ busy, after, say }} /></section>
       {update && <Updates {...{ update, setUpdate, say }} />}
       <section><h2>Keys</h2><dl className="hz-keys">{KEYS.map(([k, v]) => <React.Fragment key={k}><dt>{k}</dt><dd>{v}</dd></React.Fragment>)}</dl></section>
