@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/icon.svg" width="88" alt="">
+<img src="assets/icon.svg" width="144" alt="">
 
 # Hizou 秘蔵
 
@@ -26,9 +26,9 @@ Free · No account · Nothing leaves your PC
 
 ## See it
 
-| Browse everything | Search by what's in the picture |
+| Browse in a grid, a flow or a list | Search by what's in the picture |
 |:---:|:---:|
-| <img src="docs/library.webp" alt="A grid of colorful pictures, with folders on the left"> | <img src="docs/search.webp" alt="A search for moon, with a cat picture tagged black cat, window and windowsill"> |
+| <img src="docs/library.webp" alt="Colorful pictures in all shapes flowing together, with folders on the left"> | <img src="docs/search.webp" alt="A search for moon, with a cat picture tagged black cat, window and windowsill"> |
 | **Jump to any moment in a video** | **Clean up duplicates** |
 | <img src="docs/videos.webp" alt="A video's details, with scene pictures and tags that have times"> | <img src="docs/duplicates.webp" alt="Two copies of a picture side by side, one marked Keep and one Delete"> |
 
