@@ -15,6 +15,7 @@ assert.equal(spawnSync(resolve('Hizou Setup.exe'), ['--silent'], { env: { ...pro
 const before = statSync(exe).mtimeMs;
 
 let a = await launch(data, { exe, env });
+await a.until(`window.__TAURI_INTERNALS__`);
 await a.invoke('add_root', { path: pics });
 await a.close();
 a = await launch(data, { exe, env });
