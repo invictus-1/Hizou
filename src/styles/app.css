@@ -161,7 +161,8 @@ dt { color: var(--ink-muted); } dd { margin: 0; }
 
 .hz-cover { position: fixed; inset: 0; z-index: 70; }
 .hz-scrim { background: rgba(0, 0, 0, .5); display: grid; place-items: center; }
-.hz-menu { position: absolute; }
+.hz-menu { position: absolute; max-height: calc(100vh - 16px); overflow-y: auto; }
+.hz-menu > * { flex-shrink: 0; }
 .hz-dialog { width: 320px; padding: 20px; background: var(--surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-float); }
 .hz-dialog form { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
 .hz-wrong { color: var(--danger); }

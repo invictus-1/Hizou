@@ -7,8 +7,8 @@ import { flushSync } from 'react-dom';
 import { many, type Library, type View } from './model';
 import { useUpdateCheck, type Say, type Update } from './Panels';
 import { still } from './motion';
-import { Button, cx, Menu, type MenuItem } from './ui';
-import { gate, palette, scene, SURPRISE, THINGS, worldOf, WORLDS } from './worlds';
+import { Button, cx } from './ui';
+import { gate, palette, scene, THINGS, worldOf } from './worlds';
 import './styles/home.css';
 
 /** Markup from worlds.js, drawn once per world. */
@@ -39,9 +39,9 @@ const DOORS: Door[] = [
 const inside = (things: Thing[], i: number, pairs: string[][]) => `<svg class="hm-inside" viewBox="0 0 160 320" preserveAspectRatio="xMidYMax slice">${[0, 1, 2, 3].map((row) => `<rect y="${72 + row * 80}" width="160" height="8" class="ws-plank"/>${
   [-50, 0, 50].map((x, col) => { const [a, b] = pairs[((row * 3 + col) * 5 + i) % pairs.length]; return `<g transform="translate(${80 + x} ${72 + row * 80})">${things[(row + col) % things.length](a, b)}</g>`; }).join('')}`).join('')}</svg>`;
 
-export function Home({ lib, lit, world, theme, travel, surprise, asking, unlock, work, update, setUpdate, go, leave, say }: {
-  world: string; theme: string; travel: (theme: string) => void; surprise: () => void;
-  /** The PIN box is open in front of the hall. */
+export function Home({ lib, lit, world, worlds, surprise, asking, unlock, work, update, setUpdate, go, leave, say }: {
+  world: string; worlds: (x: number, y: number) => void; surprise: () => void;
+  /** The PIN box or a menu is open in front of the hall. */
   asking: boolean; unlock: () => void;
   lib: Library; lit: boolean; work: string; update: Update | null; setUpdate: (u: Update) => void; go: (v: View) => void; leave: () => void; say: Say;
 }) {
@@ -50,8 +50,6 @@ export function Home({ lib, lit, world, theme, travel, surprise, asking, unlock,
   const counts = useMemo(() => DOORS.map((d) => d.n(lib)), [lib]);
   const shelves = useMemo(() => DOORS.map((d, i) => inside(d.things, i, palette(world))), [world]);
   const place = useMemo(() => scene(world), [world]);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const worlds: MenuItem[] = [...Object.entries<string>(WORLDS).map(([id, name]): MenuItem => ({ icon: theme === id ? 'check' : 'image', label: name, run: () => travel(id) })), '-', { icon: theme === SURPRISE ? 'check' : 'undo', label: 'A different one every time', run: () => travel(SURPRISE) }];
   const update_ = useUpdateCheck(setUpdate, say);
   const doors = () => [...(hall.current?.querySelectorAll<HTMLButtonElement>('.hm-door') ?? [])];
 
@@ -71,7 +69,7 @@ export function Home({ lib, lit, world, theme, travel, surprise, asking, unlock,
   useEffect(() => {
     // The library is right behind this, so keys stop here. F9 and the browser keys App switches off go on.
     const key = (e: KeyboardEvent) => {
-      if (asking || menu) return;
+      if (asking) return;
       if (/^F\d/.test(e.key) || (e.ctrlKey && 'rpgju'.includes(e.key))) return;
       e.stopImmediatePropagation();
       if (e.ctrlKey || e.altKey) { if (e.key !== 'F4') e.preventDefault(); return; }
@@ -101,13 +99,12 @@ export function Home({ lib, lit, world, theme, travel, surprise, asking, unlock,
       <footer className="hm-floor">
         <div><h1>Where to?</h1><p role="status">{work || `${many(inView(lib, () => true), 'file')} in your library`}</p></div>
         <Button icon="dice" title="Opens something at random (R)" onClick={surprise}>Surprise me</Button>
-        <Button icon="image" aria-haspopup="menu" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.top - 372 }); }}>Change world</Button>
+        <Button icon="image" aria-haspopup="menu" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); worlds(r.left, r.top - 372); }}>Change world</Button>
         {lib.locked && lib.hasPin && <Button icon="lock" onClick={unlock}>Unlock private folders</Button>}
         {update && <div className="hm-update"><p role="status">{update.ready ? `Hizou ${update.ready} is ready. You have ${update.current}.` : `Hizou ${update.current}${update_.state === 'done' ? ' is the newest version' : ''}`}</p>
           {update.ready ? <Button variant="primary" onClick={() => invoke('install_update').catch(say)}>Update to {update.ready}</Button>
             : <Button disabled={update_.state === 'checking'} onClick={update_.check}>{update_.state === 'checking' ? 'Checking…' : 'Check for updates'}</Button>}</div>}
       </footer>
-      {menu && <Menu {...menu} items={worlds} onDone={() => setMenu(null)} />}
     </div>
   );
 }

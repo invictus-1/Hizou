@@ -9,7 +9,7 @@ import { Compare, Delete, MoveTo } from './Files';
 import { Duplicates } from './Duplicates';
 import { Gate, Home } from './Home';
 import { hearts, slide, still } from './motion';
-import { lookFor, startLook, worldOf } from './worlds';
+import { lookFor, startLook, SURPRISE, worldOf, WORLDS } from './worlds';
 import { Details, Settings, Stats, Viewer, Welcome, type Taps, type Update } from './Panels';
 import { Search, TagBox, TagsPage, taggerText, type TaggerNow } from './Tags';
 import { Button, cx, Dialog, Icon, IconButton, Menu, Pick, useSaved, type IconName, type MenuItem } from './ui';
@@ -63,6 +63,8 @@ export default function App() {
   const [menu, setMenu] = useState<{ i: number; x: number; y: number } | null>(null);
   const [viewer, setViewer] = useState<{ rows: Row[]; start: number; show?: boolean } | null>(null);
   const [saving, setSaving] = useState<{ id?: number; name: string; rule: Rule } | null>(null);
+  /** The menu for right-clicking anywhere that isn't a file, or the list of worlds. */
+  const [places, setPlaces] = useState<{ x: number; y: number; worlds?: boolean } | null>(null);
   const [smartMenu, setSmartMenu] = useState<{ s: Smart; x: number; y: number } | null>(null);
   const [taps, setTaps] = useSaved<Taps>('taps', { image: 'details', video: 'open' });
   const [compare, setCompare] = useState<number[]>([]);
@@ -133,7 +135,7 @@ export default function App() {
       // Closing: the gate falls shut first, unless there's nobody to see it. Hizou closes by itself if this hangs.
       listen('closing', async () => { if (!still() && localStorage.getItem('hizou.home') !== 'false' && !document.hidden && !document.querySelector('.wg')) await shutGate(); invoke('close_now'); }),
       listen<string>('notice', (e) => say(e.payload)),
-      listen('locked', () => { setViewer(null); setSaving(null); setSmartMenu(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setCompare([]); setMoving([]); setDeleting([]); setPast([]); setView({ t: 'videos' }); setHome(localStorage.getItem('hizou.home') !== 'false'); reload(); }),
+      listen('locked', () => { setViewer(null); setSaving(null); setSmartMenu(null); setPlaces(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setCompare([]); setMoving([]); setDeleting([]); setPast([]); setView({ t: 'videos' }); setHome(localStorage.getItem('hizou.home') !== 'false'); reload(); }),
     ];
     invoke<Update>('update_status').then(setUpdate, say);
     (async () => {
@@ -287,6 +289,36 @@ export default function App() {
     // The page reloads so the new folders' pictures can be shown; looking through them starts from there.
     if (added) invoke('remap').catch(say);
   };
+  const lock = () => (lib?.locked ? setAsking(true) : invoke('lock').then(() => { setView({ t: 'videos' }); setPast([]); setDetail(null); reload(); }, say));
+  const checkUpdate = () => { say('Checking for updates…'); invoke<Update>('check_update').then((u) => { setUpdate(u); say(u.ready ? `Hizou ${u.ready} is ready to install.` : `Hizou ${u.current} is the newest version.`); }, say); };
+  const placeItems = ({ x, y, worlds }: NonNullable<typeof places>): MenuItem[] => {
+    if (worlds) return [...Object.entries<string>(WORLDS).map(([id, name]): MenuItem => ({ icon: theme === id ? 'check' : 'image', label: name, run: () => travel(id) })), '-', { icon: theme === SURPRISE ? 'check' : 'undo', label: 'A different one every time', run: () => travel(SURPRISE) }];
+    const to = (icon: IconName, label: string, v: View): MenuItem => ({ icon: !home && view.t === v.t ? 'check' : icon, label, run: () => {
+      if (!home || still()) { setHome(false); return go(v); }
+      // From the home page it's a walk, like through a door (styles/home.css).
+      document.documentElement.style.setProperty('--door', `${x}px ${y}px`);
+      document.startViewTransition(() => flushSync(() => { go(v); setHome(false); }));
+    } });
+    return [
+      ...(home ? [] : [{ icon: 'grid', label: 'Home', run: () => setHome(true) }] as MenuItem[]),
+      to('settings', 'Settings', { t: 'settings' }), to('twins', 'Duplicates', { t: 'duplicates' }), to('chart', 'Stats', { t: 'stats' }), '-',
+      ...NAV.map(([t, icon, name]) => to(icon, name, { t } as View)), to('folder', 'Folders', { t: 'folders' }), '-',
+      { icon: 'dice', label: 'Surprise me', keys: 'R', run: surprise },
+      { icon: 'image', label: 'Change world…', run: () => setPlaces({ x, y, worlds: true }) },
+      { icon: 'plus', label: 'Add folders…', run: addFolder }, '-',
+      update?.ready ? { icon: 'downward', label: `Update to ${update.ready}`, run: () => invoke('install_update').catch(say) } : { icon: 'downward', label: 'Check for updates', run: checkUpdate },
+      ...(lib?.hasPin ? [{ icon: 'lock', label: lib.locked ? 'Unlock private folders' : 'Lock', run: lock }] as MenuItem[] : []),
+    ];
+  };
+  useEffect(() => {
+    // Files, tags and collections have their own menus, and those have had their turn by now.
+    const right = (e: MouseEvent) => {
+      if (e.defaultPrevented || !lib || empty || gate || viewer || compared.length > 1 || (e.target as HTMLElement).closest('input,textarea,.hz-cover')) return;
+      e.preventDefault(); setPlaces({ x: e.clientX, y: e.clientY });
+    };
+    document.addEventListener('contextmenu', right);
+    return () => document.removeEventListener('contextmenu', right);
+  });
   const afterImport = async () => { await invoke('remap'); };
 
   useEffect(() => {
@@ -326,7 +358,7 @@ export default function App() {
   return (
     <>
     {doors}
-    {home && <Home {...{ lib, update, setUpdate, go, say, theme, travel, surprise }} world={worldOf(look)} lit={gate !== 'shut' || slam} asking={asking} unlock={() => setAsking(true)} leave={() => setHome(false)}
+    {home && <Home {...{ lib, update, setUpdate, go, say, surprise }} world={worldOf(look)} lit={gate !== 'shut' || slam} asking={asking || !!places} worlds={(x, y) => setPlaces({ x, y, worlds: true })} unlock={() => setAsking(true)} leave={() => setHome(false)}
       work={job ? job.what + (job.total > 0 ? ` ${job.done.toLocaleString()} / ${job.total.toLocaleString()}` : '') : taggerText(tagger)} />}
     <div className="hz-app" {...(home ? { inert: '' } : {})}>
       <nav className="hz-side">
@@ -349,7 +381,7 @@ export default function App() {
           <button type="button" className={cx('hz-nav', view.t === 'duplicates' && 'on')} onClick={() => go({ t: 'duplicates' })}><Icon name="twins" /><span>Duplicates</span></button>
           <button type="button" className={cx('hz-nav', view.t === 'stats' && 'on')} onClick={() => go({ t: 'stats' })}><Icon name="chart" /><span>Stats</span></button>
           <button type="button" className={cx('hz-nav', view.t === 'settings' && 'on')} onClick={() => go({ t: 'settings' })}><Icon name="settings" /><span>Settings</span></button>
-          {lib.hasPin && <button type="button" className="hz-nav" onClick={() => (lib.locked ? setAsking(true) : invoke('lock').then(() => { setView({ t: 'videos' }); setPast([]); setDetail(null); reload(); }))}><Icon name="lock" /><span>{lib.locked ? 'Unlock' : 'Lock'}</span></button>}
+          {lib.hasPin && <button type="button" className="hz-nav" onClick={lock}><Icon name="lock" /><span>{lib.locked ? 'Unlock' : 'Lock'}</span></button>}
         </div>
       </nav>
       <main className="hz-main">
@@ -407,6 +439,7 @@ export default function App() {
       {deleting.length > 0 && <Delete {...{ say }} rows={deleting} onClose={() => setDeleting([])} after={changedFiles} />}
       {viewer && <Viewer lib={lib} {...viewer} say={say} onClose={(r) => { setViewer(null); setFocus(list.findIndex((e) => e.row?.id === r.id)); }} />}
     </div>
+    {places && <Menu key={String(!!places.worlds)} x={places.x} y={places.y} items={placeItems(places)} onDone={() => setPlaces(null)} />}
       {asking && <Dialog title="Unlock private folders" onClose={() => { setAsking(false); setWrong(''); }}>
         <form onSubmit={(e) => { e.preventDefault(); const pin = String(new FormData(e.currentTarget).get('pin')); invoke('unlock', { pin }).then(() => { setAsking(false); setWrong(''); reload(); }, (x) => setWrong(String(x))); }}>
           <input className="hz-input" name="pin" type="password" autoFocus aria-label="PIN" placeholder="PIN" />{wrong && <p role="alert" className="hz-wrong">{wrong}</p>}<div className="hz-row"><Button variant="primary" type="submit">Unlock</Button></div></form></Dialog>}
