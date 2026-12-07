@@ -1,11 +1,12 @@
 // Details, the image viewer, stats, settings and the first-run screen.
+import { useZoom } from './Files';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 import React, { useEffect, useRef, useState } from 'react';
 import { bytes, clock, coverUrl, dateTime, fileUrl, label, many, mediaUrl, quality, type Library, type Row, type Tag } from './model';
 import { TagBox } from './Tags';
-import { Button, cx, Icon, IconButton } from './ui';
+import { Button, cx, Icon, IconButton, Pick } from './ui';
 
 export type Say = (text: unknown) => void;
 
@@ -114,6 +115,8 @@ export function Details({ lib, row, onClose, play, tagItems, go, say }: {
 export function Viewer({ lib, rows, start, onClose, say }: { lib: Library; rows: Row[]; start: number; onClose: (at: Row) => void; say: Say }) {
   const [i, setI] = useState(start);
   const [strip, setStrip] = useState(false);
+  const zoom = useZoom();
+  useEffect(zoom.reset, [i, strip]);
   const r = rows[i];
   const box = useRef<HTMLDivElement>(null);
   const last = useRef(0);
@@ -124,6 +127,8 @@ export function Viewer({ lib, rows, start, onClose, say }: { lib: Library; rows:
   useEffect(() => {
     const key = async (e: KeyboardEvent) => {
       const k = e.key;
+      if (e.ctrlKey && k === 'c') { invoke('copy_files', { files: [r.id] }).then(() => say('Copied'), say); return; }
+      if (e.ctrlKey) return;
       if (k === 'Escape' || k === 'Backspace') close();
       else if (k === 's' || k === 'S') setStrip((s) => !s);
       else if (k === 'o') invoke('count_o', { item: r.item, up: true }).then(() => say('Counted'), say);
@@ -148,8 +153,8 @@ export function Viewer({ lib, rows, start, onClose, say }: { lib: Library; rows:
       </div>
       {strip
         ? <div ref={box} className="hz-strip" onScroll={track}>{rows.map((p, n) => <img key={p.id} data-p={n} src={fileUrl(lib, p)} alt="" loading="lazy" style={{ aspectRatio: p.w && p.h ? `${p.w} / ${p.h}` : '3 / 4' }} />)}</div>
-        : <div className="hz-page" onClick={(e) => go(e.clientX < innerWidth / 3 ? -1 : 1)} onWheel={(e) => { const t = performance.now(); if (t - last.current > 60) { last.current = t; go(Math.sign(e.deltaY)); } }}>
-          <img key={r.id} src={fileUrl(lib, r)} alt="" draggable={false} /></div>}
+        : <div className={cx('hz-page', zoom.at.k > 1 && 'zoomed')} {...zoom.hand} onDoubleClick={zoom.reset} onClick={(e) => { if (zoom.at.k === 1) go(e.clientX < innerWidth / 3 ? -1 : 1); }} onWheel={(e) => { if (e.ctrlKey || zoom.at.k > 1) return zoom.wheel(e); const t = performance.now(); if (t - last.current > 60) { last.current = t; go(Math.sign(e.deltaY)); } }}>
+          <img key={r.id} src={fileUrl(lib, r)} alt="" draggable={false} style={zoom.style} /></div>}
     </div>
   );
 }
@@ -237,8 +242,8 @@ export function Welcome({ busy, after, addFolder, say }: { busy: boolean; after:
 
 /* ---------- Settings ---------- */
 export const THEMES: Record<string, string> = { dark: 'Dark', light: 'Light', midnight: 'Midnight', oled: 'True black', forest: 'Forest', plum: 'Plum', nightshade: 'Nightshade', paper: 'Paper', rose: 'Rose' };
-const KEYS: Array<[string, string]> = [['1 to 6', 'On the home page, go through that door'], ['Ctrl+F', 'Search'], ['Arrows, Enter', 'Move around and open'], ['I', 'Details'], ['Alt+←, mouse back', 'Go back'], ['Ctrl or Shift+click', 'Select files to tag (Ctrl+A for all)'], ['-tag', 'In search, leaves a tag out'], ['F9', 'Hide: close the video, lock and minimize'],
-  ['Space', 'Play or pause'], ['← →', '5 seconds (Ctrl: 1 minute)'], [', .', 'One frame'], ['Page Up / Down', 'Previous or next video'], ['O / Shift+O', 'Count, or take one back'], ['F, double-click', 'Fullscreen'], ['V / B', 'Subtitles / audio track'], ['[ ]', 'Speed'], ['S', 'Image viewer: scroll all pages']];
+const KEYS: Array<[string, string]> = [['1 to 6', 'On the home page, go through that door'], ['Ctrl+F', 'Search'], ['Arrows, Enter', 'Move around and open'], ['I', 'Details'], ['Alt+←, mouse back', 'Go back'], ['Ctrl or Shift+click', 'Select files to tag (Ctrl+A for all)'], ['Ctrl+C, or drag', 'Copy files into another app'], ['Delete', 'To the Recycle Bin'], ['-tag', 'In search, leaves a tag out'], ['F9', 'Hide: close the video, lock and minimize'],
+  ['Space', 'Play or pause'], ['← →', '5 seconds (Ctrl: 1 minute)'], [', .', 'One frame'], ['Page Up / Down', 'Previous or next video'], ['O / Shift+O', 'Count, or take one back'], ['F, double-click', 'Fullscreen'], ['V / B', 'Subtitles / audio track'], ['[ ]', 'Speed'], ['S', 'Image viewer: scroll all pages. Comparing: slider'], ['Ctrl+wheel', 'Image viewer: zoom, then drag to move']];
 
 export type Update = { current: string; ready: string | null; checked: number | null; auto: boolean };
 
@@ -262,8 +267,12 @@ function Updates({ update, setUpdate, say }: { update: Update; setUpdate: (u: Up
   );
 }
 
-export function Settings({ lib, busy, theme, setTheme, addFolder, scan, reload, after, say, update, setUpdate, atHome, setAtHome }: {
-  atHome: boolean; setAtHome: (on: boolean) => void;
+/** What one click does. */
+export type Taps = { image: 'details' | 'open'; video: 'details' | 'open' };
+const TAPS = { details: 'Shows its details', open: 'Opens it right away' };
+
+export function Settings({ lib, busy, theme, setTheme, addFolder, scan, reload, after, say, update, setUpdate, atHome, setAtHome, taps, setTaps }: {
+  atHome: boolean; setAtHome: (on: boolean) => void; taps: Taps; setTaps: (t: Taps) => void;
   lib: Library; busy: boolean; theme: string; setTheme: (t: string) => void; addFolder: () => void; scan: () => void; reload: () => void; after: () => Promise<void>; say: Say; update: Update | null; setUpdate: (u: Update) => void;
 }) {
   const [old, setOld] = useState('');
@@ -278,7 +287,7 @@ export function Settings({ lib, busy, theme, setTheme, addFolder, scan, reload, 
             <td><Button variant="ghost" disabled={busy} aria-label={`Remove ${r.path}`} onClick={() => invoke('remove_root', { id: r.id }).then(() => { say('Removed from Hizou. The files are still there, and adding the folder again brings its history back.'); reload(); }, say)}>Remove</Button></td></tr>;
         })}</tbody></table>
         <div className="hz-row"><Button icon="plus" onClick={addFolder}>Add a folder</Button><Button disabled={busy} onClick={scan}>Check for changes</Button></div>
-        <p>Hizou shows these folders and everything inside them, right where they are, and checks them each time it starts. It never moves, copies, changes or deletes your files.</p></section>
+        <p>Hizou shows these folders and everything inside them, right where they are, and checks them each time it starts. Files only move or go to the Recycle Bin when you say so.</p></section>
       <section><h2>Private folders</h2>
         <p>Folders ticked Private stay out of sight, with their plays and stats, until you enter the PIN. This hides them inside Hizou. The files themselves aren't encrypted and can still be opened in File Explorer.</p>
         <div className="hz-row">{lib.hasPin && <input className="hz-input" type="password" placeholder="Current PIN" aria-label="Current PIN" value={old} onChange={(e) => setOld(e.target.value)} />}
@@ -286,6 +295,8 @@ export function Settings({ lib, busy, theme, setTheme, addFolder, scan, reload, 
           <Button disabled={!pin} onClick={() => savePin(pin)}>{lib.hasPin ? 'Change PIN' : 'Set PIN'}</Button>{lib.hasPin && <Button variant="danger" disabled={!old} onClick={() => savePin('')}>Remove PIN</Button>}</div></section>
       <section><h2>Theme</h2><div className="hz-themes">{Object.entries(THEMES).map(([id, name]) => <button key={id} type="button" data-theme={id} aria-pressed={theme === id} onClick={() => setTheme(id)}><i />{name}</button>)}</div></section>
       <section><h2>When Hizou opens</h2><label className="hz-check hz-flush"><input type="checkbox" checked={atHome} onChange={(e) => setAtHome(e.target.checked)} />Open the doors and start on the home page</label></section>
+      <section><h2>When you click</h2><div className="hz-row"><Pick label="An image" value={taps.image} options={TAPS} onChange={(image) => setTaps({ ...taps, image })} /><Pick label="A video" value={taps.video} options={TAPS} onChange={(video) => setTaps({ ...taps, video })} /></div>
+        <p>With details first, a double-click opens it. Enter always does.</p></section>
       <section><h2>Stash</h2><p>Importing again updates the history that came from Stash. Anything counted in Hizou is kept.</p><StashImport again {...{ busy, after, say }} /></section>
       {update && <Updates {...{ update, setUpdate, say }} />}
       <section><h2>Keys</h2><dl className="hz-keys">{KEYS.map(([k, v]) => <React.Fragment key={k}><dt>{k}</dt><dd>{v}</dd></React.Fragment>)}</dl></section>

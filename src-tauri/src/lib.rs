@@ -2,6 +2,7 @@
 
 mod ai;
 mod db;
+mod files;
 mod folderhost;
 mod import;
 mod library;
@@ -227,6 +228,12 @@ pub fn run() {
             tags::block_tag,
             tags::pin_tag,
             tags::clear_stash_tags,
+            tags::tag_again,
+            files::drag_out,
+            files::copy_files,
+            files::copy_picture,
+            files::delete_files,
+            files::move_files,
             tagger::tagger_status,
             tagger::set_tagger,
             library::stats,

@@ -132,6 +132,7 @@ fn md5_of(path: &Path) -> std::io::Result<String> {
 }
 
 pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
+    let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
     let mut sum = Summary::default();
     progress("Looking through your folders", 0, 0);
 
@@ -305,16 +306,19 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
             lib.db().execute("update files set oshash=?2 where id=?1", params![id, h]).map_err(err)?;
         }
     }
-    // If an item's main file is gone but another copy is still there, use that one.
-    lib.db()
-        .execute_batch(
-            "create temp table swap as select f.item_id as item, min(g.id) as id from files f join files g on g.item_id=f.item_id and g.missing=0
-               where f.main=1 and f.missing=1 group by f.item_id;
-             update files set main=(id in (select id from swap)) where item_id in (select item from swap);
-             drop table swap;",
-        )
-        .map_err(err)?;
+    use_copies(&lib.db())?;
     Ok(sum)
+}
+
+/// If an item's main file is gone but another copy is still there, use that one.
+pub fn use_copies(db: &rusqlite::Connection) -> Result<(), String> {
+    db.execute_batch(
+        "create temp table swap as select f.item_id as item, min(g.id) as id from files f join files g on g.item_id=f.item_id and g.missing=0
+           where f.main=1 and f.missing=1 group by f.item_id;
+         update files set main=(id in (select id from swap)) where item_id in (select item from swap);
+         drop table swap;",
+    )
+    .map_err(err)
 }
 
 #[cfg(test)]

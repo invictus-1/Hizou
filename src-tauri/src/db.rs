@@ -31,6 +31,8 @@ pub struct Lib {
     pub unlocked: AtomicBool,
     /// A scan, import or media run is going.
     pub busy: AtomicBool,
+    /// Held while folders are looked through, and while files are moved or deleted.
+    pub files: Mutex<()>,
     db: Mutex<Connection>,
 }
 
@@ -77,7 +79,7 @@ impl Lib {
         let version: i64 = db.query_row("pragma user_version", [], |r| r.get(0)).map_err(err)?;
         match version {
             0 => db.execute_batch(&format!("begin; {SCHEMA} pragma user_version=1; commit;")).map_err(err)?,
-            1 | 2 => {}
+            1..=3 => {}
             v => return Err(format!("This library was made by a newer Hizou (version {v}). Update Hizou to open it.")),
         }
         // Version 2: tags know where they came from.
@@ -96,15 +98,23 @@ impl Lib {
             )
             .map_err(err)?;
         }
+        // Version 3: tags taken off single items stay off when they're tagged again.
+        if version == 2 {
+            copy_db(&db, &dir.join("backups").join("before-version-3.db"))?;
+        }
+        if version < 3 {
+            db.execute_batch("begin; create table not_tags(item_id integer not null, tag_id integer not null, primary key(item_id, tag_id)) without rowid; pragma user_version=3; commit;").map_err(err)?;
+        }
         // What the tagger found (tags.rs).
         db.execute("attach ?1 as auto", [dir.join("auto.db").to_string_lossy()]).map_err(err)?;
         db.execute_batch(
             "pragma auto.journal_mode=wal; pragma auto.synchronous=normal;
              create table if not exists auto.words(id integer primary key, name text not null unique collate nocase, kind integer not null);
-             create table if not exists auto.found(item_id integer primary key, real integer, tags blob not null);",
+             create table if not exists auto.found(item_id integer primary key, real integer, tags blob not null);
+             create table if not exists auto.redo(item_id integer primary key);",
         )
         .map_err(err)?;
-        let lib = Lib { dir: dir.to_path_buf(), unlocked: AtomicBool::new(false), busy: AtomicBool::new(false), db: Mutex::new(db) };
+        let lib = Lib { dir: dir.to_path_buf(), unlocked: AtomicBool::new(false), busy: AtomicBool::new(false), files: Mutex::new(()), db: Mutex::new(db) };
         let locked = lib.meta("pin").is_some();
         lib.unlocked.store(!locked, std::sync::atomic::Ordering::Relaxed);
         Ok(lib)

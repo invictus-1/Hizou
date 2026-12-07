@@ -94,6 +94,7 @@ export function TagsPage({ lib, now, go, refresh, say }: { lib: Library; now: Ta
   const [rename, setRename] = useState<Tag | null>(null);
   const [name, setName] = useState('');
   const [clearing, setClearing] = useState(false);
+  const [again, setAgain] = useState(false);
   const typed = useDeferredValue(q);
   const ask = () => invoke<Status>('tagger_status').then(setStatus, say);
   useEffect(() => { ask(); }, [now.phase, now.error, lib.tags]);
@@ -114,6 +115,7 @@ export function TagsPage({ lib, now, go, refresh, say }: { lib: Library; now: Ta
       {status && <Tagger s={status} now={now} set={(on) => invoke('set_tagger', { on }).then(ask, say)} />}
       {used.length > 0 && <div className="hz-row"><input className="hz-input hz-tagfind" value={q} placeholder="Find a tag" aria-label="Find a tag" spellCheck={false} onChange={(e) => setQ(e.target.value)} />
         <span className="hz-n">{many(shown.length, 'tag')}</span><span className="hz-gap" />
+        {status?.ready && <Button onClick={() => setAgain(true)}>Tag everything again</Button>}
         {!!status?.stash && <Button onClick={() => setClearing(true)}>Remove old Stash tags</Button>}</div>}
       {groups.map(([title, list]) => list.length > 0 && <section key={title}><h2>{title}</h2><div className="hz-tagcloud">
         {list.slice(0, SHOWN).map((t) => (
@@ -134,6 +136,9 @@ export function TagsPage({ lib, now, go, refresh, say }: { lib: Library; now: Ta
       {rename && <Dialog title={`Rename ${rename.name}`} onClose={() => setRename(null)}><form onSubmit={(e) => { e.preventDefault(); saveName(name); }}>
         <TagBox className="hz-input" list={used.filter((t) => t.id !== rename.id)} value={name} onChange={setName} onPick={saveName} fresh autoFocus label="New name" placeholder="New name" />
         <p>Use another tag's name to merge the two.</p><div className="hz-row"><Button variant="primary" type="submit" disabled={!name.trim()}>Rename</Button></div></form></Dialog>}
+      {again && <Dialog title="Tag everything again?" onClose={() => setAgain(false)}><form onSubmit={(e) => { e.preventDefault(); setAgain(false); run('tag_again', { items: null }, 'Tagging everything again.'); }}>
+        <p>Useful after an update brings a better tagger. It takes as long as the first time. Your tags stay until the new ones are in, and so do the tags you added, renamed or removed.</p>
+        <div className="hz-row"><Button variant="primary" type="submit" autoFocus>Tag again</Button><Button onClick={() => setAgain(false)}>Cancel</Button></div></form></Dialog>}
       {clearing && <Dialog title={`Remove ${many(status?.stash ?? 0, 'Stash tag')}?`} onClose={() => setClearing(false)}><form onSubmit={(e) => { e.preventDefault(); setClearing(false); run('clear_stash_tags', {}, 'The old Stash tags are gone.'); }}>
         <p>They come off every file. Tags you add in Hizou and automatic ones stay, and so do plays, markers and everything else.</p>
         <div className="hz-row"><Button variant="danger" type="submit" autoFocus>Remove them</Button><Button onClick={() => setClearing(false)}>Keep them</Button></div></form></Dialog>}

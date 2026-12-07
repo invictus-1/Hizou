@@ -57,7 +57,7 @@ button.hz-job:hover { color: var(--ink); }
 .hz-suggest em { font: 500 11px var(--font-mono); color: var(--ink-muted); }
 .hz-chip { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 32px; height: 22px; padding: 0 6px 0 8px; border: 0; border-radius: 99px; background: var(--accent-soft); color: var(--accent-ink); font-size: 12px; white-space: nowrap; overflow: hidden; cursor: pointer; }
 .hz-chip-not { background: var(--surface-raised); color: var(--ink-muted); text-decoration: line-through; }
-.hz-picked { display: flex; align-items: center; gap: 12px; padding: 10px 16px; flex: none; background: var(--surface-raised); border-top: 1px solid var(--line); }
+.hz-picked { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 16px; flex: none; background: var(--surface-raised); border-top: 1px solid var(--line); }
 .hz-picked .hz-tagbox { flex: 0 1 220px; background: var(--surface); }
 .hz-tools { display: flex; align-items: center; gap: 8px; padding: 0 16px 8px; flex: none; }
 .hz-filters { flex-wrap: wrap; gap: 8px 16px; padding: 8px 16px; background: var(--surface); border-block: 1px solid var(--line); }
@@ -211,3 +211,30 @@ dt { color: var(--ink-muted); } dd { margin: 0; }
 .hz-report table { border-collapse: collapse; min-width: 380px; } .hz-report th, .hz-report td { text-align: right; padding: 5px 0 5px 24px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .hz-report th { font-weight: 500; color: var(--ink-muted); } .hz-report td:first-child { text-align: left; padding-left: 0; }
 .hz-flush { padding-left: 0; }
+
+/* Comparing, moving */
+.hz-cmp { --line: #2a2a2a; }
+.hz-cmp-grid { flex: 1; min-height: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; background: #2a2a2a; }
+.hz-cmp-grid[data-n="4"] { grid-auto-flow: row; grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr)); }
+.hz-cmp-one { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: #000; }
+.hz-cmp-pane { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #000; touch-action: none; }
+.hz-cmp-pane img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.hz-cmp-half { position: absolute; inset: 0; overflow: hidden; }
+.hz-cmp-bar { position: absolute; top: 0; bottom: 0; width: 44px; margin-left: -22px; cursor: ew-resize; display: grid; place-items: center; outline: 0; }
+.hz-cmp-bar::before { content: ""; position: absolute; top: 0; bottom: 0; left: 21px; width: 2px; background: #fff; box-shadow: 0 0 6px rgba(0, 0, 0, .8); }
+.hz-cmp-bar i { position: relative; width: 14px; height: 44px; border-radius: 7px; background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, .7); }
+.hz-cmp-bar:focus-visible i { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hz-cmp-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2px; background: #2a2a2a; }
+.hz-cmp-facts { display: flex; align-items: center; gap: 14px; height: 44px; padding: 0 8px 0 14px; flex: none; background: #111; color: #aaa; font: 500 12px var(--font-mono); white-space: nowrap; overflow: hidden; }
+.hz-cmp-facts b { font: 500 13px/1.4 var(--font-sans); color: #fff; overflow: hidden; text-overflow: ellipsis; }
+.hz-cmp-facts i { flex: 1; } .hz-cmp-facts .best { color: #5cd08e; }
+.hz-cmp-facts .gz-iconbtn { color: #fff; } .hz-cmp-facts .gz-iconbtn:hover { background: #2a2a2a; }
+.hz-move { width: min(560px, 80vw); }
+.hz-move-list { height: 320px; overflow-y: auto; margin: 8px -8px; }
+.hz-move-list button { width: 100%; height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 8px; border: 0; border-radius: var(--radius-md); background: none; cursor: pointer; text-align: left; white-space: nowrap; }
+.hz-move-list button:hover { background: var(--surface-raised); }
+.hz-move-list b { font-weight: 500; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; max-width: 45%; flex: none; }
+.hz-move-list span { flex: 1; min-width: 0; font-size: 12px; color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; }
+.hz-page.zoomed { cursor: grab; }
+.hz-dialog:has(.hz-move) { width: auto; }
+.hz-move-list p { padding: 0 8px; }

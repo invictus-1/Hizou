@@ -5,6 +5,8 @@ A fast, private library for your videos and images. It runs on Windows, keeps ev
 - **Browse** by folder, or everything at once, sorted by date modified, created, added or played, and more. Folders stay where they are: nothing is imported or copied, and big galleries stay fast.
 - **Watch** in the built-in player (mpv), with resume, hover previews and scene pictures, or open the file in [Dōga](https://github.com/invictus-1/Doga).
 - **Tag** everything automatically: anime art, photos and videos, on your own graphics card. Search by tag, leave tags out with `-tag`, rename, merge or remove them, or select files and tag them yourself. In videos, each tag jumps to the moment it shows.
+- **Compare** up to four images with zoom locked together, or two behind a slider.
+- **Use your files anywhere**: drag them out or copy them into a chat, a website or a folder. Move them, or send them to the Recycle Bin, and their history stays.
 - **Private folders** stay out of sight behind a PIN, and F9 hides everything at once. This hides files inside Hizou; it doesn't encrypt them.
 - **Your files are never moved, changed or deleted.** If one goes missing, its history is kept.
 

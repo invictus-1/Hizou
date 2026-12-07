@@ -4,8 +4,9 @@ import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Browse, type Acts } from './Browse';
 import { entries, inPageOrder, loadLibrary, newCovers, loadTags, many, NO_FILTER, patch, retag, tagsOf, SORTS, viewKey, type Filter, type Folder, type Library, type Row, type Sort, type SortKey, type View } from './model';
+import { Compare, Delete, MoveTo } from './Files';
 import { Gate, Home, still } from './Home';
-import { Details, Settings, Stats, Viewer, Welcome, type Update } from './Panels';
+import { Details, Settings, Stats, Viewer, Welcome, type Taps, type Update } from './Panels';
 import { Search, TagBox, TagsPage, taggerText, type TaggerNow } from './Tags';
 import { Button, cx, Dialog, Icon, IconButton, Menu, Pick, useSaved, type IconName, type MenuItem } from './ui';
 
@@ -54,6 +55,11 @@ export default function App() {
   const [detail, setDetail] = useState<number | null>(null);
   const [menu, setMenu] = useState<{ i: number; x: number; y: number } | null>(null);
   const [viewer, setViewer] = useState<{ rows: Row[]; start: number } | null>(null);
+  const [taps, setTaps] = useSaved<Taps>('taps', { image: 'details', video: 'open' });
+  const [compare, setCompare] = useState<number[]>([]);
+  const [moving, setMoving] = useState<Row[]>([]);
+  const [deleting, setDeleting] = useState<Row[]>([]);
+  const tapped = useRef({ at: 0, x: 0, y: 0, id: 0 });
   const [asking, setAsking] = useState(false);
   const [wrong, setWrong] = useState('');
   const find = useRef<HTMLInputElement>(null);
@@ -92,7 +98,7 @@ export default function App() {
       listen<TaggerNow>('tagger', (e) => { setTagger(e.payload); if (e.payload.phase === 'tagging' && e.payload.done && Date.now() - tagged.current > 60000) freshTags(); }),
       listen('tags', reload),
       listen<string>('notice', (e) => say(e.payload)),
-      listen('locked', () => { setViewer(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setPast([]); setView({ t: 'videos' }); setHome(localStorage.getItem('hizou.home') !== 'false'); reload(); }),
+      listen('locked', () => { setViewer(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setCompare([]); setMoving([]); setDeleting([]); setPast([]); setView({ t: 'videos' }); setHome(localStorage.getItem('hizou.home') !== 'false'); reload(); }),
     ];
     invoke<Update>('update_status').then(setUpdate, say);
     (async () => {
@@ -133,6 +139,9 @@ export default function App() {
   const list = useMemo(() => (lib && view.t !== 'stats' && view.t !== 'settings' && view.t !== 'tags' ? entries(lib, view, sort, filter, typed, deep) : []), [lib, view, sort, filter, typed, deep]);
   const byId = useMemo(() => new Map(lib?.rows.map((r) => [r.id, r])), [lib]);
 
+  const browsing = view.t !== 'stats' && view.t !== 'settings' && view.t !== 'tags';
+
+  const compared = compare.flatMap((id) => byId.get(id) ?? []).filter((r) => !r.missing);
   const openRow = (r: Row, from?: number) => {
     if (!lib) return;
     if (r.missing) return say('This file isn\'t on disk any more. Its history is kept.');
@@ -146,6 +155,15 @@ export default function App() {
   };
   const acts: Acts = {
     open: (i) => { const e = list[i]; if (!e) return; if (e.folder) go({ t: 'folder', id: e.folder.id }); else { setFocus(i); openRow(e.row); } },
+    tap: (i, x, y) => {
+      const r = list[i]?.row, last = tapped.current, now = performance.now();
+      // Details opening can move things, so a double-click opens what its first click was on.
+      if (now - last.at < 450 && Math.abs(x - last.x) < 6 && Math.abs(y - last.y) < 6) { const was = byId.get(last.id); last.at = 0; if (was) openRow(was); return; }
+      if (!r || taps[r.video ? 'video' : 'image'] === 'open') return acts.open(i);
+      tapped.current = { at: now, x, y, id: r.id };
+      setFocus(i); setDetail(r.id);
+    },
+    drag: (i) => { const r = list[i]?.row; if (r) invoke('drag_out', { files: (picked.has(r.id) ? chosen() : [r]).map((x) => x.id) }).catch(say); },
     info: (i) => { const r = list[i]?.row; if (r) { setFocus(i); setDetail(detail === r.id ? null : r.id); } },
     menu: (i, x, y) => { setFocus(i); setMenu({ i, x, y }); },
     pick: (i, range) => {
@@ -156,6 +174,12 @@ export default function App() {
       setPicked(next); setFocus(i);
     },
   };
+  /** What keys and menus work on: the selection, or else the file you're on. */
+  const chosen = (): Row[] => (picked.size ? [...picked].flatMap((id) => byId.get(id) ?? []) : [list[focus]?.row ?? (detail != null ? byId.get(detail) : undefined)].flatMap((r) => r ?? [])).filter((r) => !r.missing);
+  const copy = (rows: Row[]) => { if (rows.length) invoke<number>('copy_files', { files: rows.map((r) => r.id) }).then((n) => say(`Copied ${many(n, 'file')}. Paste ${n === 1 ? 'it' : 'them'} anywhere.`), say); };
+  const again = (rows: Row[]) => invoke('tag_again', { items: [...new Set(rows.map((r) => r.item))] }).then(() => say(`Tagging ${many(rows.length, 'file')} again.`), say);
+  const changedFiles = () => { setPicked(new Set()); reload(); };
+  const pictures = (rows: Row[]) => rows.length > 1 && rows.length < 5 && rows.every((r) => !r.video);
   const tagItems = async (items: number[], name: string, on: boolean) => {
     try {
       const id = await invoke<number>('tag_items', { items, name, on });
@@ -175,17 +199,23 @@ export default function App() {
     if (!e) return [];
     if (e.folder) return [{ icon: 'folder', label: 'Open', run: () => acts.open(i) }];
     const r = e.row;
+    const some = picked.has(r.id) ? chosen() : [r].filter((x) => !x.missing), all = some.length > 1 ? ` ${some.length.toLocaleString()} files` : '';
     return [
       { icon: 'play', label: r.video ? (r.resume > 5 ? 'Resume' : 'Play') : 'Open', keys: 'Enter', run: () => openRow(r) },
       ...(r.video ? [{ icon: 'undo', label: 'Play from the start', run: () => openRow(r, 0) }, { icon: 'external', label: 'Open in Dōga', run: () => invoke('open_doga', { file: r.id }).catch(say) }] as MenuItem[] : []),
       '-',
       { icon: 'info', label: 'Details', keys: 'I', run: () => setDetail(r.id) },
+      ...(pictures(some) ? [{ icon: 'columns', label: `Compare ${some.length} images`, run: () => setCompare(some.map((x) => x.id)) }] as MenuItem[] : []),
       { icon: r.fav ? 'heart-on' : 'heart', label: r.fav ? 'Remove from favorites' : 'Add to favorites', run: () => invoke('set_favorite', { item: r.item, on: !r.fav }).catch(say) },
       { icon: 'plus', label: 'Add one to the O-count', run: () => invoke('count_o', { item: r.item, up: true }).catch(say) },
       { icon: 'check', label: picked.has(r.id) ? 'Unselect' : 'Select', keys: 'Ctrl+click', run: () => acts.pick(i, false) },
       '-',
       { icon: 'folder', label: 'Go to its folder', run: () => go({ t: 'folder', id: r.folder }) },
       { icon: 'external', label: 'Show in File Explorer', run: () => invoke('show_in_folder', { file: r.id }).catch(say) },
+      ...(some.length ? ['-', { icon: 'copy', label: `Copy${all}`, keys: 'Ctrl+C', run: () => copy(some) },
+        ...(!r.video && !all ? [{ icon: 'image', label: 'Copy as a picture', run: () => invoke('copy_picture', { file: r.id }).then(() => say('Copied. Paste it into a drawing app.'), say) }] : []),
+        { icon: 'folder', label: `Move${all} to…`, run: () => setMoving(some) }, { icon: 'tag', label: `Tag${all} again`, run: () => again(some) },
+        { icon: 'trash', label: `Delete${all}`, keys: 'Del', run: () => setDeleting(some) }] as MenuItem[] : []),
     ];
   };
 
@@ -203,14 +233,16 @@ export default function App() {
       if (e.key === 'F9') { e.preventDefault(); invoke('hide'); }
       else if (e.ctrlKey && e.key === 'f') { e.preventDefault(); find.current?.select(); }
       else if (e.ctrlKey && e.key === 'a' && list.length && !(e.target as HTMLElement).closest('input,textarea,.hz-cover') && !viewer) { e.preventDefault(); setPicked(new Set(list.flatMap((x) => x.row?.id ?? []))); }
+      else if (e.ctrlKey && e.key === 'c' && browsing && !viewer && compared.length < 2 && !(e.target as HTMLElement).closest('input,textarea,.hz-cover') && !String(getSelection())) { e.preventDefault(); copy(chosen()); }
       else if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); back(); }
       else if (['F5', 'F3', 'F7'].includes(e.key) || (e.ctrlKey && ['r', 'p', 'g', 'j', 'u'].includes(e.key))) e.preventDefault(); // browser keys
-      else if (!(e.target as HTMLElement).closest('input,select,textarea,.hz-cover') && !viewer && !menu) {
+      else if (!(e.target as HTMLElement).closest('input,select,textarea,.hz-cover') && !viewer && !menu && compared.length < 2) {
+        if (e.key === 'Delete' && browsing) { const rows = chosen(); if (rows.length) setDeleting(rows); }
         if (e.key === 'Backspace') back();
         if (e.key === 'Escape') { if (picked.size) setPicked(new Set()); else setDetail(null); }
       }
     };
-    const mouse = (e: MouseEvent) => { if (e.button === 3) { e.preventDefault(); if (!viewer && !home) back(); } };
+    const mouse = (e: MouseEvent) => { if (e.button === 3) { e.preventDefault(); if (!viewer && !home && compared.length < 2) back(); } };
     addEventListener('keydown', key); addEventListener('mouseup', mouse);
     return () => { removeEventListener('keydown', key); removeEventListener('mouseup', mouse); };
   });
@@ -223,7 +255,6 @@ export default function App() {
   const trail: Folder[] = [];
   for (let f = folder; f; f = f.parent == null ? undefined : lib.folders.get(f.parent)) trail.unshift(f);
   const title = NAV.find((n) => n[0] === view.t)?.[2] ?? (view.t === 'stats' ? 'Stats' : view.t === 'settings' ? 'Settings' : view.t === 'collection' ? lib.collections.find((c) => c.id === view.id)?.name : view.t === 'tag' ? lib.tags.find((t) => t.id === view.id)?.name : '');
-  const browsing = view.t !== 'stats' && view.t !== 'settings' && view.t !== 'tags';
   const inFolders = view.t === 'folder' || view.t === 'folders';
   const filtering = JSON.stringify(filter) !== JSON.stringify(NO_FILTER);
   const files = list.filter((e) => e.row).length;
@@ -284,17 +315,22 @@ export default function App() {
         </div>}
         <div className="hz-body">
           {view.t === 'tags' ? <TagsPage {...{ lib, say }} now={tagger} refresh={freshTags} go={(id) => go({ t: 'tag', id })} /> : view.t === 'stats' ? <Stats lib={lib} say={say} open={(r) => setDetail(r.id)} />
-            : view.t === 'settings' ? <Settings {...{ lib, theme, setTheme, addFolder, reload, say, update, setUpdate, atHome, setAtHome }} busy={!!job} scan={() => scan(true)} after={afterImport} />
-              : list.length ? <Browse {...{ lib, list, size, mode, sort, acts, focus, setFocus, picked }} place={viewKey(view)} onSort={pickSort} />
+            : view.t === 'settings' ? <Settings {...{ lib, theme, setTheme, addFolder, reload, say, update, setUpdate, atHome, setAtHome, taps, setTaps }} busy={!!job} scan={() => scan(true)} after={afterImport} />
+              : list.length ? <Browse {...{ lib, list, size, mode, sort, acts, focus, picked }} setFocus={(i) => { setFocus(i); const r = list[i]?.row; if (detail != null && r) setDetail(r.id); }} place={viewKey(view)} onSort={pickSort} />
                 : <div className="hz-none"><p>{typed || filtering ? 'Nothing matches.' : view.t === 'favorites' ? 'Nothing here yet. Right-click a video or image to add it.' : 'Nothing here yet.'}</p></div>}
           {shown && <Details lib={lib} row={shown} tagItems={tagItems} go={(id) => go({ t: 'tag', id })} say={say} onClose={() => setDetail(null)} play={(from) => openRow(shown, from)} />}
         </div>
         {browsing && picked.size > 0 && <div className="hz-picked"><b>{picked.size.toLocaleString()} selected</b>
           <TagBox className="hz-input" up fresh list={lib.tags} value={tagText[0]} onChange={(t) => setTagText([t, ''])} label="Add a tag to the selected files" placeholder="Add a tag" onPick={(n) => tagPicked(n, true)} />
           <TagBox className="hz-input" up list={pickedTags} value={tagText[1]} onChange={(t) => setTagText(['', t])} label="Remove a tag from the selected files" placeholder="Remove a tag" onPick={(n) => tagPicked(n, false)} />
-          <span className="hz-gap" /><Button variant="ghost" onClick={() => setPicked(new Set())}>Done</Button></div>}
+          <span className="hz-gap" />{pictures(chosen()) && <Button icon="columns" onClick={() => setCompare(chosen().map((r) => r.id))}>Compare</Button>}
+          <IconButton icon="copy" label="Copy (Ctrl+C)" onClick={() => copy(chosen())} /><IconButton icon="folder" label="Move to another folder" onClick={() => setMoving(chosen())} />
+          <IconButton icon="trash" label="Delete (Del)" onClick={() => setDeleting(chosen())} /><Button variant="ghost" onClick={() => setPicked(new Set())}>Done</Button></div>}
       </main>
       {menu && <Menu x={menu.x} y={menu.y} items={menuItems(menu.i)} onDone={() => setMenu(null)} />}
+      {compared.length > 1 && <Compare {...{ lib }} rows={compared} onClose={() => setCompare([])} drop={(r) => setDeleting([r])} fav={(r) => invoke('set_favorite', { item: r.item, on: !r.fav }).catch(say)} />}
+      {moving.length > 0 && <MoveTo {...{ lib, say }} rows={moving} onClose={() => setMoving([])} after={changedFiles} />}
+      {deleting.length > 0 && <Delete {...{ say }} rows={deleting} onClose={() => setDeleting([])} after={changedFiles} />}
       {viewer && <Viewer lib={lib} {...viewer} say={say} onClose={(r) => { setViewer(null); setFocus(list.findIndex((e) => e.row?.id === r.id)); }} />}
     </div>
       {asking && <Dialog title="Unlock private folders" onClose={() => { setAsking(false); setWrong(''); }}>

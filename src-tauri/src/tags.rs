@@ -52,6 +52,11 @@ pub fn save(lib: &Lib, answers: &[(ai::Answer, Option<f64>)]) -> Res<()> {
     let mut db = lib.db();
     let tx = db.transaction().map_err(err)?;
     for (a, dur) in answers {
+        // Tagging again: what was there stays until something better is in.
+        let again = tx.prepare_cached("delete from auto.redo where item_id=?1").map_err(err)?.execute([a.item]).map_err(err)? > 0;
+        if again && a.error.is_some() {
+            continue;
+        }
         let mut tags = Vec::with_capacity(a.tags.len());
         for t in &a.tags {
             let known = tx.prepare_cached("select id from auto.words where name=?1").map_err(err)?.query_row([&t.name], |r| r.get(0)).optional().map_err(err)?;
@@ -81,6 +86,17 @@ fn words(db: &Connection) -> Res<HashMap<u32, i64>> {
     rows.collect::<Result<_, _>>().map_err(err)
 }
 
+/// Tags taken off single items, by item.
+fn removed(db: &Connection) -> Res<HashMap<u32, Vec<i64>>> {
+    let mut out: HashMap<u32, Vec<i64>> = HashMap::new();
+    let mut st = db.prepare("select item_id,tag_id from not_tags").map_err(err)?;
+    let mut rows = st.query([]).map_err(err)?;
+    while let Some(r) = rows.next().map_err(err)? {
+        out.entry(r.get(0).map_err(err)?).or_default().push(r.get(1).map_err(err)?);
+    }
+    Ok(out)
+}
+
 /* ---------- reading ---------- */
 
 /// Every visible item's tags in one go. All numbers are 4 bytes: the length of some JSON (the tags
@@ -92,6 +108,7 @@ pub fn tags(lib: State<Lib>) -> Res<tauri::ipc::Response> {
     let all = crate::library::open(&lib);
     let db = lib.db();
     let words = words(&db)?;
+    let removed = removed(&db)?;
     let mut by: Vec<(u32, u32)> = Vec::new();
     {
         let mut st = db.prepare(&format!("select item_id,tag_id from item_tags where item_id in {see}")).map_err(err)?;
@@ -105,7 +122,8 @@ pub fn tags(lib: State<Lib>) -> Res<tauri::ipc::Response> {
         while let Some(r) = rows.next().map_err(err)? {
             let item: u32 = r.get(0).map_err(err)?;
             let blob = r.get_ref(1).map_err(err)?.as_blob().unwrap_or(&[]);
-            by.extend(unpack(blob).filter_map(|t| Some((item, *words.get(&t.word)? as u32))));
+            let off = removed.get(&item);
+            by.extend(unpack(blob).filter_map(|t| words.get(&t.word)).filter(|t| off.is_none_or(|o| !o.contains(t))).map(|t| (item, *t as u32)));
         }
     }
     let named = list(&db, "select id,name,kind,favorite,blocked from tags where alias_of is null order by name", [], |r| {
@@ -141,8 +159,9 @@ pub fn of_item(db: &Connection, item: i64, dur: Option<f64>) -> Res<Vec<Value>> 
     let words = words(db)?;
     let mut out = list(db, "select tag_id from item_tags where item_id=?1", [item], |r| Ok(json!([r.get::<_, i64>(0)?, null, null])))?;
     let blob: Option<Vec<u8>> = db.query_row("select tags from auto.found where item_id=?1", [item], |r| r.get(0)).optional().map_err(err)?;
+    let off = removed(db)?.remove(&(item as u32)).unwrap_or_default();
     for t in unpack(&blob.unwrap_or_default()) {
-        let Some(id) = words.get(&t.word) else { continue };
+        let Some(id) = words.get(&t.word).filter(|id| !off.contains(id)) else { continue };
         let at = dur.filter(|_| t.at != u16::MAX).map(|d| d * t.at as f64 / 65534.0);
         match out.iter_mut().find(|o| o[0] == *id) {
             None => out.push(json!([id, t.score as f32 / 65535.0, at])),
@@ -172,27 +191,51 @@ fn named(db: &Connection, name: &str, make: bool) -> Res<i64> {
 }
 
 /// Adds or removes a tag on many items at once. Returns the tag's id.
-#[tauri::command(async)]
-pub fn tag_items(lib: State<Lib>, items: Vec<i64>, name: String, on: bool) -> Res<i64> {
-    let mut db = lib.db();
-    let words = words(&db)?;
+fn put(db: &mut Connection, items: &[i64], name: &str, on: bool) -> Res<i64> {
+    let words = words(db)?;
     let tx = db.transaction().map_err(err)?;
-    let tag = named(&tx, &name, on)?;
+    let tag = named(&tx, name, on)?;
     for item in items {
+        let run = |sql: &str| tx.prepare_cached(sql).map_err(err)?.execute([item, &tag]).map_err(err);
         if on {
-            tx.prepare_cached("insert or ignore into item_tags(item_id,tag_id,src) values(?1,?2,?3)").map_err(err)?.execute([item, tag, HAND]).map_err(err)?;
+            run("delete from not_tags where item_id=?1 and tag_id=?2")?;
+            run("insert or ignore into item_tags(item_id,tag_id,src) values(?1,?2,0)")?;
             continue;
         }
-        tx.prepare_cached("delete from item_tags where item_id=?1 and tag_id=?2").map_err(err)?.execute([item, tag]).map_err(err)?;
+        run("delete from item_tags where item_id=?1 and tag_id=?2")?;
         let blob: Option<Vec<u8>> = tx.prepare_cached("select tags from auto.found where item_id=?1").map_err(err)?.query_row([item], |r| r.get(0)).optional().map_err(err)?;
-        let Some(blob) = blob else { continue };
-        let keep: Vec<Found> = unpack(&blob).filter(|t| words.get(&t.word) != Some(&tag)).collect();
-        if keep.len() * 8 != blob.len() {
-            tx.prepare_cached("update auto.found set tags=?2 where item_id=?1").map_err(err)?.execute(params![item, pack(&keep)]).map_err(err)?;
+        if unpack(&blob.unwrap_or_default()).any(|t| words.get(&t.word) == Some(&tag)) {
+            run("insert or ignore into not_tags(item_id,tag_id) values(?1,?2)")?; // the tagger was wrong about this one
         }
     }
     tx.commit().map_err(err)?;
     Ok(tag)
+}
+
+#[tauri::command(async)]
+pub fn tag_items(lib: State<Lib>, items: Vec<i64>, name: String, on: bool) -> Res<i64> {
+    put(&mut lib.db(), &items, &name, on)
+}
+
+/// Has the tagger look at these again, or at everything. Their tags stay until the new ones are in.
+#[tauri::command(async)]
+pub fn tag_again(app: tauri::AppHandle, lib: State<Lib>, items: Option<Vec<i64>>) -> Res<()> {
+    {
+        let mut db = lib.db();
+        let tx = db.transaction().map_err(err)?;
+        match items {
+            Some(items) => {
+                for i in items {
+                    tx.execute("insert or ignore into auto.redo select item_id from auto.found where item_id=?1", [i]).map_err(err)?;
+                }
+            }
+            None => {
+                tx.execute("insert or ignore into auto.redo select item_id from auto.found", []).map_err(err)?;
+            }
+        }
+        tx.commit().map_err(err)?;
+    }
+    crate::tagger::set_tagger(app, true)
 }
 
 /// Renames a tag. If the new name is taken, the two become one.
@@ -216,7 +259,7 @@ fn rename(db: &mut Connection, id: i64, name: &str) -> Res<i64> {
     if fav {
         tx.execute("update tags set favorite=1 where id=?1", [to]).map_err(err)?;
     }
-    for sql in ["update or ignore item_tags set tag_id=?2 where tag_id=?1", "update markers set tag_id=?2 where tag_id=?1", "update tags set alias_of=?2 where alias_of=?1 or id=?1"] {
+    for sql in ["update or ignore item_tags set tag_id=?2 where tag_id=?1", "update or ignore not_tags set tag_id=?2 where tag_id=?1", "update markers set tag_id=?2 where tag_id=?1", "update tags set alias_of=?2 where alias_of=?1 or id=?1"] {
         tx.execute(sql, [id, to]).map_err(err)?;
     }
     tx.execute("delete from item_tags where tag_id=?1", [id]).map_err(err)?; // already had the other
@@ -305,6 +348,15 @@ mod tests {
         let azure = id("Azure");
         rename(&mut lib.db(), azure, "blue hair").unwrap();
         assert_eq!((names(1), id("Azure"), id("aqua hair")), (vec!["blue hair".to_string(), "sky".into()], blue, blue));
+        // taken off one item, which a new look doesn't undo; a new look that fails changes nothing
+        put(&mut lib.db(), &[2], "sky", false).unwrap();
+        lib.db().execute_batch("insert into auto.redo values(1),(2)").unwrap();
+        save(&lib, &[found(2, &["aqua hair", "sky", "cloud"]), (ai::Answer { item: 1, real: false, tags: vec![], error: Some("x".into()) }, None)]).unwrap();
+        assert_eq!((names(1), names(2)), (vec!["blue hair".to_string(), "sky".into()], vec!["blue hair".to_string(), "cloud".into()]));
+        put(&mut lib.db(), &[2], "cloud", false).unwrap();
+        put(&mut lib.db(), &[2], "sky", true).unwrap();
+        assert_eq!(names(2), ["blue hair", "sky"]);
+        lib.db().execute_batch("delete from item_tags").unwrap();
         // blocked everywhere, then allowed again by using it
         lib.db().execute("update tags set blocked=1 where name='sky'", []).unwrap();
         assert_eq!(names(2), ["blue hair"]);
