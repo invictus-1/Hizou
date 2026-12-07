@@ -1,35 +1,72 @@
+<div align="center">
+
+<img src="assets/icon.svg" width="88" alt="">
+
 # Hizou 秘蔵
 
-A fast, private library for your videos and images. It runs on Windows, keeps everything on your PC, and can bring a whole [Stash](https://github.com/stashapp/stash) library over: plays, counts, history, resume points, tags, markers, covers and previews.
+**All your images and videos in one fast, beautiful, private app.**<br>
+A free, open-source alternative to Eagle and Stash for Windows.
 
-- **Browse** by folder, or everything at once, sorted by date modified, created, added or played, and more. Folders stay where they are: nothing is imported or copied, and big galleries stay fast.
-- **Watch** in the built-in player (mpv), with resume, hover previews and scene pictures, or open the file in [Dōga](https://github.com/invictus-1/Doga).
-- **Tag** everything automatically: anime art, photos and videos, on your own graphics card. Search by tag, leave tags out with `-tag`, rename, merge or remove them, or select files and tag them yourself. In videos, each tag jumps to the moment it shows.
-- **Compare** up to four images with zoom locked together, or two behind a slider.
-- **Find duplicates**, even in another size, quality or format. Hizou picks the best one, and what you keep gets all the plays and favorites.
-- **Find something**: save a search as a collection that fills itself, get more like what you're looking at, start a slideshow, or press R for a surprise.
-- **Use your files anywhere**: drag them out or copy them into a chat, a website or a folder. Move them, or send them to the Recycle Bin, and their history stays.
-- **Nine animated worlds** to open into: a storehouse, a shrine at night, a night train, the deep sea, a moon castle, a snowed-in inn, a neon city, a clockwork hall and a crimson manor. Pick one, or be surprised every time. They rest when you look away.
-- **Private folders** stay out of sight behind a PIN, and F9 hides everything at once. This hides files inside Hizou; it doesn't encrypt them.
-- **Your files stay where they are: they only move, or go to the Recycle Bin, when you ask.** If one goes missing, its history is kept.
+### [⬇ Download for Windows](https://github.com/invictus-1/Hizou/releases/latest)
+
+Free · No account · Nothing leaves your PC
+
+<img src="docs/hizou.webp" width="900" alt="Hizou opening into different animated worlds, then into the library">
+
+</div>
+
+## Why Hizou
+
+- ⚡ **Fast with huge collections.** In our test with 220,000 files, it opened in under 2 seconds.
+- 📁 **Your files stay put.** Add your folders and browse. Nothing is copied or imported.
+- 🏷️ **It tags everything for you.** Art, anime, photos and videos, on your own graphics card.
+- 👯 **It finds duplicates,** even in another size, quality or format, and picks the best one to keep.
+- 🎬 **It plays your videos,** with resume, hover previews and tags that jump to the right moment.
+- 🔒 **It's private.** Put folders behind a PIN, or press F9 to hide everything at once.
+
+## See it
+
+| Browse everything | Search by what's in the picture |
+|:---:|:---:|
+| <img src="docs/library.webp" alt="A grid of colorful pictures, with folders on the left"> | <img src="docs/search.webp" alt="A search for moon, with a cat picture tagged black cat, window and windowsill"> |
+| **Jump to any moment in a video** | **Clean up duplicates** |
+| <img src="docs/videos.webp" alt="A video's details, with scene pictures and tags that have times"> | <img src="docs/duplicates.webp" alt="Two copies of a picture side by side, one marked Keep and one Delete"> |
+
+**Nine animated worlds to open into.** Pick a favorite, or get a different one every time.
+
+<img src="docs/worlds.webp" alt="The nine worlds: storehouse, shrine at night, night train, deep sea, moon castle, snowed-in inn, neon city, clockwork and crimson manor">
+
+**Also in there:** smart collections that fill themselves, More like this, side-by-side compare, slideshows, Surprise me, and dragging files straight into other apps.
+
+## Coming from Stash or Eagle?
+
+**Stash:** Hizou brings your library over, with plays, counts, history, resume points, tags, markers, covers and previews. Your Stash stays as it is.
+
+**Eagle:** add the folders your files are in, and Hizou tags them for you. Eagle's own tags and folders don't come over yet.
+
+| | Hizou | Stash | Eagle |
+|---|---|---|---|
+| **What it is** | Desktop app | Server you open in a browser | Desktop app |
+| **Your files** | Stay where they are | Stay where they are | Copied into its library |
+| **Automatic tags** | From the picture itself, built in | From file names and online databases | Through plugins |
+| **Price** | Free, open source | Free, open source | Paid once |
+| **Runs on** | Windows | Windows, macOS, Linux, Docker | Windows, macOS |
+
+Both are great at things Hizou doesn't do. Stash looks up performers and studios, and works from your phone. Eagle saves from your browser and opens lots of design formats.
 
 ## Install
 
-Download `Hizou-Setup-<version>.exe` from [Releases](https://github.com/invictus-1/Hizou/releases/latest) and run it. It installs for your account only, with no administrator rights. The library lives in `%APPDATA%\Hizou`, and neither updating nor uninstalling touches it.
+1. Download `Hizou-Setup` from the [latest release](https://github.com/invictus-1/Hizou/releases/latest) and run it. It doesn't need administrator rights.
+2. If Windows says it protected your PC, click **More info**, then **Run anyway**. That shows up because the installer isn't signed with a paid certificate.
+3. Pick your folders, or bring over your Stash library.
 
-## Updates
+Made for Windows 11. It should also run on 64-bit Windows 10. Automatic tagging is optional and downloads about 1 GB the first time.
 
-Twice a day, Hizou asks GitHub whether there's a newer release. If there is, it downloads it, checks its signature, and shows an Update button. Nothing installs until you click it. Those requests, and downloading the tagger the first time you use it, are the only things Hizou uses the internet for. Turn them off, or check right away, in Settings.
+## Good to know
 
-## Build
+- **Is it really private?** Yes. Hizou only goes online to check GitHub for updates, which you can turn off, and to download the tagger if you use it. Nothing about your library is sent.
+- **Can it lose my files?** Files only move, or go to the Recycle Bin, when you ask.
+- **Does the PIN encrypt my files?** No. It hides them inside Hizou, but they're still normal files on your PC.
+- **Does it run in the background?** No. When you close it, it's closed.
 
-Needs Node 22.15 or newer and Rust. Put `libmpv-2.dll` in `vendor/mpv/`, from the `mpv-dev-x86_64-*.7z` archive of [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake/releases), and in `vendor/ort/` put `onnxruntime.dll`, `LICENSE` and `ThirdPartyNotices.txt` from the NuGet package [Microsoft.ML.OnnxRuntime.DirectML](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.DirectML/1.24.4) with `DirectML.dll` and `LICENSE.txt` from [Microsoft.AI.DirectML](https://www.nuget.org/packages/Microsoft.AI.DirectML/1.15.4).
-
-```
-npm install
-npm run setup
-```
-
-That makes `Hizou Setup.exe`. To publish a release, commit your changes and run `npm run release -- 0.3.0 "What changed"`. It needs the signing key in `%USERPROFILE%\.hizou-release\update.key`. Keep a backup of that key and never commit it: without it, installed copies can't accept new updates.
-
-MIT licensed. See [THIRD_PARTY.md](THIRD_PARTY.md) for what the installer includes.
+[Build it yourself](docs/building.md) · [MIT license](LICENSE) · [What the installer includes](THIRD_PARTY.md)
