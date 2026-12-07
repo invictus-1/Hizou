@@ -12,7 +12,7 @@
 //! Hizou uses the internet for.
 
 use crate::db::{now, Lib};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -28,11 +28,6 @@ const LARGEST: u64 = 400 << 20;
 
 /// One check or download at a time.
 static WORKING: Mutex<()> = Mutex::new(());
-
-#[derive(Deserialize)]
-struct Release {
-    tag_name: String,
-}
 
 #[derive(Serialize, Clone)]
 pub struct Status {
@@ -85,8 +80,18 @@ fn status(lib: &Lib) -> Status {
     Status { current: current(), ready: ready(lib), checked: lib.meta("update_checked").and_then(|t| t.parse().ok()), auto: lib.meta("update_auto").as_deref() != Some("off") }
 }
 
+fn builder() -> ureq::AgentBuilder {
+    ureq::AgentBuilder::new().https_only(true).timeout_connect(Duration::from_secs(10)).timeout_read(Duration::from_secs(30)).user_agent(UA)
+}
+
 pub fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().https_only(true).timeout_connect(Duration::from_secs(10)).timeout_read(Duration::from_secs(30)).user_agent(UA).build()
+    builder().build()
+}
+
+/// The version in ".../releases/tag/v1.2.3". None when there are no releases (".../releases").
+fn version_in(url: &str) -> Option<String> {
+    let v = url.split_once("/releases/tag/v")?.1;
+    parse(v).map(|_| v.to_string())
 }
 
 fn get(url: &str) -> Result<Vec<u8>, String> {
@@ -100,9 +105,11 @@ fn get(url: &str) -> Result<Vec<u8>, String> {
 fn check(app: &AppHandle) -> Result<(), String> {
     let _one = WORKING.lock().unwrap_or_else(|e| e.into_inner());
     let lib = app.state::<Lib>();
-    let latest = match agent().get(&format!("https://api.github.com/repos/{REPO}/releases/latest")).set("Accept", "application/vnd.github+json").call() {
-        Ok(r) => Some(r.into_json::<Release>().map_err(|_| "GitHub sent something unexpected. Try again later.")?.tag_name.trim_start_matches('v').to_string()),
-        Err(ureq::Error::Status(404, _)) => None, // no releases
+    // The web address of the newest release leads on to its tag. GitHub's API would say the same, but
+    // only answers 60 times an hour for everything on one internet connection.
+    let latest = match builder().redirects(0).build().head(&format!("https://github.com/{REPO}/releases/latest")).call() {
+        Ok(r) if (300..400).contains(&r.status()) => version_in(r.header("Location").unwrap_or("")),
+        Ok(_) => return Err("GitHub sent something unexpected. Try again later.".into()),
         Err(ureq::Error::Status(403 | 429, _)) => return Err("GitHub is limiting update checks right now. Try again in a while.".into()),
         Err(ureq::Error::Status(code, _)) => return Err(format!("GitHub answered with an error ({code}). Try again later.")),
         Err(_) => return Err("Couldn't reach GitHub. Check your internet connection.".into()),
@@ -193,6 +200,14 @@ mod tests {
         assert!(newer("0.10.0", "0.9.9") && newer("v1.0.0", "0.99.0"));
         assert!(!newer("0.2.0", "0.2.0") && !newer("0.1.9", "0.2.0"));
         assert!(!newer("9.9", "0.1.0") && !newer("../9.0.0", "0.1.0") && !newer("9.0.0-beta", "0.1.0"));
+    }
+
+    #[test]
+    fn version_from_the_address() {
+        assert_eq!(version_in("https://github.com/invictus-1/Hizou/releases/tag/v0.7.0").as_deref(), Some("0.7.0"));
+        assert_eq!(version_in("https://github.com/invictus-1/Hizou/releases"), None);
+        assert_eq!(version_in("https://github.com/invictus-1/Hizou/releases/tag/models-1"), None);
+        assert_eq!(version_in("https://github.com/invictus-1/Hizou/releases/tag/v../1"), None);
     }
 
     #[test]
