@@ -1,6 +1,6 @@
 [package]
 name = "hizou"
-version = "0.7.1"
+version = "0.7.2"
 description = "A fast, private library for your videos and images"
 edition = "2021"
 license = "MIT"
