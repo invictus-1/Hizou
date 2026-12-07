@@ -11,6 +11,8 @@ A free, open-source alternative to Eagle and Stash for Windows.
 
 Free · No account · Nothing leaves your PC
 
+**Want the whole suite?** [Get Seikatsu](https://github.com/invictus-1/Seikatsu/releases/latest): one installer for every app, and it keeps them up to date.
+
 <img src="docs/hizou.webp" width="900" alt="Hizou opening into different animated worlds, then into the library">
 
 </div>
@@ -68,6 +70,12 @@ Made for Windows 11. It should also run on 64-bit Windows 10. Automatic tagging 
 - **Can it lose my files?** Files only move, or go to the Recycle Bin, when you ask.
 - **Does the PIN encrypt my files?** No. It hides them inside Hizou, but they're still normal files on your PC.
 - **Does it run in the background?** No. When you close it, it's closed.
+
+## Part of the 生活 Suite
+
+<a href="https://github.com/invictus-1/Seikatsu/releases/latest"><img src="https://raw.githubusercontent.com/invictus-1/Seikatsu/main/docs/banner.svg" width="100%" alt="Seikatsu: one home for the whole suite"></a>
+
+Hizou is one of the apps in the 生活 Suite. [**Seikatsu**](https://github.com/invictus-1/Seikatsu/releases/latest) is the hub: pick the apps you want, install them together, and update them all from one window. [See the whole suite](https://github.com/invictus-1/Seikatsu).
 
 [Build it yourself](docs/building.md) · [GPLv3](LICENSE) with [additional terms](ADDITIONAL-TERMS.md) · [What the installer includes](THIRD_PARTY.md)
 
