@@ -1,6 +1,6 @@
 [package]
 name = "hizou-setup"
-version = "0.8.0"
+version = "0.9.0"
 description = "Installs and removes Hizou"
 edition = "2021"
 license = "GPL-3.0-only"
