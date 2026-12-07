@@ -4,7 +4,7 @@
 //! be one that went missing (same content), it takes over that entry, so moving or renaming files
 //! in Explorer keeps their plays. A whole drive that isn't connected is left alone.
 
-use crate::db::{self, err, Lib, IMAGE, TRIED, VIDEO};
+use crate::db::{self, err, Lib, HAS_COVER, HAS_PREVIEW, HAS_SPRITE, IMAGE, TRIED, VIDEO};
 use crate::import::Progress;
 use md5::{Digest, Md5};
 use rayon::prelude::*;
@@ -42,6 +42,8 @@ pub struct Summary {
     pub changed: usize,
     /// Library folders that couldn't be reached (a drive that isn't connected).
     pub offline: Vec<String>,
+    /// One that was slow to answer when Hizou started is here now: the page has to load again to show it.
+    pub remap: bool,
 }
 
 struct Found {
@@ -76,7 +78,12 @@ fn walk(root: usize, dir: &Path, videos: bool, images: bool, out: &mut Vec<Found
         unread.push(dir.to_string_lossy().into_owned());
         return;
     };
-    for e in rd.flatten() {
+    for e in rd {
+        // Cut off half-way (a network drive): what wasn't listed isn't gone.
+        let Ok(e) = e else {
+            unread.push(dir.to_string_lossy().into_owned());
+            return;
+        };
         let name = e.file_name().to_string_lossy().into_owned();
         let Ok(t) = e.file_type() else { continue };
         if name.starts_with('.') || name.starts_with('$') || t.is_symlink() {
@@ -131,6 +138,12 @@ fn md5_of(path: &Path) -> std::io::Result<String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Saved again since? An hour exactly is summer time on an old drive, and Stash kept whole seconds.
+fn touched(a: i64, b: i64) -> bool {
+    let d = (a - b).abs();
+    d >= 1000 && (d - 3_600_000).abs() > 2000
+}
+
 pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
     let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
     let mut sum = Summary::default();
@@ -145,15 +158,23 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
     let mut found = Vec::new();
     let mut online = HashSet::new();
     let mut unread = Vec::new();
+    let mut offline = Vec::new();
     for (i, (id, path, videos, images)) in roots.iter().enumerate() {
         // An empty folder is as suspicious as an absent one: an unmounted drive can look like that.
         if std::fs::read_dir(path).ok().and_then(|mut d| d.next()).is_none() {
             sum.offline.push(path.clone());
+            offline.push(*id);
             continue;
         }
         online.insert(*id);
         walk(i, Path::new(path), *videos, *images, &mut found, &mut unread);
     }
+
+    // Once each, even if two library folders overlap or a network drive has two names that only differ in capitals.
+    let mut seen = HashSet::new();
+    found.retain(|f| seen.insert(key(&f.dir, &f.name)));
+    drop(seen);
+    let unread: HashSet<String> = unread.iter().map(|u| u.trim_end_matches('\\').to_lowercase()).collect();
 
     let mut known: HashMap<String, Known> = HashMap::new();
     {
@@ -187,32 +208,39 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
                 ))
             };
             let (k, root, file) = read().map_err(err)?;
-            if online.contains(&root) && !unread.iter().any(|u| db::within(&k, u)) {
+            if online.contains(&root) && (unread.is_empty() || !k.match_indices('\\').any(|(i, _)| unread.contains(&k[..i]))) {
                 known.insert(k, file);
             }
         }
     }
 
+    // A new date on a video is often only that. Its content says whether it was really changed.
+    let same: HashSet<i64> = found
+        .par_iter()
+        .filter_map(|f| {
+            let k = known.get(&key(&f.dir, &f.name))?;
+            let ask = f.kind == VIDEO && k.size == f.size && touched(k.mtime, f.mtime) && k.oshash.is_some();
+            (ask && oshash(&Path::new(&f.dir).join(&f.name)).ok() == k.oshash).then_some(k.id)
+        })
+        .collect();
+
     // Files where we left them
     let mut fresh: Vec<Found> = Vec::new();
+    let mut edits: Vec<Known> = Vec::new();
     {
         let mut db = lib.db();
         let tx = db.transaction().map_err(err)?;
         for f in found {
             match known.remove(&key(&f.dir, &f.name)) {
                 Some(k) => {
-                    // Stash kept whole seconds, so a sub-second difference isn't a change.
-                    let edited = k.size != f.size;
+                    let edited = k.size != f.size || (touched(k.mtime, f.mtime) && !same.contains(&k.id));
                     if edited || (k.mtime - f.mtime).abs() >= 1000 || k.btime != f.btime || k.missing {
                         tx.execute("update files set size=?2,mtime=?3,btime=?4,missing=0 where id=?1", params![k.id, f.size, f.mtime, f.btime]).map_err(err)?;
                         sum.back += k.missing as usize;
                         sum.changed += !k.missing as usize;
                     }
                     if edited {
-                        // Replaced in place: same entry and history, but its details are read again.
-                        tx.execute("update files set oshash=null,md5=null,phash=null,dur=null,w=null,h=null where id=?1", [k.id]).map_err(err)?;
-                        tx.execute("update items set media=media&~?2 where id=?1", [k.item, TRIED]).map_err(err)?;
-                        tx.execute("delete from auto.found where item_id=?1", [k.item]).map_err(err)?;
+                        edits.push(k);
                     }
                 }
                 None => fresh.push(f),
@@ -222,6 +250,23 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
         for k in known.values().filter(|k| !k.missing) {
             tx.execute("update files set missing=1 where id=?1", [k.id]).map_err(err)?;
             sum.missing += 1;
+        }
+        // Replaced in place: same entry and history, but its details, cover and tags are made again.
+        for k in edits {
+            tx.execute("update files set oshash=null,md5=null,phash=null,dur=null,w=null,h=null where id=?1", [k.id]).map_err(err)?;
+            // It shared its entry with a copy, and isn't the same video any more: the copy keeps the entry.
+            let other: Option<i64> = tx.query_row("select min(id) from files where item_id=?1 and id<>?2 and missing=0", [k.item, k.id], |r| r.get(0)).map_err(err)?;
+            if let Some(other) = other {
+                tx.execute("insert into items(kind,added) values(?1,?2)", [k.kind, db::now()]).map_err(err)?;
+                tx.execute("update files set item_id=?2,main=1 where id=?1", [k.id, tx.last_insert_rowid()]).map_err(err)?;
+                tx.execute("update files set main=1 where id=?1 and not exists(select 1 from files where item_id=?2 and main=1 and missing=0)", [other, k.item]).map_err(err)?;
+                tx.execute("update files set main=0 where item_id=?2 and id<>?1 and (select main from files where id=?1)", [other, k.item]).map_err(err)?;
+                continue;
+            }
+            tx.execute("update items set media=media&~?2 where id=?1", [k.item, HAS_COVER | HAS_PREVIEW | HAS_SPRITE | TRIED]).map_err(err)?;
+            tx.execute("delete from auto.found where item_id=?1", [k.item]).map_err(err)?;
+            tx.execute("delete from auto.prints where item_id=?1", [k.item]).map_err(err)?;
+            tx.execute("delete from auto.alike where a=?1 or b=?1", [k.item]).map_err(err)?;
         }
         tx.commit().map_err(err)?;
     }
@@ -254,14 +299,21 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
             let (root_id, root, ..) = &roots[f.root];
             let folder = db::ensure_folder(&tx, *root_id, root, &f.dir).map_err(err)?;
             let old = gone.get_mut(&(f.kind, f.size)).and_then(|list| {
-                let same = |k: &Known| {
-                    let theirs = if f.kind == VIDEO { &k.oshash } else { &k.md5 };
-                    match (theirs, &hash) {
-                        (Some(a), Some(b)) => a == b,
-                        _ => k.name.eq_ignore_ascii_case(&f.name),
-                    }
+                let theirs = |k: &Known| if f.kind == VIDEO { k.oshash.clone() } else { k.md5.clone() };
+                let exact = list.iter().position(|k| hash.is_some() && theirs(k) == hash);
+                // Most pictures have no hash from before. Moving and renaming keep the date, so that decides, then the name.
+                let maybe = |k: &Known| theirs(k).is_none() || hash.is_none();
+                let name = |k: &Known| k.name.eq_ignore_ascii_case(&f.name);
+                let date = |k: &Known| (k.mtime - f.mtime).abs() < 1000;
+                let only = || {
+                    let mut all = list.iter().enumerate().filter(|(_, k)| maybe(k) && date(k)).map(|x| x.0);
+                    all.next().filter(|_| all.next().is_none())
                 };
-                list.iter().position(same).map(|i| list.swap_remove(i))
+                let at = exact
+                    .or_else(|| list.iter().position(|k| maybe(k) && date(k) && name(k)))
+                    .or_else(only)
+                    .or_else(|| list.iter().position(|k| maybe(k) && name(k)));
+                at.map(|i| list.swap_remove(i))
             });
             if let Some(k) = old {
                 tx.execute("update files set folder_id=?2,name=?3,mtime=?4,btime=?5,missing=0 where id=?1", params![k.id, folder, f.name, f.mtime, f.btime]).map_err(err)?;
@@ -306,18 +358,29 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
             lib.db().execute("update files set oshash=?2 where id=?1", params![id, h]).map_err(err)?;
         }
     }
-    use_copies(&lib.db())?;
+    // A copy is as long and as big as the one it's a copy of.
+    lib.db()
+        .execute(
+            "update files as f set w=o.w,h=o.h,dur=o.dur,fps=o.fps,bitrate=o.bitrate,format=o.format,vcodec=o.vcodec,acodec=o.acodec
+             from files as o where f.main=0 and f.w is null and o.item_id=f.item_id and o.main=1 and o.size=f.size and o.w is not null",
+            [],
+        )
+        .map_err(err)?;
+    use_copies(&lib.db(), &offline)?;
     Ok(sum)
 }
 
-/// If an item's main file is gone but another copy is still there, use that one.
-pub fn use_copies(db: &rusqlite::Connection) -> Result<(), String> {
-    db.execute_batch(
-        "create temp table swap as select f.item_id as item, min(g.id) as id from files f join files g on g.item_id=f.item_id and g.missing=0
-           where f.main=1 and f.missing=1 group by f.item_id;
+/// If an item's main file is gone, or in a library folder that was taken out or can't be reached, but
+/// another copy is still there, use that one.
+pub fn use_copies(db: &rusqlite::Connection, offline: &[i64]) -> Result<(), String> {
+    let offline = offline.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+    db.execute_batch(&format!(
+        "create temp table away as select d.id from folders d join roots r on r.id=d.root_id where not (r.videos or r.images) or r.id in ({offline});
+         create temp table swap as select f.item_id as item, min(g.id) as id from files f join files g on g.item_id=f.item_id and g.missing=0 and g.folder_id not in (select id from away)
+           where f.main=1 and (f.missing=1 or f.folder_id in (select id from away)) group by f.item_id;
          update files set main=(id in (select id from swap)) where item_id in (select item from swap);
-         drop table swap;",
-    )
+         drop table swap; drop table away;"
+    ))
     .map_err(err)
 }
 
@@ -361,6 +424,29 @@ mod tests {
         assert_eq!(go().missing, 1);
         assert_eq!(q("select count(*) from files where name='copy.mp4' and main=1"), 1);
         assert_eq!(q("select count(*) from plays"), 1);
+
+        // a copy that's then changed is a video of its own, and the history stays with the other
+        std::fs::copy(vids.join("copy.mp4"), vids.join("cut.mp4")).unwrap();
+        assert_eq!(go().moved, 1); // takes the place of the one that's gone
+        assert_eq!(q("select count(*) from files where missing=0 and item_id=(select item_id from files where name='copy.mp4')"), 2);
+        std::fs::write(vids.join("cut.mp4"), vec![1u8; 150_000]).unwrap();
+        assert_eq!(go().changed, 1);
+        assert_eq!(q("select item_id from files where name='copy.mp4' and main=1"), one);
+        assert_eq!(q("select count(*) from files where name='cut.mp4' and main=1 and item_id<>(select item_id from files where name='copy.mp4')"), 1);
+        std::fs::remove_file(vids.join("cut.mp4")).unwrap();
+        assert_eq!(go().missing, 1);
+
+        // a picture drawn over gets a new cover, even at the same size
+        lib.db().execute("update items set media=65 where kind=1", []).unwrap();
+        std::fs::write(vids.join("pic.png"), b"not really a PNG").unwrap();
+        std::fs::File::options().write(true).open(vids.join("pic.png")).unwrap().set_modified(SystemTime::now() + std::time::Duration::from_secs(90)).unwrap();
+        assert_eq!(go().changed, 1);
+        assert_eq!(q("select media from items where kind=1"), 0);
+        // and is still itself after being renamed
+        let pic = q("select item_id from files where name='pic.png'");
+        std::fs::rename(vids.join("pic.png"), vids.join("drawing.png")).unwrap();
+        assert_eq!(go().moved, 1);
+        assert_eq!(q("select item_id from files where name='drawing.png' and missing=0"), pic);
 
         // drive gone: nothing is touched
         std::fs::rename(&vids, base.join("elsewhere")).unwrap();

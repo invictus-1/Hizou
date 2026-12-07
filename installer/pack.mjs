@@ -14,6 +14,13 @@ const files = [
   // what the tagger runs on
   ['onnxruntime.dll', read('vendor/ort/onnxruntime.dll')],
   ['DirectML.dll', read('vendor/ort/DirectML.dll')],
+  // Microsoft's C++ runtime, which onnxruntime.dll needs and a fresh Windows does not have
+  ...['msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'].map((f) => [f, read(`vendor/vcruntime/${f}`)]),
+  ['licenses/Hizou.txt', read('LICENSE')],
+  ['licenses/Hizou additional terms.txt', read('ADDITIONAL-TERMS.md')],
+  ['licenses/Third party.txt', read('THIRD_PARTY.md')],
+  ['licenses/libraries.txt', read('licenses/libraries.txt')],
+  ['licenses/IBM Plex.txt', read('installer/ui/fonts/OFL.txt')],
   ['licenses/onnxruntime.txt', read('vendor/ort/LICENSE')],
   ['licenses/onnxruntime-third-party.txt', read('vendor/ort/ThirdPartyNotices.txt')],
   ['licenses/DirectML.txt', read('vendor/ort/LICENSE.txt')],

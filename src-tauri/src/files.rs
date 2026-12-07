@@ -8,10 +8,12 @@ use crate::db::{self, err, Lib, IMAGE, VIDEO};
 use crate::library::{file_path, Res};
 use rusqlite::params;
 use serde::Serialize;
+use std::collections::HashSet;
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{State, WebviewWindow};
 use windows_sys::core::{GUID, PCWSTR};
 use windows_sys::Win32::Foundation::{GlobalFree, HWND};
@@ -19,6 +21,10 @@ use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, O
 use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows_sys::Win32::System::Ole::{CF_DIB, CF_HDROP, DROPEFFECT_COPY};
 use windows_sys::Win32::UI::Shell::*;
+
+/// Windows is moving or deleting files for Hizou. Closing now would cut that off half-way.
+pub static WORKING: AtomicBool = AtomicBool::new(false);
+pub const WAIT: &str = "Windows is still moving or deleting files. Close Hizou when that's done.";
 
 /// Not while folders are being looked through: a scan never sees a half-done move.
 fn turn(lib: &Lib) -> Res<std::sync::MutexGuard<'_, ()>> {
@@ -132,7 +138,7 @@ pub fn copy_picture(window: WebviewWindow, lib: State<Lib>, file: i64) -> Res<()
     let mut png = Vec::new();
     img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
     // A device independent bitmap: header, then rows from the bottom up, on white where it's see-through.
-    let mut dib: Vec<u8> = Vec::with_capacity(40 + (w * h * 4) as usize);
+    let mut dib: Vec<u8> = Vec::with_capacity(40 + w as usize * h as usize * 4);
     dib.extend(40u32.to_le_bytes());
     dib.extend((w as i32).to_le_bytes());
     dib.extend((h as i32).to_le_bytes());
@@ -153,7 +159,15 @@ fn list(paths: &[PathBuf]) -> Vec<u16> {
     paths.iter().flat_map(|p| wide(p)).chain([0]).collect()
 }
 
+/// Windows can't do this with longer paths, and one of them would stop all the others.
+fn fits(p: &Path) -> bool {
+    wide(p).len() <= 260
+}
+
 fn shell(owner: isize, what: u32, from: &[PathBuf], to: Option<&[PathBuf]>, flags: u32) {
+    if from.is_empty() {
+        return;
+    }
     let (from, to) = (list(from), to.map(list));
     let mut op: SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
     op.hwnd = owner as HWND;
@@ -162,7 +176,9 @@ fn shell(owner: isize, what: u32, from: &[PathBuf], to: Option<&[PathBuf]>, flag
     op.pTo = to.as_ref().map_or(null() as PCWSTR, |t| t.as_ptr());
     op.fFlags = flags as u16;
     // What happened is read from the disk afterwards: that's right even after a cancel half-way.
+    WORKING.store(true, Ordering::SeqCst);
     unsafe { SHFileOperationW(&mut op) };
+    WORKING.store(false, Ordering::SeqCst);
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -178,27 +194,27 @@ pub fn delete(lib: &Lib, owner: isize, files: &[i64]) -> Res<Done> {
         return Err("These files aren't on disk any more.".into());
     }
     // Hizou has asked already. Windows still asks if there's no Recycle Bin and it would be for good.
-    shell(owner, FO_DELETE, &paths.iter().map(|p| p.1.clone()).collect::<Vec<_>>(), None, FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING);
+    shell(owner, FO_DELETE, &paths.iter().map(|p| p.1.clone()).filter(|p| fits(p)).collect::<Vec<_>>(), None, FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING);
     let gone: Vec<i64> = paths.iter().filter(|p| !p.1.exists()).map(|p| p.0).collect();
     let mut db = lib.db();
     let tx = db.transaction().map_err(err)?;
     for id in &gone {
         tx.execute("update files set missing=1 where id=?1", [id]).map_err(err)?;
     }
-    crate::scan::use_copies(&tx)?;
+    crate::scan::use_copies(&tx, &[])?;
     tx.commit().map_err(err)?;
     Ok(Done { done: gone.len(), failed: paths.len() - gone.len() })
 }
 
 /// "art.png", or "art (2).png" if that name is taken on disk, in the library or by this move.
-fn free_name(lib: &Lib, dir: &str, name: &str, taken: &[PathBuf]) -> Res<String> {
+fn free_name(lib: &Lib, dir: &str, name: &str, taken: &HashSet<String>) -> Res<String> {
     let (stem, ext) = name.rsplit_once('.').map_or((name, String::new()), |(s, e)| (s, format!(".{e}")));
     let db = lib.db();
     for n in 1..10_000 {
         let try_ = if n == 1 { name.to_string() } else { format!("{stem} ({n}){ext}") };
         let path = Path::new(dir).join(&try_);
         let known: bool = db.query_row("select exists(select 1 from files f join folders d on d.id=f.folder_id where d.path=?1 collate nocase and f.name=?2 collate nocase)", [dir, &try_], |r| r.get(0)).map_err(err)?;
-        if !known && !path.exists() && !taken.iter().any(|t| t.to_string_lossy().eq_ignore_ascii_case(&path.to_string_lossy())) {
+        if !known && !path.exists() && !taken.contains(&try_.to_lowercase()) {
             return Ok(try_);
         }
     }
@@ -219,21 +235,21 @@ fn move_to(lib: &Lib, owner: isize, files: &[i64], to: &str) -> Res<Done> {
         found
     };
     let mut todo: Vec<(i64, PathBuf, PathBuf)> = Vec::new();
-    let mut taken: Vec<PathBuf> = Vec::new();
+    let mut taken = HashSet::new();
     for f in files {
         let Ok((_, from)) = file_path(lib, *f) else { continue };
         let (Some(dir), Some(name)) = (from.parent(), from.file_name()) else { continue };
         if !from.is_file() || dir.to_string_lossy().trim_end_matches('\\').eq_ignore_ascii_case(to.trim_end_matches('\\')) {
             continue;
         }
-        let target = Path::new(to).join(free_name(lib, to, &name.to_string_lossy(), &taken)?);
-        taken.push(target.clone());
-        todo.push((*f, from, target));
+        let name = free_name(lib, to, &name.to_string_lossy(), &taken)?;
+        taken.insert(name.to_lowercase());
+        todo.push((*f, from, Path::new(to).join(name)));
     }
     if todo.is_empty() {
         return Err("They're in that folder already.".into());
     }
-    let (from, target): (Vec<_>, Vec<_>) = todo.iter().map(|t| (t.1.clone(), t.2.clone())).unzip();
+    let (from, target): (Vec<_>, Vec<_>) = todo.iter().filter(|t| fits(&t.1) && fits(&t.2)).map(|t| (t.1.clone(), t.2.clone())).unzip();
     shell(owner, FO_MOVE, &from, Some(&target), FOF_MULTIDESTFILES | FOF_ALLOWUNDO);
     let mut done = 0;
     let mut db = lib.db();
@@ -255,7 +271,7 @@ fn move_to(lib: &Lib, owner: isize, files: &[i64], to: &str) -> Res<Done> {
             }
         }
     }
-    crate::scan::use_copies(&tx)?;
+    crate::scan::use_copies(&tx, &[])?;
     tx.commit().map_err(err)?;
     Ok(Done { done, failed: todo.len() - done })
 }
@@ -303,6 +319,15 @@ mod tests {
         assert!(lib.db().query_row("select missing from files where id=?1", [id], |r| r.get::<_, bool>(0)).unwrap());
         std::fs::rename(out.join("one (2).png"), pics.join(r"a\one (2).png")).unwrap();
         assert_eq!(scan().moved, 1);
+        // a name too long for Windows to delete doesn't keep the others from going
+        let deep = pics.join("d".repeat(120)).join("e".repeat(120));
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("long.png"), b"long one").unwrap();
+        std::fs::write(pics.join("short.png"), b"short one").unwrap();
+        scan();
+        let by = |n: &str| lib.db().query_row("select id from files where name=?1", [n], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(delete(&lib, 0, &[by("long.png"), by("short.png")]).unwrap(), Done { done: 1, failed: 1 });
+        assert!(deep.join("long.png").exists() && !pics.join("short.png").exists());
         // into the Recycle Bin
         assert_eq!(delete(&lib, 0, &[id]).unwrap(), Done { done: 1, failed: 0 });
         assert!(!pics.join(r"a\one (2).png").exists());

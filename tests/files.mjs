@@ -71,7 +71,7 @@ try {
   check('Delete asks first', (await text('.hz-scrim')).includes('Recycle Bin')); await h.shot(work + '/5-delete.png');
   await button('Delete', '.hz-scrim'); await sleep(2500);
   check('then it is gone', !readdirSync(pics).some((f) => f.startsWith(last + '.')) && !(await h.run(`return [...document.querySelectorAll('.hz-name')].some(n=>n.textContent===${JSON.stringify(last)})`)), await text('.hz-toast'));
-  await h.run(`localStorage.setItem('hizou.taps','{"image":"open","video":"open"}'); setTimeout(() => window.__TAURI_INTERNALS__.invoke('remap'), 50)`); await sleep(1800);
+  await h.run(`localStorage.setItem('hizou.clicks','{"image":"open","video":"open"}'); setTimeout(() => window.__TAURI_INTERNALS__.invoke('remap'), 50)`); await sleep(1800);
   await press(await spot(names[4])); await sleep(400);
   check('one click opens it if you choose that', await has('.hz-viewer'));
   check('no errors', !h.errors.length, h.errors.slice(0, 3).join(' | '));

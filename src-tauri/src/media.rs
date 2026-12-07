@@ -6,13 +6,18 @@
 
 use crate::db::{err, Lib, HAS_COVER, HAS_PREVIEW, HAS_SPRITE, IMAGE, TRIED, VIDEO};
 use crate::import::Progress;
-use image::{imageops::FilterType, metadata::Orientation, ImageDecoder, ImageReader, RgbImage};
+use image::{imageops::FilterType, metadata::Orientation, DynamicImage, ImageDecoder, ImageReader, RgbImage};
 use rayon::prelude::*;
 use rusqlite::params;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+/// The most memory one picture may take. A tiny file can claim to be a picture of any size. All that
+/// are open at once get twice this.
+const LARGEST: u64 = 1 << 30;
 
 const COVER_WIDTH: u32 = 640;
 
@@ -30,16 +35,51 @@ pub fn stopping() -> bool {
 
 /// A picture's decoder, and how it has to be turned: phones often save photos on their side.
 fn reader(path: &Path) -> Result<(impl ImageDecoder, Orientation), String> {
-    let mut d = ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| e.to_string())?.into_decoder().map_err(|e| e.to_string())?;
+    let mut r = ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| e.to_string())?;
+    let mut most = image::Limits::default();
+    most.max_alloc = Some(LARGEST);
+    r.limits(most);
+    let mut d = r.into_decoder().map_err(|e| e.to_string())?;
     let turn = d.orientation().unwrap_or(Orientation::NoTransforms);
     Ok((d, turn))
 }
 
-pub fn load(path: &Path) -> Result<image::DynamicImage, String> {
+/// A picture's share of the memory. Others wait until there's room.
+struct Room(u64);
+static OPEN: Mutex<u64> = Mutex::new(0);
+static LEFT: Condvar = Condvar::new();
+
+impl Room {
+    fn take(n: u64) -> Room {
+        let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+        while *open > 0 && *open + n > 2 * LARGEST {
+            open = LEFT.wait(open).unwrap_or_else(|e| e.into_inner());
+        }
+        *open += n;
+        Room(n)
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        *OPEN.lock().unwrap_or_else(|e| e.into_inner()) -= self.0;
+        LEFT.notify_all();
+    }
+}
+
+fn decode(path: &Path) -> Result<(DynamicImage, Room), String> {
     let (d, turn) = reader(path)?;
-    let mut img = image::DynamicImage::from_decoder(d).map_err(|e| e.to_string())?;
+    if d.total_bytes() > LARGEST {
+        return Err("this picture is too big".into());
+    }
+    let room = Room::take(d.total_bytes());
+    let mut img = DynamicImage::from_decoder(d).map_err(|e| e.to_string())?;
     img.apply_orientation(turn);
-    Ok(img)
+    Ok((img, room))
+}
+
+pub fn load(path: &Path) -> Result<DynamicImage, String> {
+    decode(path).map(|x| x.0)
 }
 
 /// Width and height, the right way up.
@@ -67,7 +107,7 @@ fn turn_covers(lib: &Lib, progress: Progress) -> Result<(), String> {
         rows.collect::<Result<_, _>>().map_err(err)?
     };
     let done = AtomicUsize::new(0);
-    let turned: Vec<i64> = all
+    let turned: Vec<i64> = pool(cores() / 2)?.install(|| all
         .par_iter()
         .filter(|(_, path)| {
             let n = done.fetch_add(1, Ordering::Relaxed) + 1;
@@ -77,7 +117,7 @@ fn turn_covers(lib: &Lib, progress: Progress) -> Result<(), String> {
             !stopping() && std::panic::catch_unwind(|| reader(path).is_ok_and(|r| r.1 != Orientation::NoTransforms)).unwrap_or(false)
         })
         .map(|x| x.0)
-        .collect();
+        .collect());
     if stopping() {
         return Ok(()); // again next time
     }
@@ -94,6 +134,15 @@ fn turn_covers(lib: &Lib, progress: Progress) -> Result<(), String> {
     lib.set_meta("covers_turned", Some("1"))
 }
 
+pub fn cores() -> usize {
+    std::thread::available_parallelism().map_or(4, |n| n.get())
+}
+
+/// Threads that let everything else on the PC go first.
+pub fn pool(threads: usize) -> Result<rayon::ThreadPool, String> {
+    rayon::ThreadPoolBuilder::new().num_threads(threads.max(2)).start_handler(|_| crate::win::background_thread()).build().map_err(|e| e.to_string())
+}
+
 fn save_jpg(img: &RgbImage, to: &Path) -> Result<(), String> {
     let tmp = to.with_extension("partial");
     let f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
@@ -103,7 +152,7 @@ fn save_jpg(img: &RgbImage, to: &Path) -> Result<(), String> {
 
 /// A grid-sized copy of a picture, so scrolling never decodes full-size art.
 pub fn shrink(from: &Path, to: &Path) -> Result<(), String> {
-    let img = load(from)?;
+    let (img, _room) = decode(from)?;
     let img = if img.width() > COVER_WIDTH { img.resize(COVER_WIDTH, COVER_WIDTH * 4, FilterType::Triangle) } else { img };
     save_jpg(&img.to_rgb8(), to)
 }
@@ -127,6 +176,52 @@ fn quiet(exe: &Path) -> Command {
     c
 }
 
+/// Runs ffmpeg or ffprobe and returns what it wrote, and whether it was happy. One that hangs is
+/// stopped, and so is one that's still going when Hizou closes.
+fn finish(mut c: Command, secs: u64) -> Option<(Vec<u8>, bool)> {
+    use std::io::Read;
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    let mut child = c.stdout(Stdio::piped()).spawn().ok()?;
+    let mut from = child.stdout.take()?;
+    let (send, wrote) = channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = from.read_to_end(&mut out);
+        let _ = send.send(out);
+    });
+    let start = Instant::now();
+    let out = loop {
+        match wrote.recv_timeout(Duration::from_millis(100)) {
+            Ok(out) => break Some(out),
+            Err(RecvTimeoutError::Timeout) if !STOP.load(Ordering::Relaxed) && start.elapsed().as_secs() < secs => {}
+            Err(_) => {
+                let _ = child.kill();
+                break None;
+            }
+        }
+    };
+    let happy = child.wait().ok()?.success();
+    Some((out?, happy))
+}
+
+/// A "video" can really be a list of other files or web addresses, and opening it would contact them.
+/// Lists are text, and no real video or picture starts like that.
+pub fn genuine(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = Vec::new();
+    std::fs::File::open(path).is_ok_and(|f| f.take(64).read_to_end(&mut head).is_ok()) && !is_text(&head)
+}
+
+fn is_text(head: &[u8]) -> bool {
+    if head.starts_with(&[0xff, 0xfe]) || head.starts_with(&[0xfe, 0xff]) {
+        return true;
+    }
+    let head = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
+    let space = |b: &u8| matches!(b, 9..=13 | 32);
+    let first = head.iter().find(|b| !space(b));
+    matches!(first, Some(b'#' | b'[')) || (first.is_some() && head.iter().all(|b| space(b) || (*b > 32 && *b != 127)))
+}
+
 struct Job {
     item: i64,
     file: i64,
@@ -138,8 +233,12 @@ struct Job {
 }
 
 fn probe(ffprobe: &Path, j: &mut Job, lib: &Lib) -> Option<()> {
-    let out = quiet(ffprobe).args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"]).arg(&j.path).output().ok()?;
-    let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    if !genuine(&j.path) {
+        return None;
+    }
+    let mut c = quiet(ffprobe);
+    c.args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"]).arg(&j.path);
+    let v: serde_json::Value = serde_json::from_slice(&finish(c, 120)?.0).ok()?;
     let stream = |t: &str| v["streams"].as_array()?.iter().find(|s| s["codec_type"] == t && s["disposition"]["attached_pic"] != 1);
     let video = stream("video")?;
     let num = |x: &serde_json::Value| x.as_str().and_then(|s| s.parse::<f64>().ok());
@@ -171,19 +270,21 @@ fn probe(ffprobe: &Path, j: &mut Job, lib: &Lib) -> Option<()> {
     Some(())
 }
 
-pub fn frame(ffmpeg: &Path, path: &Path, at: f64, width: u32) -> Option<image::DynamicImage> {
-    let out = quiet(ffmpeg)
-        .args(["-v", "error", "-ss", &format!("{at:.3}"), "-i"])
-        .arg(path)
-        .args(["-frames:v", "1", "-vf", &format!("scale='min({width},iw)':-2"), "-f", "image2pipe", "-c:v", "png", "-"])
-        .output()
-        .ok()?;
-    image::load_from_memory(&out.stdout).ok()
+pub fn frame(ffmpeg: &Path, path: &Path, at: f64, width: u32) -> Option<DynamicImage> {
+    if !genuine(path) {
+        return None;
+    }
+    let mut c = quiet(ffmpeg);
+    c.args(["-v", "error", "-ss", &format!("{at:.3}"), "-i"]).arg(path).args(["-frames:v", "1", "-vf", &format!("scale='min({width},iw)':-2"), "-f", "image2pipe", "-c:v", "png", "-"]);
+    image::load_from_memory(&finish(c, 120)?.0).ok()
 }
 
 fn preview(ffmpeg: &Path, j: &Job, dur: f64, to: &Path) -> Option<()> {
     const PARTS: usize = 12;
     const EACH: f64 = 0.75;
+    if !genuine(&j.path) {
+        return None;
+    }
     let mut c = quiet(ffmpeg);
     c.args(["-v", "error", "-y"]);
     let parts = if dur > PARTS as f64 * EACH * 1.5 { PARTS } else { 1 };
@@ -201,7 +302,7 @@ fn preview(ffmpeg: &Path, j: &Job, dur: f64, to: &Path) -> Option<()> {
     graph += &format!("concat=n={parts}:v=1:a=0[v]");
     let tmp = to.with_extension("partial");
     c.args(["-filter_complex", &graph, "-map", "[v]", "-c:v", "libx264", "-crf", "23", "-preset", "fast", "-movflags", "+faststart", "-f", "mp4"]).arg(&tmp);
-    (c.status().ok()?.success() && std::fs::metadata(&tmp).ok()?.len() > 1000).then_some(())?;
+    (finish(c, 900)?.1 && std::fs::metadata(&tmp).ok()?.len() > 1000).then_some(())?;
     std::fs::rename(tmp, to).ok()
 }
 
@@ -234,7 +335,26 @@ fn sprite(ffmpeg: &Path, j: &Job, dur: f64, lib: &Lib) -> Option<()> {
     std::fs::rename(to.with_extension("partial"), to).ok()
 }
 
-fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) {
+/// What there is for an item now: file, item, width, height (0 if they were known) and `media`.
+type Made = [i64; 5];
+
+fn save_made(lib: &Lib, list: Vec<Made>) -> Result<(), String> {
+    let mut db = lib.db();
+    let tx = db.transaction().map_err(err)?;
+    for [file, item, w, h, media] in list {
+        if w > 0 {
+            tx.execute("update files set w=?2,h=?3 where id=?1", [file, w, h]).map_err(err)?;
+        }
+        tx.execute("update items set media=?2 where id=?1", [item, media]).map_err(err)?;
+    }
+    tx.commit().map_err(err)
+}
+
+/// None if it couldn't be tried: there's no ffmpeg, Hizou is closing, or the drive isn't connected.
+fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) -> Option<Made> {
+    if !j.path.is_file() {
+        return None;
+    }
     let mut has = j.media;
     let mut size = (0, 0);
     let cover = lib.media(&format!("cover/{}.jpg", j.item));
@@ -242,7 +362,6 @@ fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) {
         if j.wide.is_none() {
             if let Ok((w, h)) = dimensions(&j.path) {
                 size = (w as i64, h as i64);
-                let _ = lib.db().execute("update files set w=?2,h=?3 where id=?1", params![j.file, w, h]);
             }
         }
         if has & HAS_COVER == 0 {
@@ -252,7 +371,7 @@ fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) {
         }
     } else {
         // Without ffmpeg nothing can be made; leave it untried so installing it later works.
-        let (Some(ffmpeg), Some(ffprobe)) = (ffmpeg, ffprobe) else { return };
+        let (Some(ffmpeg), Some(ffprobe)) = (ffmpeg, ffprobe) else { return None };
         if j.dur.is_none() {
             let _ = probe(ffprobe, j, lib);
         }
@@ -269,13 +388,13 @@ fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) {
             }
         }
     }
-    if stopping() {
-        return; // interrupted isn't the same as failed
+    if stopping() || !j.path.is_file() {
+        return None; // interrupted isn't the same as failed
     }
-    let _ = lib.db().execute("update items set media=?2 where id=?1", [j.item, has | TRIED]);
     if j.kind == IMAGE {
         MADE.lock().unwrap_or_else(|e| e.into_inner()).push([j.item, has | TRIED, size.0, size.1]);
     }
+    Some([j.file, j.item, size.0, size.1, has | TRIED])
 }
 
 /// Returns how many items were worked on.
@@ -306,18 +425,24 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<usize, String> {
     }
     // Images first, on half the cores. ffmpeg uses several by itself, so videos go a few at a time.
     let (mut images, mut videos): (Vec<Job>, Vec<Job>) = jobs.drain(..).partition(|j| j.kind == IMAGE);
-    let half = std::thread::available_parallelism().map_or(4, |n| n.get() / 2).max(2);
+    // Images are written down many at a time: each time waits for the disk.
+    let made: Mutex<Vec<Made>> = Mutex::new(Vec::new());
     progress("Making covers and previews", 0, total);
-    for (list, threads) in [(&mut images, half), (&mut videos, 3)] {
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).start_handler(|_| crate::win::background_thread()).build().map_err(|e| e.to_string())?;
-        pool.install(|| {
+    for (list, threads) in [(&mut images, cores() / 2), (&mut videos, 3)] {
+        pool(threads)?.install(|| {
             list.par_iter_mut().for_each(|j| {
                 if stopping() {
                     return;
                 }
                 // A broken picture can make a decoder panic; that only costs this one.
-                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(lib, j, ffmpeg.as_deref(), ffprobe.as_deref()))).is_err() {
-                    let _ = lib.db().execute("update items set media=media|?2 where id=?1", [j.item, TRIED]);
+                let broken = Some([j.file, j.item, 0, 0, j.media | TRIED]);
+                if let Some(m) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(lib, j, ffmpeg.as_deref(), ffprobe.as_deref()))).unwrap_or(broken) {
+                    let mut list = made.lock().unwrap_or_else(|e| e.into_inner());
+                    list.push(m);
+                    if j.kind == VIDEO || list.len() >= 200 {
+                        let list = std::mem::take(&mut *list);
+                        let _ = save_made(lib, list);
+                    }
                 }
                 let n = done.fetch_add(1, Ordering::Relaxed) + 1;
                 if j.kind == VIDEO || n % 25 == 0 {
@@ -326,5 +451,34 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<usize, String> {
             })
         });
     }
+    save_made(lib, made.into_inner().unwrap_or_else(|e| e.into_inner()))?;
     Ok(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_are_not_videos() {
+        for t in [&b"#EXTM3U\nhttp://x"[..], b"\xef\xbb\xbf  #EXTM3U\n\0\0", b"[playlist]\nFile1=x", b"ffconcat version 1.0\nfile x", b"# mpv EDL v0\nx", b"\xff\xfe#\0", b"http://example.com/a"] {
+            assert!(is_text(t));
+        }
+        for v in [&b"\x1a\x45\xdf\xa3\x01"[..], b"\0\0\0\x23ftypisom\0\0", b"RIFF1234AVI LIST8888hdrlavih8\0\0\0", b"OggS\0\x02", b"FLV\x01\x05", b"G@\0\x10\0", b"\0\0\x01\xba", b"\x89PNG\r\n\x1a\n", b""] {
+            assert!(!is_text(v));
+        }
+    }
+
+    /// 60 bytes that say they're a picture of 4 billion pixels.
+    #[test]
+    fn a_giant_picture_is_refused() {
+        let at = std::env::temp_dir().join(format!("hizou-giant-{}.bmp", std::process::id()));
+        let mut b = b"BM".to_vec();
+        b.extend([60u32, 0, 54, 40, 65_000, 65_000].iter().flat_map(|n| n.to_le_bytes()));
+        b.extend([1, 0, 24, 0]);
+        b.resize(60, 0);
+        std::fs::write(&at, b).unwrap();
+        assert!(load(&at).is_err());
+        let _ = std::fs::remove_file(at);
+    }
 }

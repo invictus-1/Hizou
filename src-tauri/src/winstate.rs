@@ -49,7 +49,7 @@ fn load<R: Runtime>(app: &AppHandle<R>) -> WindowState {
         .unwrap_or_default()
 }
 
-/// Writes the remembered state. Called when Hizou closes and when the setting changes.
+/// Writes the remembered state. Called when Hizou closes.
 pub fn save<R: Runtime>(app: &AppHandle<R>) {
     let (Some(path), Some(saved)) = (file(app), app.try_state::<Saved>()) else { return };
     let Ok(state) = saved.0.lock().map(|s| s.clone()) else { return };
@@ -76,8 +76,9 @@ fn on_screen<R: Runtime>(win: &WebviewWindow<R>, (x, y, w, h): (i32, i32, u32, u
 pub fn restore<R: Runtime>(win: &WebviewWindow<R>) {
     let state = load(win.app_handle());
     if let Some(b) = state.bounds.filter(|b| b.2 >= 200 && b.3 >= 150 && on_screen(win, *b)) {
-        let _ = win.set_size(PhysicalSize::new(b.2, b.3));
+        // The place first: moving to a screen with another scale would change the size again.
         let _ = win.set_position(PhysicalPosition::new(b.0, b.1));
+        let _ = win.set_size(PhysicalSize::new(b.2, b.3));
     }
     win.app_handle().manage(Saved(Mutex::new(state)));
 }
@@ -97,15 +98,17 @@ fn is_zoomed<R: Runtime>(win: &Window<R>) -> bool {
 }
 
 /// Follows the window as the user moves, resizes, maximizes or goes fullscreen.
-pub fn track<R: Runtime>(win: &Window<R>) {
+/// Fullscreen for a video only lasts as long as the video.
+pub fn track<R: Runtime>(win: &Window<R>, for_video: bool) {
     let Some(saved) = win.try_state::<Saved>() else { return };
     // Ignore the hidden window at startup and a minimized one.
     if !win.is_visible().unwrap_or(false) || win.is_minimized().unwrap_or(false) {
         return;
     }
     let Ok(mut s) = saved.0.lock() else { return };
-    s.fullscreen = win.is_fullscreen().unwrap_or(false);
-    if s.fullscreen {
+    let full = win.is_fullscreen().unwrap_or(false);
+    s.fullscreen = full && !for_video;
+    if full {
         // Keep what the window was before fullscreen, so leaving it goes back there.
         return;
     }
@@ -141,19 +144,4 @@ pub fn show_main<R: Runtime>(window: WebviewWindow<R>) -> bool {
     let _ = window.show();
     let _ = window.set_focus();
     full
-}
-
-#[tauri::command]
-pub fn window_mode<R: Runtime>(app: AppHandle<R>) -> StartMode {
-    app.try_state::<Saved>().and_then(|s| s.0.lock().ok().map(|s| s.mode)).unwrap_or(StartMode::Last)
-}
-
-#[tauri::command]
-pub fn set_window_mode<R: Runtime>(app: AppHandle<R>, mode: StartMode) {
-    if let Some(s) = app.try_state::<Saved>() {
-        if let Ok(mut s) = s.0.lock() {
-            s.mode = mode;
-        }
-    }
-    save(&app);
 }

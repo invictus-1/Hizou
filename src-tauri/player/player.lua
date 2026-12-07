@@ -66,9 +66,10 @@ end
 local function draw_thumb(t, dur, bar_y)
   local vw, vh, path = num('video-params/dw'), num('video-params/dh'), mp.get_property('path')
   if not (vw and vh and path) or vw <= 0 or vh <= 0 then return drop_thumb() end
-  if thumbs.path ~= path then thumbs.path, thumbs.map, thumbs.asked = path, {}, nil end
   local f = math.min(220 * st.s / vw, 160 * st.s / vh)
   local w, h = math.max(2, math.floor(vw * f)), math.max(2, math.floor(vh * f))
+  -- thumbs.rs keeps the pictures of one file at one size, so older addresses mustn't be used again.
+  if thumbs.path ~= path or thumbs.w ~= w or thumbs.h ~= h then thumbs.path, thumbs.w, thumbs.h, thumbs.map, thumbs.asked = path, w, h, {}, nil end
   local step = math.max(dur / 200, 0.5)
   local key = math.floor(t / step)
   local id = key .. ':' .. w .. 'x' .. h

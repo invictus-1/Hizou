@@ -9,7 +9,7 @@
 use crate::db::{err, Lib, HAS_COVER, IMAGE, VIDEO};
 use crate::import::Progress;
 use crate::library::{file_path, visible, Res};
-use crate::media::{frame, load, stopping, tool};
+use crate::media::{cores, frame, load, pool, stopping, tool};
 use image::imageops::FilterType;
 use image::DynamicImage;
 use rayon::prelude::*;
@@ -133,7 +133,10 @@ fn picture(lib: &Lib, o: &One) -> Option<DynamicImage> {
 
 fn make(lib: &Lib, o: &One, ffmpeg: Option<&Path>) -> Option<Vec<u8>> {
     if o.kind == IMAGE {
-        return Some(picture(lib, o).map(|p| print(&p).to_vec()).unwrap_or_default());
+        return match picture(lib, o) {
+            Some(p) => Some(print(&p).to_vec()),
+            None => o.path.is_file().then(Vec::new), // broken, or on a drive that isn't connected
+        };
     }
     let ffmpeg = ffmpeg?;
     if o.dur <= 0.0 {
@@ -146,7 +149,7 @@ fn make(lib: &Lib, o: &One, ffmpeg: Option<&Path>) -> Option<Vec<u8>> {
         }
         match frame(ffmpeg, &o.path, o.dur * m, 160) {
             Some(f) => out.extend(print(&f)),
-            None => return Some(Vec::new()), // a broken file: not tried again until it changes
+            None => return (o.path.is_file() && !stopping()).then(Vec::new), // a broken file: not tried again until it changes
         }
     }
     Some(out)
@@ -165,10 +168,8 @@ fn make_prints(lib: &Lib, all: &mut [One], progress: Progress) -> Res<()> {
         }
         tx.commit().map_err(err)
     };
-    let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-    for (kind, threads) in [(IMAGE, (cores * 3 / 4).max(2)), (VIDEO, (cores / 4).clamp(2, 6))] {
-        let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).start_handler(|_| crate::win::background_thread()).build().map_err(|e| e.to_string())?;
-        pool.install(|| {
+    for (kind, threads) in [(IMAGE, cores() * 3 / 4), (VIDEO, (cores() / 4).min(6))] {
+        pool(threads)?.install(|| {
             all.par_iter_mut().filter(|o| o.kind == kind && o.stamp != 0).for_each(|o| {
                 if stopping() {
                     return;
@@ -302,8 +303,9 @@ pub fn find(lib: &Lib, progress: Progress) -> Res<usize> {
     }
     drop(first);
     all.retain(|o| !copies.contains(&o.item));
-    found.extend(check(lib, &all, candidates(&all, IMAGE), progress));
-    found.extend(candidates(&all, VIDEO).into_iter().map(|(a, b)| (all[a as usize].item, all[b as usize].item, false)));
+    let pool = pool(cores())?;
+    found.extend(pool.install(|| check(lib, &all, candidates(&all, IMAGE), progress)));
+    found.extend(pool.install(|| candidates(&all, VIDEO)).into_iter().map(|(a, b)| (all[a as usize].item, all[b as usize].item, false)));
     if stopping() {
         return Err("Stopped. What's been looked at is kept, so it carries on from here.".into());
     }
@@ -324,7 +326,7 @@ pub fn find(lib: &Lib, progress: Progress) -> Res<usize> {
 #[tauri::command(async)]
 pub fn duplicates(lib: State<Lib>) -> Res<serde_json::Value> {
     // The + keeps SQLite from trying every item with every other one.
-    let see = visible(&lib);
+    let see = visible(crate::library::open(&lib));
     let at = lib.meta("dupes_at").and_then(|v| v.parse::<i64>().ok());
     let db = lib.db();
     let pairs = crate::library::list(
@@ -353,6 +355,23 @@ pub fn not_duplicates(lib: State<Lib>, items: Vec<i64>) -> Res<()> {
 pub struct Group {
     keep: i64,
     drop: Vec<i64>,
+}
+
+/// Could `a` and `b` be one file? A network drive can be reached by several names, and only Windows'
+/// own locks tell: while one name is held, the other can't be opened.
+fn maybe_same(a: &Path, b: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    let network = |p: &Path| p.to_string_lossy().starts_with(r"\\?\UNC\");
+    if a == b {
+        return true;
+    }
+    if !network(a) && !network(b) {
+        return false;
+    }
+    match std::fs::OpenOptions::new().read(true).share_mode(0).open(a) {
+        Ok(_held) => std::fs::File::open(b).is_err(),
+        Err(_) => true,
+    }
 }
 
 fn identical(a: &Path, b: &Path) -> std::io::Result<bool> {
@@ -406,7 +425,7 @@ fn keep(lib: &Lib, owner: isize, groups: &[Group], exact: bool) -> Res<crate::fi
         };
         for f in g.drop.iter().filter(|f| **f != g.keep) {
             let path = file_path(lib, *f)?.1;
-            let other = std::fs::canonicalize(&path).is_ok_and(|p| p != real);
+            let other = std::fs::canonicalize(&path).is_ok_and(|p| !maybe_same(&real, &p));
             if other && (!exact || identical(&kept, &path).unwrap_or(false)) {
                 go.push((*f, g.keep));
             } else {

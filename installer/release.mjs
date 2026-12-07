@@ -1,7 +1,8 @@
 // Publishes a release, which is where Hizou looks for updates.
-//   npm run release -- 0.3.0 "What changed"
+//   npm run release -- 0.3.0 "What changed" (or a file with the notes)
 // Sets the version, builds and signs the setup, then commits, pushes and creates the GitHub release.
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
@@ -39,4 +40,9 @@ run(process.execPath, 'node_modules/@tauri-apps/cli/tauri.js', 'signer', 'sign',
 run('git', 'commit', '-am', `Hizou ${version}`);
 run('git', 'tag', `v${version}`);
 run('git', 'push', 'origin', 'main', `v${version}`);
-run('gh', 'release', 'create', `v${version}`, setup, `${setup}.sig`, '--title', `Hizou ${version}`, '--notes', notes);
+// A draft first: it only goes public once what GitHub has is the same as what was built here.
+const args = existsSync(notes) ? ['--notes-file', notes] : ['--notes', notes];
+run('gh', 'release', 'create', `v${version}`, setup, `${setup}.sig`, '--draft', '--title', `Hizou ${version}`, ...args);
+const sent = JSON.parse(ask('gh', 'release', 'view', `v${version}`, '--json', 'assets')).assets.find((a) => a.name === `Hizou-Setup-${version}.exe`);
+if (sent?.digest !== 'sha256:' + createHash('sha256').update(readFileSync(setup)).digest('hex')) stop('GitHub has a different file. The release is still a draft.');
+run('gh', 'release', 'edit', `v${version}`, '--draft=false', '--latest');

@@ -24,7 +24,8 @@ const stars = (n, seed, h) => { const r = dice(seed); return each(n, () => `<cir
 const ridge = (seed, base, tall, step, fill) => { const r = dice(seed); let d = `M0 ${H}V${base}`; for (let x = 0; x <= W; x += step) d += `Q${x + step / 2} ${(base - r() * tall).toFixed(0)} ${x + step} ${(base - r() * tall * 0.35).toFixed(0)}`; return `<path d="${d}V${H}z" fill="${fill}"/>`; };
 
 /* ---------- Storehouse ---------- */
-const JADE = '#3fd6b0', PINE = '#1f7f6c', CREAM = '#e9e4d0', SLATE = '#5c7a80', DEEP = '#2f4d54', BRASS = '#c9a86a', INK = '#0a1012';
+// The plain themes put their own colours on the shelves (src/styles/themes.css).
+const JADE = 'var(--shelf-a, #3fd6b0)', PINE = 'var(--shelf-b, #1f7f6c)', CREAM = '#e9e4d0', SLATE = 'var(--shelf-c, #5c7a80)', DEEP = 'var(--shelf-d, #2f4d54)', BRASS = '#c9a86a', INK = '#0a1012';
 // Each is drawn standing on y = 0.
 const tape = (a, b) => `<rect x="-23" y="-30" width="46" height="30" rx="4" fill="${a}"/><rect x="-16" y="-23" width="32" height="13" rx="6.5" fill="${INK}"/><circle cx="-9" cy="-16.5" r="3.5" fill="${b}"/><circle cx="9" cy="-16.5" r="3.5" fill="${b}"/>`;
 const picture = (a, b) => `<rect x="-21" y="-46" width="42" height="46" rx="2" fill="${a}"/><rect x="-16" y="-41" width="32" height="36" fill="${INK}"/><path d="M-16-5v-9l10-11 9 10 5-5 8 8v7z" fill="${b}"/><circle cx="7" cy="-32" r="3.5" fill="${CREAM}"/>`;
@@ -238,7 +239,7 @@ function moon() {
   const pine = (s) => `<path d="M-4 0Q6-50-8-92" fill="none" stroke="#0a0e22" stroke-width="10"/>${[[-30, -60, 44], [26, -76, 42], [-14, -104, 48], [14, -38, 30]].map(([x, yy, w]) => `<ellipse cx="${x}" cy="${yy}" rx="${w}" ry="13" fill="${s}"/>`).join('')}`;
   return svg(`<defs>${fade('ws-sky', [[0, '#0a0f2b'], [0.6, '#252b63'], [1, '#5b5591']])}${ball('ws-moon', [[0, '#fff0c9', 0.6], [0.6, '#ffe2a6', 0.16], [1, '#ffe2a6', 0]])}${ball('ws-lamp', [[0, '#ffb861', 0.45], [1, '#ff9d3c', 0]])}</defs><rect width="${W}" height="${H}" fill="url(#ws-sky)"/>${stars(150, 37, 300)}
     <circle cx="800" cy="196" r="320" fill="url(#ws-moon)"/><circle cx="800" cy="196" r="172" fill="#fbe9bd"/>${[[720, 130, 26], [870, 110, 16], [900, 230, 34], [690, 240, 18], [780, 280, 22]].map(([x, yy, q]) => `<circle cx="${x}" cy="${yy}" r="${q}" fill="#ecd29a" opacity=".7"/>`).join('')}`)
-    + `<div class="ws-strip drift">${each(2, () => svg(each(5, (i) => at(40 + i * 320, 60 + (i * 97) % 190, cloud('#8d8bc4', 0.35), 0.6 + (i % 3) * 0.15)), '', `0 0 ${W} ${H}`, 'none'))}</div>`
+    + `<div class="ws-strip drift">${each(2, () => svg(each(5, (i) => at(40 + i * 305, 60 + (i * 97) % 190, cloud('#8d8bc4', 0.35), 0.6 + (i % 3) * 0.15)), '', `0 0 ${W} ${H}`, 'none'))}</div>`
     + svg(`${ridge(41, 350, 110, 220, '#1b2150')}<path d="M560 400L640 322H960L1040 400z" fill="#3a3f6e"/>${each(5, (k) => each(13 - k, (i) => `<rect x="${(648 - k * 18 + i * (304 + k * 36) / (13 - k)).toFixed(0)}" y="${326 + k * 15}" width="${((304 + k * 36) / (13 - k) - 4).toFixed(0)}" height="11" rx="3" fill="#4a5086"/>`))}${at(800, 326, floors, 0.8)}
       ${each(8, (i) => at(i < 4 ? 50 + i * 140 : 1130 + (i - 4) * 140, 384, pine(i % 2 ? '#0f1634' : '#141d40'), 0.9 + r() * 0.6))}<rect y="380" width="${W}" height="30" fill="#0b1026"/><path d="M0 300Q290 356 566 306M1034 306Q1310 356 ${W} 300" fill="none" stroke="#141a38" stroke-width="3"/>
       ${each(16, (i) => { const k = i % 8, t = (k + 0.5) / 8, yy = 300 + Math.sin(Math.PI * t) * 27; return at(Math.round(i < 8 ? t * 566 : 1034 + t * 566), Math.round(yy + 38), wk(k * 45 + (i < 8 ? 0 : 6), lantern, 'wk-lamp')); })}`)

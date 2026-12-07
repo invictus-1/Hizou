@@ -165,7 +165,26 @@ impl Mpv {
 
     pub fn initialize(&self) -> Result<(), String> {
         let rc = unsafe { (self.api.initialize)(self.h) };
-        if rc < 0 { Err(self.err(rc)) } else { Ok(()) }
+        if rc < 0 {
+            return Err(self.err(rc));
+        }
+        self.stay_offline();
+        Ok(())
+    }
+
+    /// A "video" can really be a list of web addresses, and opening it would contact them. FFmpeg
+    /// may only read files, and the formats that fetch other files (web streams) are left out.
+    fn stay_offline(&self) {
+        const FILES: &str = "file,fd,data,crypto";
+        self.set_prop("stream-lavf-o", &format!("protocol_whitelist=%{}%{FILES}", FILES.len()));
+        let mut o = format!("protocol_whitelist=%{}%{FILES}", FILES.len());
+        let all = self.get_prop("demuxer-lavf-list").unwrap_or_default();
+        let ok: Vec<&str> = all.split(',').filter(|f| !matches!(*f, "" | "hls" | "applehttp" | "dash" | "concat" | "imf" | "sdp" | "rtsp" | "rtp" | "sap")).collect();
+        if !ok.is_empty() {
+            let ok = ok.join(",");
+            o += &format!(",format_whitelist=%{}%{ok}", ok.len());
+        }
+        self.set_prop("demuxer-lavf-o", &o);
     }
 
     pub fn set_prop(&self, name: &str, value: &str) {
@@ -206,22 +225,6 @@ impl Mpv {
     /// `screenshot-raw video bgra`: the current (filtered) video frame, no subtitles or OSD.
     pub fn screenshot_bgra(&self) -> Option<Frame> {
         self.screenshot_raw("bgra", 4)
-    }
-
-    /// The same frame for the clipboard, as 8-bit BGRA without dither noise. mpv's own 8-bit
-    /// output is dithered, which is right for a screen but leaves a flat colour speckled by
-    /// one level once it is pasted into an editor. So this asks for 16 bits per channel (what
-    /// the S screenshot saves) and rounds each value to the nearest 8-bit one.
-    pub fn screenshot_exact(&self) -> Option<Frame> {
-        let Some(f) = self.screenshot_raw("rgba64", 8) else {
-            return self.screenshot_bgra();
-        };
-        let mut out = Vec::with_capacity(f.data.len() / 2);
-        for px in f.data.chunks_exact(8) {
-            let to8 = |i: usize| ((u16::from_ne_bytes([px[i], px[i + 1]]) as u32 * 255 + 32767) / 65535) as u8;
-            out.extend_from_slice(&[to8(4), to8(2), to8(0), 255]);
-        }
-        Some(Frame { w: f.w, h: f.h, data: out })
     }
 
     fn screenshot_raw(&self, format: &str, bytes_per_px: usize) -> Option<Frame> {

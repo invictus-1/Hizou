@@ -253,12 +253,23 @@ fn load_runtime(dir: &Path) -> Result<Environment, String> {
 
 /// `Hizou.exe --tagger <models folder> <runtime folder>`. Ends when its input does.
 pub fn worker(models: &Path, runtime: &Path) -> Result<(), String> {
+    let (jobs, waiting) = sync_channel::<Job>(crate::tagger::AHEAD);
+    // First, so closing Hizou is noticed while the models load too.
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Some(job) = line.ok().and_then(|l| serde_json::from_str(&l).ok()) else { break };
+            if jobs.send(job).is_err() {
+                break;
+            }
+        }
+        // Hizou closed or is done: stop right away, so an update isn't kept waiting.
+        std::process::exit(0);
+    });
     let env = load_runtime(runtime)?;
     let mut models = Models::open(&env, models)?;
     say(&serde_json::json!({ "ready": true }));
     let ffmpeg = media::tool("ffmpeg");
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get() / 2).clamp(2, 10);
-    let (jobs, waiting) = sync_channel::<Job>(crate::tagger::AHEAD);
     let (seen, looks) = sync_channel(GATHER);
     let waiting = Arc::new(Mutex::new(waiting));
     for _ in 0..threads {
@@ -273,16 +284,6 @@ pub fn worker(models: &Path, runtime: &Path) -> Result<(), String> {
         });
     }
     drop(seen);
-    std::thread::spawn(move || {
-        for line in std::io::stdin().lock().lines() {
-            let Some(job) = line.ok().and_then(|l| serde_json::from_str(&l).ok()) else { break };
-            if jobs.send(job).is_err() {
-                break;
-            }
-        }
-        // Hizou closed or is done: stop right away, so an update isn't kept waiting.
-        std::process::exit(0);
-    });
     while let Ok(first) = looks.recv() {
         let mut batch = Vec::new();
         let mut next = Some(first);

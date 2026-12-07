@@ -91,6 +91,8 @@ fn configure(m: &Mpv, stage: isize, script: &Path, data: &Path) {
         ("load-scripts", "no"),
         ("osc", "no"),
         ("ytdl", "no"),
+        // A video that says it needs other files too doesn't get them.
+        ("access-references", "no"),
         ("terminal", "no"),
         ("load-stats-overlay", "no"),
         ("load-console", "no"),
@@ -153,6 +155,16 @@ impl Player {
         self.now.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Fullscreen only because of the video.
+    pub fn made_fullscreen(&self) -> bool {
+        self.now().made_fullscreen
+    }
+
+    /// Picture and sound stop right now. `close` does the rest.
+    pub fn hush(&self) {
+        let _ = self.mpv.command(&["stop"]);
+    }
+
     /// Is a video open?
     pub fn playing(&self) -> bool {
         self.now().file != 0
@@ -182,6 +194,9 @@ impl Player {
         let (item, path) = library::file_path(&lib, file)?;
         if !path.is_file() {
             return Err(format!("This file isn't there any more: {}", path.display()));
+        }
+        if !crate::media::genuine(&path) {
+            return Err(format!("Hizou can't play this. It can't be opened, or isn't really a video: {}", path.display()));
         }
         let (resume, dur): (f64, f64) = lib
             .db()
@@ -259,6 +274,7 @@ impl Player {
             std::mem::take(&mut n.made_fullscreen)
         };
         let _ = self.mpv.command(&["stop"]);
+        let _ = self.thumbs.send(thumbs::Req::none());
         let (p, a) = (self.clone(), app.clone());
         let _ = app.run_on_main_thread(move || {
             win::enable_interface(p.parent, p.stage, true);
@@ -292,21 +308,28 @@ impl Player {
 
     fn step(self: &Arc<Self>, app: &AppHandle, by: isize) {
         self.leave(app);
-        {
-            let mut n = self.now();
-            match n.at.checked_add_signed(by).filter(|i| *i < n.queue.len()) {
-                Some(i) => n.at = i,
-                None => {
-                    // Already at the end of the queue: carry on with the same video.
-                    n.item = app.state::<Lib>().db().query_row("select item_id from files where id=?1", [n.file], |r| r.get(0)).unwrap_or(0);
-                    return;
+        let (from, file) = {
+            let n = self.now();
+            (n.at, n.file)
+        };
+        // Past files that are gone, but not for ever: a drive may be off.
+        for _ in 0..50 {
+            {
+                let mut n = self.now();
+                match n.at.checked_add_signed(by).filter(|i| *i < n.queue.len()) {
+                    Some(i) => n.at = i,
+                    None => break,
                 }
             }
+            if self.load(app, None).is_ok() {
+                return;
+            }
         }
-        if let Err(e) = self.load(app, None) {
-            let _ = app.emit("notice", e);
-            self.close(app);
-        }
+        // Nothing more that way: carry on with the same video.
+        let item = app.state::<Lib>().db().query_row("select item_id from files where id=?1", [file], |r| r.get(0)).unwrap_or(0);
+        let mut n = self.now();
+        n.at = from;
+        n.item = item;
     }
 
     fn tick(&self, app: &AppHandle, elapsed: f64, last_save: &mut Instant) {

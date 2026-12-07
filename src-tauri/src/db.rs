@@ -6,7 +6,7 @@
 //!
 //! Nothing here is ever deleted because a file went away: the file is marked missing.
 
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard};
@@ -29,6 +29,8 @@ pub struct Lib {
     pub dir: PathBuf,
     /// Private folders are left out of everything while this is false.
     pub unlocked: AtomicBool,
+    /// There is a PIN. Kept here too, so hiding never waits for the database.
+    pub has_pin: AtomicBool,
     /// A scan, import or media run is going.
     pub busy: AtomicBool,
     /// Held while folders are looked through, and while files are moved or deleted.
@@ -118,21 +120,28 @@ impl Lib {
             )
             .map_err(err)?;
         }
-        // What the tagger found (tags.rs) and what looks alike (dupes.rs).
-        db.execute("attach ?1 as auto", [dir.join("auto.db").to_string_lossy()]).map_err(err)?;
-        db.execute_batch(
-            "pragma auto.journal_mode=wal; pragma auto.synchronous=normal;
-             create table if not exists auto.words(id integer primary key, name text not null unique collate nocase, kind integer not null);
-             create table if not exists auto.found(item_id integer primary key, real integer, tags blob not null);
-             create table if not exists auto.redo(item_id integer primary key);
-             create table if not exists auto.prints(item_id integer primary key, stamp integer not null, print blob not null);
-             create table if not exists auto.alike(a integer not null, b integer not null, near integer not null, primary key(a, b)) without rowid;",
-        )
-        .map_err(err)?;
-        let lib = Lib { dir: dir.to_path_buf(), unlocked: AtomicBool::new(false), busy: AtomicBool::new(false), files: Mutex::new(()), db: Mutex::new(db) };
-        let locked = lib.meta("pin").is_some();
-        lib.unlocked.store(!locked, std::sync::atomic::Ordering::Relaxed);
-        Ok(lib)
+        if let Err(e) = attach_auto(&db, dir) {
+            if !damaged(&e) {
+                return Err(e);
+            }
+            // It can all be made again, so a damaged one only costs time.
+            let _ = db.execute("detach auto", []);
+            set_aside(&dir.join("auto.db"))?;
+            attach_auto(&db, dir)?;
+        }
+        // Not knowing whether there's a PIN mustn't pass for not having one.
+        let pin: Option<String> = db.query_row("select value from meta where key='pin'", [], |r| r.get(0)).optional().map_err(err)?;
+        let locked = pin.is_some();
+        Ok(Lib { dir: dir.to_path_buf(), unlocked: AtomicBool::new(!locked), has_pin: AtomicBool::new(locked), busy: AtomicBool::new(false), files: Mutex::new(()), db: Mutex::new(db) })
+    }
+
+    /// `open`, after putting back the newest backup. The damaged library is kept beside it.
+    pub fn restore(dir: &Path) -> Result<Lib, String> {
+        let newest = newest_backup(dir).ok_or("There is no backup.")?;
+        let file = dir.join("library.db");
+        set_aside(&file)?;
+        std::fs::copy(newest, file).map_err(|e| e.to_string())?;
+        Lib::open(dir)
     }
 
     /// A poisoned lock only means another thread panicked; SQLite itself rolled back.
@@ -158,22 +167,17 @@ impl Lib {
         .map_err(err)
     }
 
-    /// Keeps one backup a day and the newest fourteen.
-    pub fn daily_backup(&self) -> Result<(), String> {
-        let name = format!("library-{}.db", chrono::Local::now().format("%Y-%m-%d"));
-        let to = self.dir.join("backups").join(name);
+    /// Keeps one backup a day: the newest fourteen, and the last one of each month for a year. Has its
+    /// own connection, so nothing waits for it.
+    pub fn daily_backup(dir: &Path) -> Result<(), String> {
+        let to = dir.join("backups").join(format!("library-{}.db", chrono::Local::now().format("%Y-%m-%d")));
         if to.exists() {
             return Ok(());
         }
-        self.backup_to(&to)?;
-        let mut old: Vec<PathBuf> = std::fs::read_dir(self.dir.join("backups"))
-            .map_err(|e| e.to_string())?
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("library-")) && p.extension().is_some_and(|x| x == "db"))
-            .collect();
-        old.sort();
-        for p in old.iter().rev().skip(14) {
+        let db = Connection::open(dir.join("library.db")).map_err(err)?;
+        db.execute_batch("pragma busy_timeout=5000;").map_err(err)?;
+        copy_db(&db, &to)?;
+        for p in surplus(&backups(dir)) {
             let _ = std::fs::remove_file(p);
         }
         Ok(())
@@ -183,6 +187,74 @@ impl Lib {
     pub fn backup_to(&self, to: &Path) -> Result<(), String> {
         copy_db(&self.db(), to)
     }
+}
+
+/// What the tagger found (tags.rs) and what looks alike (dupes.rs).
+fn attach_auto(db: &Connection, dir: &Path) -> Result<(), String> {
+    db.execute("attach ?1 as auto", [dir.join("auto.db").to_string_lossy()]).map_err(err)?;
+    db.execute_batch(
+        "pragma auto.journal_mode=wal; pragma auto.synchronous=normal;
+         create table if not exists auto.words(id integer primary key, name text not null unique collate nocase, kind integer not null);
+         create table if not exists auto.found(item_id integer primary key, real integer, tags blob not null);
+         create table if not exists auto.redo(item_id integer primary key);
+         create table if not exists auto.prints(item_id integer primary key, stamp integer not null, print blob not null);
+         create table if not exists auto.alike(a integer not null, b integer not null, near integer not null, primary key(a, b)) without rowid;",
+    )
+    .map_err(err)?;
+    // After going back to an older library.db, new items get numbers that were used before.
+    for t in ["found", "redo", "prints"] {
+        db.execute(&format!("delete from auto.{t} where item_id>(select coalesce(max(id),0) from items)"), []).map_err(err)?;
+    }
+    Ok(())
+}
+
+fn surplus(all: &[PathBuf]) -> Vec<&PathBuf> {
+    let month = |p: &PathBuf| p.file_name().unwrap_or_default().to_string_lossy().chars().take("library-2026-12".len()).collect::<String>();
+    let mut months: Vec<String> = Vec::new();
+    let mut out = Vec::new();
+    for (n, p) in all.iter().rev().enumerate() {
+        let last = months.last() != Some(&month(p));
+        if last {
+            months.push(month(p));
+        }
+        if n >= 14 && !(last && months.len() <= 13) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+pub fn damaged(e: &str) -> bool {
+    e.contains("malformed") || e.contains("not a database")
+}
+
+pub fn newest_backup(dir: &Path) -> Option<PathBuf> {
+    backups(dir).pop()
+}
+
+/// The daily ones, oldest first.
+fn backups(dir: &Path) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = std::fs::read_dir(dir.join("backups"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("library-")) && p.extension().is_some_and(|x| x == "db"))
+        .collect();
+    all.sort();
+    all
+}
+
+/// Renames a database and its helper files out of the way.
+fn set_aside(file: &Path) -> Result<(), String> {
+    let stamp = chrono::Local::now().format("%Y-%m-%d %H%M%S");
+    for end in ["-wal", "-shm", ""] {
+        let from = PathBuf::from(format!("{}{end}", file.display()));
+        if from.exists() {
+            std::fs::rename(&from, format!("{} damaged {stamp}{end}", file.display())).map_err(|e| format!("Couldn't move {}: {e}", from.display()))?;
+        }
+    }
+    Ok(())
 }
 
 /// A compact, consistent copy of a database, even while something else is writing to it.
@@ -199,6 +271,9 @@ pub fn copy_db(db: &Connection, to: &Path) -> Result<(), String> {
 pub fn open_readonly(path: &Path) -> Result<Connection, String> {
     let idle = !PathBuf::from(format!("{}-wal", path.display())).metadata().is_ok_and(|m| m.len() > 0);
     let mut uri = String::from("file:/");
+    if path.to_string_lossy().starts_with(r"\\") {
+        uri.push('/'); // a network path has two more of its own
+    }
     for b in path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/").bytes() {
         if b.is_ascii_alphanumeric() || b"/:-_.~".contains(&b) {
             uri.push(b as char);
@@ -253,6 +328,30 @@ mod tests {
         let n: i64 = open_readonly(&file).unwrap().query_row("select a from t", [], |r| r.get(0)).unwrap();
         assert_eq!((n, std::fs::read_dir(&dir).unwrap().count()), (7, 1));
         let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn a_damaged_library_comes_back_from_its_backup() {
+        let dir = std::env::temp_dir().join(format!("hizou-restore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let lib = Lib::open(&dir).unwrap();
+        lib.set_meta("mine", Some("yes")).unwrap();
+        Lib::daily_backup(&dir).unwrap();
+        drop(lib);
+        for f in ["library.db", "auto.db"] {
+            std::fs::write(dir.join(f), vec![7u8; 9000]).unwrap();
+        }
+        assert!(Lib::open(&dir).is_err_and(|e| damaged(&e)));
+        let lib = Lib::restore(&dir).unwrap();
+        assert_eq!(lib.meta("mine").as_deref(), Some("yes"));
+        drop(lib);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn backups_go_back_a_year() {
+        let all: Vec<PathBuf> = (1..=12).flat_map(|m| (1..=28).map(move |d| PathBuf::from(format!("library-2026-{m:02}-{d:02}.db")))).collect();
+        let gone = surplus(&all);
+        assert_eq!(all.len() - gone.len(), 14 + 11);
+        assert!(!gone.contains(&&PathBuf::from("library-2026-03-28.db")) && gone.contains(&&PathBuf::from("library-2026-03-27.db")));
     }
     #[test]
     fn within_needs_a_whole_folder_name() {

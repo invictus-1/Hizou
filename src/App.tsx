@@ -4,7 +4,7 @@ import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Browse, type Acts } from './Browse';
-import { entries, inPageOrder, loadLibrary, newCovers, loadTags, label, many, NO_FILTER, patch, retag, tagsOf, SORTS, viewKey, type Filter, type Folder, type Library, type Row, type Sort, type Rule, type Smart, type SortKey, type View } from './model';
+import { entries, inPageOrder, same, type Entry, loadLibrary, newCovers, loadTags, label, many, NO_FILTER, patch, retag, tagsOf, SORTS, viewKey, type Filter, type Folder, type Library, type Row, type Sort, type Rule, type Smart, type SortKey, type View } from './model';
 import { Compare, Delete, MoveTo } from './Files';
 import { Duplicates } from './Duplicates';
 import { Gate, Home } from './Home';
@@ -16,6 +16,8 @@ import { Search, TagBox, TagsPage, taggerText, type TaggerNow } from './Tags';
 import { Button, cx, Dialog, Icon, IconButton, Menu, Pick, useSaved, type IconName, type MenuItem } from './ui';
 
 type Job = { what: string; done: number; total: number } | null;
+/** Images used to show their details first and videos to play. Now both show details, and a choice made for images stays. */
+const firstTaps: Taps = { image: /"image":"open"/.test(localStorage.getItem('hizou.taps') ?? '') ? 'open' : 'details', video: 'details' };
 const NAV: Array<[View['t'], IconName, string]> = [['videos', 'film', 'Videos'], ['images', 'image', 'Images'], ['continue', 'resume', 'Continue watching'], ['recent', 'history', 'Recently played'], ['favorites', 'heart', 'Favorites'], ['tags', 'tag', 'Tags']];
 
 function Tree({ f, depth, view, go, openIds, toggle }: { f: Folder; depth: number; view: View; go: (v: View) => void; openIds: Set<number>; toggle: (id: number) => void }) {
@@ -61,13 +63,13 @@ export default function App() {
   const [search, setSearch] = useState('');
   const [focus, setFocus] = useState(-1);
   const [detail, setDetail] = useState<number | null>(null);
-  const [menu, setMenu] = useState<{ i: number; x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ e: Entry; x: number; y: number } | null>(null);
   const [viewer, setViewer] = useState<{ rows: Row[]; start: number; show?: boolean } | null>(null);
   const [saving, setSaving] = useState<{ id?: number; name: string; rule: Rule } | null>(null);
   /** The menu for right-clicking anywhere that isn't a file, or the list of worlds. */
   const [places, setPlaces] = useState<{ x: number; y: number; worlds?: boolean } | null>(null);
   const [smartMenu, setSmartMenu] = useState<{ s: Smart; x: number; y: number } | null>(null);
-  const [taps, setTaps] = useSaved<Taps>('taps', { image: 'details', video: 'open' });
+  const [taps, setTaps] = useSaved<Taps>('clicks', firstTaps);
   const [compare, setCompare] = useState<number[]>([]);
   const [moving, setMoving] = useState<Row[]>([]);
   const [deleting, setDeleting] = useState<Row[]>([]);
@@ -79,11 +81,13 @@ export default function App() {
 
   const say = useCallback((t: unknown) => { setToast(String(t)); clearTimeout(timer.current); timer.current = window.setTimeout(() => setToast(''), 5000); }, []);
   // Tags follow a moment after the files, so a big library is on screen right away.
-  const tagged = useRef(0);
-  const freshTags = useCallback(() => { tagged.current = Date.now(); return loadTags().then((t) => setLib((l) => l && { ...l, ...t }), say); }, []);
+  // `era` counts the times F9 was pressed: what was asked for before that isn't shown after it.
+  const tagged = useRef(0), era = useRef(0);
+  const freshTags = useCallback(() => { tagged.current = Date.now(); const now = era.current; return loadTags().then((t) => setLib((l) => l && now === era.current ? { ...l, ...t } : l), say); }, []);
   const reload = useCallback(async () => {
     try {
-      const l = await loadLibrary();
+      const now = era.current, l = await loadLibrary();
+      if (now !== era.current) return;
       setLib((old) => (old && old.locked === l.locked ? { ...l, tags: old.tags, tagById: old.tagById, at: old.at, ids: old.ids, edits: old.edits } : l));
       freshTags();
     } catch (e) { say(e); }
@@ -114,13 +118,23 @@ export default function App() {
     setGate(''); travelling.current = false;
   };
 
+  /** Hizou was started with --settings, as the Seikatsu hub does, or was open already and got told. */
+  const askedForSettings = async () => {
+    if (!(await invoke<boolean>('wants_settings'))) return;
+    setViewer(null); setCompare([]); setPlaces(null); setMenu(null); setDetail(null); setPicked(new Set()); setFocus(-1); setSearch('');
+    setHome(false); setView({ t: 'settings' });
+  };
+
   /** Checks the folders, then fills in covers and previews. */
   const scan = useCallback(async (loud: boolean) => {
     try {
-      const s = await invoke<{ added: number; moved: number; missing: number; back: number; changed: number; offline: string[] }>('scan');
+      const s = await invoke<{ added: number; moved: number; missing: number; back: number; changed: number; offline: string[]; remap: boolean }>('scan');
       const news = [s.added && `${many(s.added, 'new file')}`, s.moved && `${s.moved} moved`, s.back && `${s.back} back`, s.missing && `${s.missing} missing`, s.offline.length && `${many(s.offline.length, 'folder')} not connected`].filter(Boolean).join(', ');
       if (news || loud) say(news ? `Library checked: ${news}.` : 'Library checked. Nothing has changed.');
       if (loud || s.added || s.moved || s.missing || s.back || s.changed) await reload();
+      // A drive that was slow to answer when Hizou started. Its pictures show once the page has loaded again.
+      if (s.remap && !busyNow.current) { if (news) sessionStorage.setItem('hizou.note', `Library checked: ${news}.`); return await invoke('remap'); }
+      if (s.remap) say('A drive is connected now. Open Hizou again to see its images full size.');
       if (await invoke<number>('make_media')) await reload();
     } catch (e) { say(e); }
   }, []);
@@ -136,7 +150,8 @@ export default function App() {
       // Closing: the gate falls shut first, unless there's nobody to see it. Hizou closes by itself if this hangs.
       listen('closing', async () => { if (!still() && localStorage.getItem('hizou.home') !== 'false' && !document.hidden && !document.querySelector('.wg')) await shutGate(); invoke('close_now'); }),
       listen<string>('notice', (e) => say(e.payload)),
-      listen('locked', () => { setViewer(null); setSaving(null); setSmartMenu(null); setPlaces(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setCompare([]); setMoving([]); setDeleting([]); setPast([]); setView({ t: 'videos' }); setHome(localStorage.getItem('hizou.home') !== 'false'); reload(); }),
+      listen('settings', () => askedForSettings()),
+      listen('locked', () => { era.current++; setLib((l) => (l?.hasPin ? null : l)); setViewer(null); setSaving(null); setSmartMenu(null); setPlaces(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setCompare([]); setMoving([]); setDeleting([]); setPast([]); setView({ t: 'videos' }); setHome(localStorage.getItem('hizou.home') !== 'false'); reload(); }),
     ];
     invoke<Update>('update_status').then(setUpdate, say);
     (async () => {
@@ -152,9 +167,11 @@ export default function App() {
       try {
         const none = await invoke<boolean>('is_empty');
         setEmpty(none);
-        if (!none) { await reload(); sessionStorage.setItem('hizou.in', '1'); }
+        if (!none) { await reload(); sessionStorage.setItem('hizou.in', '1'); await askedForSettings(); }
         await Promise.all([shut, new Promise(requestAnimationFrame)]);
         if (first) { setGate('open'); await wait(still() ? 50 : 1300); } else { await invoke('show_main'); invoke('warm_player').catch(say); }
+        const note = sessionStorage.getItem('hizou.note');
+        if (note) { sessionStorage.removeItem('hizou.note'); say(note); }
         if (!none) scan(false);
       } finally { setGate(''); }
     })().catch(say);
@@ -181,8 +198,17 @@ export default function App() {
   const browsing = !['stats', 'settings', 'tags', 'duplicates'].includes(view.t);
   const list = useMemo(() => (lib && browsing ? entries(lib, view, sort, filter, typed, deep) : []), [lib, view, sort, filter, typed, deep]);
   const byId = useMemo(() => new Map(lib?.rows.map((r) => [r.id, r])), [lib]);
+  // The file you're on stays the one you're on when the list changes around it: keys like Delete go by this.
+  const before = useRef(list);
+  useLayoutEffect(() => {
+    const was = before.current[focus];
+    before.current = list;
+    if (was && !(list[focus] && same(was, list[focus]))) setFocus(list.findIndex((e) => same(was, e)));
+  }, [list]);
 
-
+  /** Loading the page again now would close something. */
+  const busyNow = useRef(false);
+  busyNow.current = !home && (!!viewer || !!detail || !!search || !!menu || compare.length > 0 || picked.size > 0 || moving.length > 0 || deleting.length > 0 || view.t !== 'videos');
   const compared = compare.flatMap((id) => byId.get(id) ?? []).filter((r) => !r.missing);
   const openRow = (r: Row, from?: number) => {
     if (!lib) return;
@@ -222,13 +248,15 @@ export default function App() {
       const r = list[i]?.row, last = tapped.current, now = performance.now();
       // Details opening can move things, so a double-click opens what its first click was on.
       if (now - last.at < 450 && Math.abs(x - last.x) < 6 && Math.abs(y - last.y) < 6) { const was = byId.get(last.id); last.at = 0; if (was) openRow(was); return; }
-      if (!r || taps[r.video ? 'video' : 'image'] === 'open') return acts.open(i);
-      tapped.current = { at: now, x, y, id: r.id };
+      const open = !r || taps[r.video ? 'video' : 'image'] === 'open';
+      // Opened at once: the second half of a double-click mustn't land on whatever is there now.
+      tapped.current = { at: now, x, y, id: open ? -1 : r.id };
+      if (open) return acts.open(i);
       setFocus(i); setDetail(r.id);
     },
     drag: (i) => { const r = list[i]?.row; if (r) invoke('drag_out', { files: (picked.has(r.id) ? chosen() : [r]).map((x) => x.id) }).catch(say); },
     info: (i) => { const r = list[i]?.row; if (r) { setFocus(i); setDetail(detail === r.id ? null : r.id); } },
-    menu: (i, x, y) => { setFocus(i); setMenu({ i, x, y }); },
+    menu: (i, x, y) => { setFocus(i); setMenu({ e: list[i], x, y }); },
     pick: (i, range) => {
       const next = new Set(picked), id = list[i]?.row?.id;
       if (id == null) return;
@@ -257,11 +285,9 @@ export default function App() {
     return [...n].flatMap(([id, count]) => { const t = lib.tagById.get(id); return t ? [{ ...t, n: count }] : []; });
   }, [lib, pickedItems]);
   const tagPicked = (name: string, on: boolean) => { setTagText(['', '']); tagItems(pickedItems, name, on).then(() => say(`${on ? 'Added' : 'Removed'} ${name} ${on ? 'to' : 'from'} ${many(pickedItems.length, 'file')}.`)); };
-  const menuItems = (i: number): MenuItem[] => {
-    const e = list[i];
-    if (!e) return [];
-    if (e.folder) return [{ icon: 'folder', label: 'Open', run: () => acts.open(i) }];
-    const r = e.row;
+  const menuItems = (e: Entry): MenuItem[] => {
+    if (e.folder) return [{ icon: 'folder', label: 'Open', run: () => go({ t: 'folder', id: e.folder.id }) }];
+    const r = byId.get(e.row.id) ?? e.row;
     const some = picked.has(r.id) ? chosen() : [r].filter((x) => !x.missing), all = some.length > 1 ? ` ${some.length.toLocaleString()} files` : '';
     return [
       { icon: 'play', label: r.video ? (r.resume > 5 ? 'Resume' : 'Play') : 'Open', keys: 'Enter', run: () => openRow(r) },
@@ -272,7 +298,7 @@ export default function App() {
       { icon: 'spark', label: 'More like this', run: () => moreLike(r) },
       { icon: r.fav ? 'heart-on' : 'heart', label: r.fav ? 'Remove from favorites' : 'Add to favorites', run: () => favorite(r) },
       { icon: 'plus', label: 'Add one to the O-count', run: () => invoke('count_o', { item: r.item, up: true }).catch(say) },
-      { icon: 'check', label: picked.has(r.id) ? 'Unselect' : 'Select', keys: 'Ctrl+click', run: () => acts.pick(i, false) },
+      { icon: 'check', label: picked.has(r.id) ? 'Unselect' : 'Select', keys: 'Ctrl+click', run: () => acts.pick(list.findIndex((x) => same(x, e)), false) },
       '-',
       { icon: 'folder', label: 'Go to its folder', run: () => go({ t: 'folder', id: r.folder }) },
       { icon: 'external', label: 'Show in File Explorer', run: () => invoke('show_in_folder', { file: r.id }).catch(say) },
@@ -286,7 +312,7 @@ export default function App() {
   const addFolder = async () => {
     const paths = await pickFolder({ directory: true, multiple: true, title: 'Add folders to Hizou' });
     let added = 0;
-    for (const path of paths ?? []) await invoke('add_root', { path }).then(() => added++, say);
+    for (const path of paths ?? []) await invoke<string | null>('add_root', { path }).then((was) => { added++; if (was) sessionStorage.setItem('hizou.note', `This is ${was} in a new place, so everything Hizou knew about it came along.`); }, say);
     // The page reloads so the new folders' pictures can be shown; looking through them starts from there.
     if (added) invoke('remap').catch(say);
   };
@@ -326,11 +352,11 @@ export default function App() {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'F9') { e.preventDefault(); invoke('hide'); }
       else if (e.ctrlKey && e.key === 'f') { e.preventDefault(); find.current?.select(); }
-      else if (e.ctrlKey && e.key === 'a' && list.length && !(e.target as HTMLElement).closest('input,textarea,.hz-cover') && !viewer) { e.preventDefault(); setPicked(new Set(list.flatMap((x) => x.row?.id ?? []))); }
+      else if (e.ctrlKey && e.key === 'a' && list.length && !(e.target as HTMLElement).closest('input,textarea,.hz-cover') && !viewer && compared.length < 2) { e.preventDefault(); setPicked(new Set(list.flatMap((x) => x.row?.id ?? []))); }
       else if (e.ctrlKey && e.key === 'c' && browsing && !viewer && compared.length < 2 && !(e.target as HTMLElement).closest('input,textarea,.hz-cover') && !String(getSelection())) { e.preventDefault(); copy(chosen()); }
       else if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); back(); }
       else if (['F5', 'F3', 'F7'].includes(e.key) || (e.ctrlKey && ['r', 'p', 'g', 'j', 'u'].includes(e.key))) e.preventDefault(); // browser keys
-      else if (!(e.target as HTMLElement).closest('input,select,textarea,.hz-cover') && !viewer && !menu && compared.length < 2) {
+      else if (!(e.target as HTMLElement).closest('input,select,textarea,.hz-cover') && !viewer && !menu && compared.length < 2 && !document.querySelector('.hz-cover')) {
         if (e.key === 'Delete' && browsing) { const rows = chosen(); if (rows.length) setDeleting(rows); }
         if ((e.key === 'r' || e.key === 'R') && browsing && !e.ctrlKey && !e.altKey) surprise();
         if (e.key === 'Backspace') back();
@@ -353,7 +379,7 @@ export default function App() {
   const inFolders = view.t === 'folder' || view.t === 'folders';
   const filtering = JSON.stringify(filter) !== JSON.stringify(NO_FILTER);
   const files = list.filter((e) => e.row).length;
-  const shown = detail != null ? byId.get(detail) : undefined;
+  const shown = detail != null && view.t !== 'settings' && view.t !== 'tags' ? byId.get(detail) : undefined;
   const pinned = lib.tags.filter((t) => t.fav && t.n > 0);
 
   return (
@@ -434,7 +460,7 @@ export default function App() {
       {saving && <Dialog title={saving.id == null ? 'Save this search' : 'Rename'} onClose={() => setSaving(null)}><form onSubmit={(e) => { e.preventDefault(); if (saving.name.trim()) saveSmart(saving); }}>
         <input className="hz-input" autoFocus value={saving.name} aria-label="Name" placeholder="Name" onFocus={(e) => e.target.select()} onChange={(e) => setSaving({ ...saving, name: e.target.value })} />
         <div className="hz-row"><Button variant="primary" type="submit" disabled={!saving.name.trim()}>Save</Button><Button variant="ghost" onClick={() => setSaving(null)}>Cancel</Button></div></form></Dialog>}
-      {menu && <Menu x={menu.x} y={menu.y} items={menuItems(menu.i)} onDone={() => setMenu(null)} />}
+      {menu && <Menu x={menu.x} y={menu.y} items={menuItems(menu.e)} onDone={() => setMenu(null)} />}
       {compared.length > 1 && <Compare {...{ lib }} rows={compared} onClose={() => setCompare([])} drop={(r) => setDeleting([r])} fav={favorite} />}
       {moving.length > 0 && <MoveTo {...{ lib, say }} rows={moving} onClose={() => setMoving([])} after={changedFiles} />}
       {deleting.length > 0 && <Delete {...{ say }} rows={deleting} onClose={() => setDeleting([])} after={changedFiles} />}

@@ -6,14 +6,15 @@ You need Node 22.15 or newer, and Rust.
 2. Put these in `vendor/ort/`:
    - `onnxruntime.dll`, `LICENSE` and `ThirdPartyNotices.txt` from the NuGet package [Microsoft.ML.OnnxRuntime.DirectML](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.DirectML/1.24.4)
    - `DirectML.dll` and `LICENSE.txt` from [Microsoft.AI.DirectML](https://www.nuget.org/packages/Microsoft.AI.DirectML/1.15.4)
-3. Run:
+3. Put `msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll` and `vcruntime140_1.dll` in `vendor/vcruntime/`. They're in Visual Studio 2022's `VC\Redist\MSVC\14.4x\x64\Microsoft.VC143.CRT` folder.
+4. Run:
 
 ```
 npm install
 npm run setup
 ```
 
-That makes `Hizou Setup.exe`.
+That makes `Hizou Setup.exe`. After changing dependencies, run `python tools/notices.py` to bring `licenses/libraries.txt` up to date.
 
 ## Releasing
 

@@ -218,14 +218,28 @@ fn copy_library(s: &Connection, h: &Connection, cfg: &Config) -> rusqlite::Resul
         old_folders.insert(r.get(0)?, (r.get(1)?, r.get(2)?));
         Ok(())
     })?;
+    let now = || -> rusqlite::Result<Vec<(i64, String)>> {
+        let mut all = Vec::new();
+        // The longest first: a file belongs to the closest one.
+        each(h, "select id,path from roots order by length(path) desc", |r| {
+            all.push((r.get(0)?, r.get(1)?));
+            Ok(())
+        })?;
+        Ok(all)
+    };
     for r in &cfg.roots {
-        h.execute("insert into roots(path,videos,images) values(?1,?2,?3) on conflict(path) do nothing", params![r.path, r.videos, r.images])?;
+        let path = if r.path.len() > 3 { r.path.trim_end_matches('\\') } else { &r.path };
+        let all = now()?;
+        // Part of a folder Hizou has already. The other way round, it takes over the ones inside.
+        if all.iter().any(|o| db::within(path, &o.1)) {
+            continue;
+        }
+        let private: i64 = h.query_row("select count(*) from roots where private", [], |r| r.get(0))?;
+        let inside = all.iter().filter(|o| private == 0 && db::within(&o.1, path)).map(|o| (o.0, o.1.as_str()));
+        let id = crate::library::take_over(h, path, inside)?;
+        h.execute("update roots set videos=?2,images=?3 where id=?1", params![id, r.videos, r.images])?;
     }
-    let mut roots: Vec<(i64, String)> = Vec::new();
-    each(h, "select id,path from roots", |r| {
-        roots.push((r.get(0)?, r.get(1)?));
-        Ok(())
-    })?;
+    let mut roots = now()?;
     let mut folders: HashMap<i64, i64> = HashMap::new();
     for (id, (path, _)) in &old_folders {
         let root = match roots.iter().find(|(_, r)| db::within(path, r)) {
@@ -279,7 +293,25 @@ fn copy_library(s: &Connection, h: &Connection, cfg: &Config) -> rusqlite::Resul
             let id = match (known, scanned) {
                 (Some(id), _) => id,
                 (_, Some(id)) => {
-                    h.execute("update items set stash_id=?2 where id=?1", [id, old])?;
+                    // What was set in Hizou stays; Stash fills in the rest.
+                    h.execute(
+                        "update items set stash_id=?2,title=coalesce(title,nullif(?3,'')),details=coalesce(details,nullif(?4,'')),date=coalesce(date,?5),
+                         code=coalesce(code,nullif(?6,'')),director=coalesce(director,nullif(?7,'')),organized=max(organized,?8),rating=coalesce(rating,?9),
+                         resume=case when resume=0 then ?10 else resume end,watched=watched+?11 where id=?1",
+                        params![
+                            id,
+                            old,
+                            r.get::<_, Option<String>>(1)?,
+                            r.get::<_, Option<String>>(2)?,
+                            r.get::<_, Option<String>>(3)?,
+                            r.get::<_, Option<String>>(4)?,
+                            r.get::<_, Option<String>>(5)?,
+                            r.get::<_, bool>(7)?,
+                            r.get::<_, Option<i64>>(8)?,
+                            r.get::<_, Option<f64>>(9)?.unwrap_or(0.0),
+                            r.get::<_, Option<f64>>(10)?.unwrap_or(0.0)
+                        ],
+                    )?;
                     id
                 }
                 _ => {
@@ -348,7 +380,7 @@ fn copy_library(s: &Connection, h: &Connection, cfg: &Config) -> rusqlite::Resul
     })?;
     h.execute("insert or replace into meta values('stash_tag_count',?1)", [tags.len().to_string()])?;
     // Except the ones removed in Hizou since.
-    let tag = "insert or ignore into item_tags(item_id,tag_id,src) select ?1,id,1 from tags where id=?2 and blocked=0 and not exists(select 1 from meta where key='stash_tags' and value='off')";
+    let tag = "insert or ignore into item_tags(item_id,tag_id,src) select ?1,id,1 from tags where id=?2 and blocked=0 and not exists(select 1 from meta where key='stash_tags' and value='off') and not exists(select 1 from not_tags where item_id=?1 and tag_id=?2)";
     for (sql, map) in [("select scene_id,tag_id from scenes_tags", &scenes), ("select image_id,tag_id from images_tags", &images)] {
         each(s, sql, |r| h.execute(tag, [map[&r.get(0)?], tags[&r.get(1)?]]).map(|_| ()))?;
     }
@@ -399,7 +431,12 @@ fn copy_library(s: &Connection, h: &Connection, cfg: &Config) -> rusqlite::Resul
 
 /// A hard link takes no space and outlives the original. Across drives it has to be a copy.
 fn link(from: &Path, to: &Path) -> bool {
-    to.exists() || (from.is_file() && (std::fs::hard_link(from, to).is_ok() || std::fs::copy(from, to).is_ok()))
+    // Copied under another name first: one that's cut off never counts as done.
+    let copy = || {
+        let tmp = to.with_extension("partial");
+        std::fs::copy(from, &tmp).is_ok() && std::fs::rename(tmp, to).is_ok()
+    };
+    to.exists() || (from.is_file() && (std::fs::hard_link(from, to).is_ok() || copy()))
 }
 
 struct MediaJob {
@@ -462,7 +499,7 @@ fn link_media(lib: &Lib, s: &Connection, cfg: &Config, progress: Progress) -> Re
                 if let Some(b) = j.blob.as_ref().filter(|b| b.len() > 4 && b.is_ascii()) {
                     let art = lib.media(&format!("art/{}", j.item));
                     let ok = match inline.get(b) {
-                        Some(bytes) => std::fs::write(&art, bytes).is_ok(),
+                        Some(bytes) => std::fs::write(art.with_extension("partial"), bytes).is_ok() && std::fs::rename(art.with_extension("partial"), &art).is_ok(),
                         None => link(&cfg.blobs.join(&b[..2]).join(&b[2..4]).join(b), &art),
                     };
                     if ok && (cover.exists() || crate::media::shrink(&art, &cover).is_ok()) {

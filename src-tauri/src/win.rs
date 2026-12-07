@@ -94,6 +94,12 @@ pub fn focus_window(h: isize) {
     unsafe { SetFocus(h as HWND) };
 }
 
+/// A plain Windows message, for when Hizou's own window can't open. As a question, true means yes.
+pub fn message(text: &str, ask: bool) -> bool {
+    let kind = if ask { MB_YESNO | MB_ICONWARNING } else { MB_OK | MB_ICONERROR };
+    unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("Hizou").as_ptr(), kind | MB_SETFOREGROUND) == IDYES }
+}
+
 /// Lets everything else on the PC go first.
 pub fn background_thread() {
     use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};

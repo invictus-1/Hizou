@@ -40,8 +40,8 @@ pub fn open(lib: &Lib) -> bool {
 }
 
 /// `item_id in (...)` for items that may be shown right now.
-pub fn visible(lib: &Lib) -> &'static str {
-    if open(lib) {
+pub fn visible(open: bool) -> &'static str {
+    if open {
         "(select id from items)"
     } else {
         "(select f.item_id from files f join folders d on d.id=f.folder_id join roots r on r.id=d.root_id group by f.item_id having max(r.private)=0)"
@@ -71,14 +71,28 @@ fn in_order(mut rows: Vec<Value>) -> Vec<Value> {
 
 #[tauri::command(async)]
 pub fn library(lib: State<Lib>) -> Res<tauri::ipc::Response> {
-    let all = open(&lib);
-    let see = visible(&lib);
-    let has_pin = lib.meta("pin").is_some();
+    loop {
+        let all = open(&lib);
+        let mut v = everything(&lib, all)?;
+        // After letting go of the database: this is the slow part.
+        v["rows"] = match v["rows"].take() {
+            Value::Array(rows) => in_order(rows).into(),
+            none => none,
+        };
+        // Locked in the meantime (F9): this has private folders in it.
+        if open(&lib) == all {
+            return Ok(tauri::ipc::Response::new(v.to_string()));
+        }
+    }
+}
+
+fn everything(lib: &Lib, all: bool) -> Res<Value> {
+    let see = visible(all);
     let stash = lib.meta("stash_dir");
     let db = lib.db();
-    let v = json!({
+    Ok(json!({
         "locked": !all,
-        "hasPin": has_pin,
+        "hasPin": lib.has_pin.load(Ordering::Relaxed),
         "stashDir": stash,
         "roots": list(&db, "select id,path,private,videos,images from roots where (?1 or private=0) and (videos or images) order by path", [all], |r| {
             Ok(json!({ "id": r.get::<_, i64>(0)?, "path": r.get::<_, String>(1)?, "private": r.get::<_, bool>(2)?, "videos": r.get::<_, bool>(3)?, "images": r.get::<_, bool>(4)? }))
@@ -86,7 +100,7 @@ pub fn library(lib: State<Lib>) -> Res<tauri::ipc::Response> {
         "folders": list(&db, "select d.id,d.root_id,d.parent_id,d.name,d.path from folders d join roots r on r.id=d.root_id where (?1 or r.private=0) and (r.videos or r.images)", [all], |r| {
             Ok(json!([r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, Option<i64>>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?]))
         })?,
-        "rows": in_order(list(&db, &format!("{ROW} where (?1 or r.private=0) and (r.videos or r.images) and f.item_id in {see}"), [all], row)?),
+        "rows": list(&db, &format!("{ROW} where (?1 or r.private=0) and (r.videos or r.images) and f.item_id in {see}"), [all], row)?,
         "collections": list(&db, &format!("select c.id,c.name from collections c where exists(select 1 from collection_items ci where ci.collection_id=c.id and ci.item_id in {see}) order by c.name"), [], |r| {
             Ok(json!({ "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)? }))
         })?,
@@ -96,14 +110,13 @@ pub fn library(lib: State<Lib>) -> Res<tauri::ipc::Response> {
         "collectionItems": list(&db, &format!("select collection_id,item_id from collection_items where item_id in {see} order by collection_id,pos,item_id"), [], |r| {
             Ok(json!([r.get::<_, i64>(0)?, r.get::<_, i64>(1)?]))
         })?,
-    });
-    Ok(tauri::ipc::Response::new(v.to_string()))
+    }))
 }
 
 /// Tells the UI that an item's plays, O-count, resume point or favourite changed.
 pub fn changed(app: &AppHandle, item: i64) {
     let lib = app.state::<Lib>();
-    let rows = list(&lib.db(), &format!("{ROW} where f.item_id=?1"), [item], row);
+    let rows = list(&lib.db(), &format!("{ROW} where f.item_id=?1 and f.item_id in {}", visible(open(&lib))), [item], row);
     if let Ok(rows) = rows {
         let _ = app.emit("rows", rows);
     }
@@ -177,7 +190,7 @@ pub fn set_title(app: AppHandle, lib: State<Lib>, item: i64, title: String) -> R
 /// stays out of sight while they're locked: its name may say what's in them.
 #[tauri::command(async)]
 pub fn save_smart(lib: State<Lib>, id: Option<i64>, name: String, rule: String) -> Res<i64> {
-    let private = lib.meta("pin").is_some() && open(&lib);
+    let private = lib.has_pin.load(Ordering::Relaxed) && open(&lib);
     let db = lib.db();
     match id {
         Some(id) => db.execute("update smart set name=?2,rule=?3 where id=?1", params![id, name.trim(), rule]).map(|_| id),
@@ -193,7 +206,7 @@ pub fn delete_smart(lib: State<Lib>, id: i64) -> Res<()> {
 
 #[tauri::command(async)]
 pub fn stats(lib: State<Lib>) -> Res<Value> {
-    let see = visible(&lib);
+    let see = visible(open(&lib));
     let db = lib.db();
     let month = |t: &str| {
         list(&db, &format!("select strftime('%Y-%m',at/1000,'unixepoch','localtime') m,count(*) from {t} where at>0 and item_id in {see} group by m order by m"), [], |r| {
@@ -203,9 +216,58 @@ pub fn stats(lib: State<Lib>) -> Res<Value> {
     Ok(json!({ "plays": month("plays")?, "os": month("os")? }))
 }
 
+/// A library folder that can't be reached and whose files are all at `path` now: its drive got another
+/// letter, or it was moved. Returns its id and where it was.
+fn moved_from(lib: &Lib, path: &str) -> Option<(i64, String)> {
+    let roots: Vec<(i64, String)> = {
+        let db = lib.db();
+        let all: Vec<(i64, String, bool)> = db.prepare("select id,path,private from roots").ok()?.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).ok()?.flatten().collect();
+        if all.iter().any(|r| within(path, &r.1) || within(&r.1, path)) {
+            return None;
+        }
+        all.into_iter().filter(|r| open(lib) || !r.2).map(|r| (r.0, r.1)).collect()
+    };
+    roots.into_iter().find(|(id, root)| {
+        if Path::new(root).is_dir() {
+            return false;
+        }
+        let some: Vec<(String, String, i64)> = lib
+            .db()
+            .prepare("select d.path,f.name,f.size from files f join folders d on d.id=f.folder_id where d.root_id=?1 and f.missing=0 order by random() limit 50")
+            .and_then(|mut st| st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect())
+            .unwrap_or_default();
+        let here = |(dir, name, size): &&(String, String, i64)| rebase(dir, root, path).and_then(|d| std::fs::metadata(Path::new(&d).join(name)).ok()).is_some_and(|m| m.len() as i64 == *size);
+        !some.is_empty() && some.iter().filter(here).count() * 10 >= some.len() * 9
+    })
+}
+
+/// `E:\Art\New`, when `E:\Art` is now `F:\Art`.
+fn rebase(dir: &str, from: &str, to: &str) -> Option<String> {
+    let rest = dir.get(from.trim_end_matches('\\').len()..)?.trim_matches('\\');
+    Some(if rest.is_empty() { to.to_string() } else { format!("{}\\{rest}", to.trim_end_matches('\\')) })
+}
+
+/// Everything known about the folder goes along to its new place.
+fn move_root(db: &mut Connection, id: i64, from: &str, to: &str) -> Res<()> {
+    let tx = db.transaction().map_err(err)?;
+    let dirs: Vec<(i64, String)> = {
+        let mut st = tx.prepare("select id,path from folders where root_id=?1").map_err(err)?;
+        let rows = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)?
+    };
+    for (dir, path) in dirs {
+        let new = rebase(&path, from, to).ok_or("That folder can't be added.")?;
+        let name = Path::new(&new).file_name().map_or(new.clone(), |n| n.to_string_lossy().into_owned());
+        tx.execute("update folders set path=?2,name=?3 where id=?1", params![dir, new, name]).map_err(err)?;
+    }
+    // One that was taken out is wanted again.
+    tx.execute("update roots set path=?2,images=images or not videos,videos=videos or not images where id=?1", params![id, to]).map_err(err)?;
+    tx.commit().map_err(err)
+}
+
 /// Adds a folder and everything in it. One that holds folders already in the library takes them over,
 /// history and all. One that was taken out earlier comes back as it was.
-fn add(db: &mut Connection, path: &str) -> Res<()> {
+fn add(db: &mut Connection, path: &str, open: bool) -> Res<()> {
     let path = if path.len() > 3 { path.trim_end_matches('\\') } else { path };
     if !Path::new(path).is_dir() {
         return Err("That folder can't be opened.".into());
@@ -216,6 +278,10 @@ fn add(db: &mut Connection, path: &str) -> Res<()> {
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(err)?;
         rows.collect::<Result<_, _>>().map_err(err)?
     };
+    // Which private folders there are isn't said while they're locked.
+    if !open && others.iter().any(|o| o.2 && (within(path, &o.1) || within(&o.1, path))) {
+        return Err("Unlock your private folders first, then add this one.".into());
+    }
     if let Some((id, p, _, on)) = others.iter().find(|o| within(path, &o.1)) {
         if *on {
             return Err(format!("{path} is already in your library."));
@@ -230,34 +296,54 @@ fn add(db: &mut Connection, path: &str) -> Res<()> {
     if let Some(o) = inside.iter().find(|o| o.2) {
         return Err(format!("It holds a private folder, {}. Untick Private for that one first.", o.1));
     }
-    tx.execute("insert into roots(path) values(?1)", [path]).map_err(err)?;
-    let root = tx.last_insert_rowid();
-    for (id, p, ..) in inside {
-        tx.execute("update folders set root_id=?2 where root_id=?1", [*id, root]).map_err(err)?;
-        if let Some(up) = Path::new(p).parent() {
-            let up = crate::db::ensure_folder(&tx, root, path, &up.to_string_lossy()).map_err(err)?;
-            tx.execute("update folders set parent_id=?2 where path=?1", params![p, up]).map_err(err)?;
-        }
-        tx.execute("delete from roots where id=?1", [id]).map_err(err)?;
-    }
+    take_over(&tx, path, inside.into_iter().map(|o| (o.0, o.1.as_str()))).map_err(err)?;
     tx.commit().map_err(err)
 }
 
+/// A new library folder that takes the place of the ones inside it. Returns its id.
+pub fn take_over<'a>(db: &Connection, path: &str, inside: impl Iterator<Item = (i64, &'a str)>) -> rusqlite::Result<i64> {
+    db.execute("insert into roots(path) values(?1)", [path])?;
+    let root = db.last_insert_rowid();
+    for (id, p) in inside {
+        db.execute("update folders set root_id=?2 where root_id=?1", [id, root])?;
+        if let Some(up) = Path::new(p).parent() {
+            let up = crate::db::ensure_folder(db, root, path, &up.to_string_lossy())?;
+            db.execute("update folders set parent_id=?2 where path=?1", params![p, up])?;
+        }
+        db.execute("delete from roots where id=?1", [id])?;
+    }
+    Ok(root)
+}
+
+/// Adds a folder. If it's one from the library in a new place, returns where that was.
+fn add_or_move(lib: &Lib, path: &str) -> Res<Option<String>> {
+    let _turn = lib.files.try_lock().map_err(|_| "Hizou is looking through your folders. Try again in a moment.")?;
+    let path = if path.len() > 3 { path.trim_end_matches('\\') } else { path };
+    if let Some((id, from)) = moved_from(lib, path) {
+        move_root(&mut lib.db(), id, &from, path)?;
+        return Ok(Some(from));
+    }
+    add(&mut lib.db(), path, open(lib))?;
+    Ok(None)
+}
+
 #[tauri::command(async)]
-pub fn add_root(lib: State<Lib>, path: String) -> Res<()> {
-    add(&mut lib.db(), &path)
+pub fn add_root(lib: State<Lib>, path: String) -> Res<Option<String>> {
+    add_or_move(&lib, &path)
 }
 
 /// Takes a folder out of Hizou. The files stay where they are, and the history waits here in case
 /// it's added again.
 #[tauri::command(async)]
 pub fn remove_root(lib: State<Lib>, id: i64) -> Res<()> {
-    lib.db().execute("update roots set videos=0,images=0 where id=?1", [id]).map(|_| ()).map_err(err)
+    let db = lib.db();
+    db.execute("update roots set videos=0,images=0 where id=?1", [id]).map_err(err)?;
+    crate::scan::use_copies(&db, &[])
 }
 
 #[tauri::command(async)]
 pub fn set_root(lib: State<Lib>, id: i64, private: bool, videos: bool, images: bool) -> Res<()> {
-    if private && lib.meta("pin").is_none() {
+    if private && !lib.has_pin.load(Ordering::Relaxed) {
         return Err("Set a PIN first, then make folders private.".into());
     }
     if !videos && !images {
@@ -270,7 +356,7 @@ fn check_pin(lib: &Lib, pin: &str) -> bool {
     use argon2::{Argon2, PasswordHash, PasswordVerifier};
     match lib.meta("pin") {
         Some(h) => PasswordHash::new(&h).is_ok_and(|h| Argon2::default().verify_password(pin.as_bytes(), &h).is_ok()),
-        None => true,
+        None => !lib.has_pin.load(Ordering::Relaxed),
     }
 }
 
@@ -290,6 +376,7 @@ pub fn set_pin(lib: State<Lib>, old: String, new: String) -> Res<()> {
         let hash = Argon2::default().hash_password(new.as_bytes(), &salt).map_err(|e| e.to_string())?;
         lib.set_meta("pin", Some(&hash.to_string()))?;
     }
+    lib.has_pin.store(!new.is_empty(), Ordering::Relaxed);
     lib.unlocked.store(true, Ordering::Relaxed);
     Ok(())
 }
@@ -347,7 +434,7 @@ mod tests {
         std::fs::write(deep.join("a.png"), b"x").unwrap();
         std::fs::write(all.join("b.png"), b"y").unwrap();
         let lib = Lib::open(&data).unwrap();
-        let put = |p: &Path| add(&mut lib.db(), &p.to_string_lossy());
+        let put = |p: &Path| add(&mut lib.db(), &p.to_string_lossy(), true);
         let scan = || crate::scan::run(&lib, &|_, _, _| {}).unwrap();
         let q = |sql: &str| lib.db().query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
         put(&all.join("art")).unwrap();
@@ -363,6 +450,19 @@ mod tests {
         put(&all).unwrap();
         assert_eq!(scan(), Default::default());
         assert_eq!(q("select count(*) from files where missing=0"), 2);
+        // on another drive now: the same folder, with everything as it was
+        let new = base.join("elsewhere");
+        std::fs::rename(&all, &new).unwrap();
+        assert_eq!(add_or_move(&lib, &new.to_string_lossy()).unwrap(), Some(all.to_string_lossy().into_owned()));
+        assert_eq!(scan(), Default::default());
+        assert_eq!((q("select count(*) from roots"), q("select count(*) from files where missing=0")), (1, 2));
+        assert_eq!(q("select count(*) from folders where name in ('elsewhere','art','new')"), 3);
+        // a folder of other files is just a new one
+        let other = base.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::rename(&new, &all).unwrap();
+        std::fs::write(other.join("b.png"), b"different").unwrap();
+        assert_eq!(add_or_move(&lib, &other.to_string_lossy()).unwrap(), None);
         drop(lib);
         let _ = std::fs::remove_dir_all(base);
     }

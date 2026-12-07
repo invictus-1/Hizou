@@ -83,7 +83,7 @@ export function Menu({ x, y, items, onDone }: { x: number; y: number; items: Men
 export function Dialog({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
   return (
     <div className="hz-cover hz-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') onClose(); }}>
-      <div className="hz-dialog" role="dialog" aria-modal="true" aria-label={title}><div className="gz-panel-title">{title}</div>{children}</div>
+      <div className="hz-dialog" tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}><div className="gz-panel-title">{title}</div>{children}</div>
     </div>
   );
 }

@@ -78,8 +78,11 @@ fn find_duplicates(app: AppHandle) -> Result<usize, String> {
 #[tauri::command(async)]
 fn scan(app: AppHandle) -> Result<scan::Summary, String> {
     my_turn(&app);
-    let found = job(&app, scan::run);
+    let mut found = job(&app, scan::run);
     tagger::start(&app);
+    if let Ok(s) = &mut found {
+        s.remap = folderhost::missed(&app.state::<Lib>(), &s.offline);
+    }
     found
 }
 
@@ -116,6 +119,13 @@ fn close_now(window: WebviewWindow) {
 }
 static CLOSING: AtomicBool = AtomicBool::new(false);
 
+/// Hizou was asked to open its settings (`--settings`). Each time is answered once.
+#[tauri::command]
+fn wants_settings() -> bool {
+    SETTINGS.swap(false, Ordering::Relaxed)
+}
+static SETTINGS: AtomicBool = AtomicBool::new(false);
+
 /// The world the installer showed last (installer/src-tauri/src/main.rs).
 fn installed_world() -> Option<String> {
     let w = std::fs::read_to_string(std::env::current_exe().ok()?.parent()?.join("world.txt")).ok()?;
@@ -127,14 +137,16 @@ pub fn hide_now(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.minimize();
     }
-    if let Some(p) = player::get(app) {
+    // Nothing here waits for the database until it's all out of sight.
+    let player = player::get(app);
+    if let Some(p) = &player {
+        p.hush();
+    }
+    lock(app.state());
+    let _ = app.emit("locked", ());
+    if let Some(p) = player {
         p.close(app);
     }
-    let lib = app.state::<Lib>();
-    if lib.meta("pin").is_some() {
-        lib.unlocked.store(false, Ordering::Relaxed);
-    }
-    let _ = app.emit("locked", ());
 }
 
 #[tauri::command(async)]
@@ -144,7 +156,7 @@ fn hide(app: AppHandle) {
 
 #[tauri::command(async)]
 fn lock(lib: State<Lib>) {
-    if lib.meta("pin").is_some() {
+    if lib.has_pin.load(Ordering::Relaxed) {
         lib.unlocked.store(false, Ordering::Relaxed);
     }
 }
@@ -162,6 +174,26 @@ fn data_dir() -> PathBuf {
         .expect("no APPDATA folder")
 }
 
+/// The library. If it can't be opened, Hizou says why and closes. A damaged one can be put back from
+/// the newest backup.
+fn open_library(dir: &Path) -> Lib {
+    let sorry = |e: String| -> ! {
+        win::message(&format!("Hizou can't open its library, so it has to close.\n\n{e}\n\nThe library is in {}", dir.display()), false);
+        std::process::exit(1)
+    };
+    match Lib::open(dir) {
+        Ok(lib) => lib,
+        Err(e) if db::damaged(&e) => {
+            let Some(day) = db::newest_backup(dir).and_then(|p| Some(p.file_stem()?.to_string_lossy().replace("library-", ""))) else { sorry(e) };
+            if !win::message(&format!("Hizou's library is damaged and can't be opened.\n\nPut back the backup from {day}? Plays, tags and other changes since then will be missing. Your videos and images aren't touched, and the damaged library is kept."), true) {
+                std::process::exit(1)
+            }
+            Lib::restore(dir).unwrap_or_else(|e| sorry(e))
+        }
+        Err(e) => sorry(e),
+    }
+}
+
 pub fn run() {
     // The tagger's own process (ai.rs).
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -172,10 +204,19 @@ pub fn run() {
         }
         return;
     }
+    SETTINGS.store(args.iter().any(|a| a == "--settings"), Ordering::Relaxed);
     let mut builder = tauri::Builder::default();
     // Opening Hizou again brings up the one already running. Test copies have their own library.
     if std::env::var_os("HIZOU_DATA").is_none() {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if args.iter().skip(1).any(|a| a == "--settings") {
+                SETTINGS.store(true, Ordering::Relaxed);
+                // A video would be in front of them.
+                if let Some(p) = player::get(app).filter(|p| p.playing()) {
+                    p.close(app);
+                }
+                let _ = app.emit("settings", ());
+            }
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.show();
@@ -189,9 +230,8 @@ pub fn run() {
         .plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("navigation-guard").on_navigation(|_, url| folderhost::allowed_navigation(url)).build())
         .setup(|app| {
             let new = !data_dir().join("library.db").exists();
-            let lib = Lib::open(&data_dir())?;
-            lib.daily_backup()?;
-            app.manage(lib);
+            app.manage(open_library(&data_dir()));
+            std::thread::spawn(|| Lib::daily_backup(&data_dir()));
             let config = app.config().app.windows.iter().find(|w| w.label == "main").cloned().expect("main window config");
             let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
             // The tests drive Hizou through WebView2's DevTools port, only with a test library.
@@ -216,8 +256,9 @@ pub fn run() {
         })
         .on_window_event(|win, event| match event {
             tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
-                winstate::track(win);
-                if let Some(p) = player::get(win.app_handle()) {
+                let player = player::get(win.app_handle());
+                winstate::track(win, player.as_ref().is_some_and(|p| p.made_fullscreen()));
+                if let Some(p) = player {
                     p.fit(win.is_fullscreen().unwrap_or(false));
                 }
             }
@@ -225,6 +266,10 @@ pub fn run() {
                 if let Some(p) = player::get(win.app_handle()) {
                     p.refocus();
                 }
+            }
+            tauri::WindowEvent::CloseRequested { api, .. } if files::WORKING.load(Ordering::SeqCst) => {
+                api.prevent_close();
+                let _ = win.emit("notice", files::WAIT);
             }
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 media::STOP.store(true, Ordering::Relaxed);
@@ -262,6 +307,7 @@ pub fn run() {
             play,
             warm_player,
             close_now,
+            wants_settings,
             hide,
             lock,
             is_empty,

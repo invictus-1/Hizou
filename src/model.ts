@@ -173,6 +173,8 @@ export const NO_FILTER = { kind: 'all', look: 'all', played: 'all', length: 'all
 export type Filter = typeof NO_FILTER;
 
 export type Entry = { folder: Folder; row?: undefined } | { row: Row; folder?: undefined };
+/** The same file or folder, perhaps from an older list. */
+export const same = (a: Entry, b: Entry) => (a.row ? a.row.id === b.row?.id : a.folder.id === b.folder?.id);
 
 /** How much each item has in common with one, going by tags. Rare tags say more than common ones. */
 function likeness(lib: Library, item: number): Map<number, number> {
@@ -246,12 +248,12 @@ export function inPageOrder(lib: Library, rows: Row[]) {
 }
 
 /* ---------- Addresses and formatting ---------- */
-/** The size is in the address so a cover that's made again in another shape isn't taken from the cache. */
-export const coverUrl = (lib: Library, r: Row) => (r.media & 1 ? `https://media.hizou.example/cover/${r.item}.jpg?${r.w}x${r.h}` : r.video ? null : fileUrl(lib, r));
+/** The size and date are in the address so a cover that's made again isn't taken from the cache. */
+export const coverUrl = (lib: Library, r: Row) => (r.media & 1 ? `https://media.hizou.example/cover/${r.item}.jpg?${r.w}x${r.h}-${r.modified}` : r.video ? null : fileUrl(lib, r));
 export const mediaUrl = (path: string) => `https://media.hizou.example/${path}`;
 export function fileUrl(lib: Library, r: Row) {
-  const f = lib.folders.get(r.folder)!;
-  const root = lib.roots.find((x) => x.id === f.root)!;
+  const f = lib.folders.get(r.folder), root = f && lib.roots.find((x) => x.id === f.root);
+  if (!root) return ''; // its folder has just gone
   const rest = `${f.path}\\${r.name}`.slice(root.path.replace(/\\$/, '').length);
   return `https://lib-${f.root}.hizou.example${rest.split('\\').map(encodeURIComponent).join('/')}`;
 }

@@ -21,26 +21,26 @@ type Info = {
 };
 type Shot = { t: number; x: number; y: number; w: number; h: number };
 
-function Scenes({ item, play }: { item: number; play: (at: number) => void }) {
+function Scenes({ item, at, play }: { item: number; at: number; play: (at: number) => void }) {
   const [shots, setShots] = useState<Shot[]>([]);
   useEffect(() => {
     let on = true;
     setShots([]);
-    fetch(mediaUrl(`sprite/${item}.vtt`)).then((r) => r.text()).then((t) => {
+    fetch(mediaUrl(`sprite/${item}.vtt?${at}`)).then((r) => r.text()).then((t) => {
       const all = [...t.matchAll(/(\d+):(\d+):([\d.]+) -->.*\r?\n.*#xywh=(\d+),(\d+),(\d+),(\d+)/g)]
         .map((m) => ({ t: +m[1] * 3600 + +m[2] * 60 + +m[3], x: +m[4], y: +m[5], w: +m[6], h: +m[7] }));
       const n = Math.min(12, all.length);
       if (on) setShots(Array.from({ length: n }, (_, i) => all[Math.floor(((i + 0.5) * all.length) / n)]));
     }).catch(() => {});
     return () => { on = false; };
-  }, [item]);
+  }, [item, at]);
   if (!shots.length) return null;
   return (
     <section><h3>Jump to</h3><div className="hz-shots">{shots.map((s, i) => {
       const k = 78 / s.w;
       return (
         <button key={i} type="button" title={`Play from ${clock(s.t)}`} onClick={() => play(s.t)} style={{ height: Math.min(78, s.h * k) }}>
-          <i style={{ width: s.w, height: s.h, transform: `scale(${k})`, backgroundImage: `url(${mediaUrl(`sprite/${item}.jpg`)})`, backgroundPosition: `-${s.x}px -${s.y}px` }} />
+          <i style={{ width: s.w, height: s.h, transform: `scale(${k})`, backgroundImage: `url(${mediaUrl(`sprite/${item}.jpg?${at}`)})`, backgroundPosition: `-${s.x}px -${s.y}px` }} />
         </button>);
     })}</div></section>
   );
@@ -102,7 +102,7 @@ export function Details({ lib, row, onClose, play, tagItems, favorite, like, go,
           <IconButton icon="undo" label="Take back the last one counted in Hizou" onClick={() => invoke('count_o', { item: row.item, up: false }).catch(say)} />
           <IconButton icon="plus" label="Add one to the O-count" onClick={() => invoke('count_o', { item: row.item, up: true }).catch(say)} />
         </div>
-        {row.video && !!(row.media & 4) && <Scenes item={row.item} play={play} />}
+        {row.video && !!(row.media & 4) && <Scenes item={row.item} at={row.modified} play={play} />}
         {!!d?.markers.length && <section><h3>Markers</h3>{d.markers.map((m) => <button key={m.id} type="button" className="hz-mark" onClick={() => play(m.at)}><span>{clock(m.at)}</span>{m.title}</button>)}</section>}
         {d && <ItemTags {...{ lib, row, play, go }} info={d} tag={(name, on) => tagItems([row.item], name, on).then(() => setTurn((n) => n + 1))} />}
         <section><h3>File</h3><dl>{facts.map(([k, v]) => <React.Fragment key={k}><dt>{k}</dt><dd>{v}</dd></React.Fragment>)}</dl>

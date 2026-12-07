@@ -11,6 +11,8 @@
 //! `--silent` installs (or, with `--uninstall`, removes) without showing anything.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod webview2;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
@@ -332,7 +334,7 @@ fn do_uninstall(app: &AppHandle) -> Result<(), String> {
     }
     emit(1);
     fs::remove_file(&exe).or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(err("Couldn't remove Hizou"))?;
-    for f in [WORLD, "libmpv-2.dll", "onnxruntime.dll", "DirectML.dll"] {
+    for f in [WORLD, "libmpv-2.dll", "onnxruntime.dll", "DirectML.dll", "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"] {
         let _ = fs::remove_file(dir.join(f));
     }
     for d in ["player", "licenses"] {
@@ -370,8 +372,9 @@ fn remove_folder_later(state: &AppState) {
         // nothing else is in it. Retries for about a minute in case the exe is still locked, and
         // stops if Hizou.exe reappears (a reinstall started). The path goes in through an
         // environment variable, so nothing in it can be read as part of the command.
-        let script = format!("/c for /l %i in (1,1,60) do @(ping -n 2 127.0.0.1 >nul & (if exist \"%HIZOU_DIR%\\{EXE}\" exit) & del /f /q \"%HIZOU_DIR%\\{UNINSTALLER}\" 2>nul & rmdir \"%HIZOU_DIR%\" 2>nul & (if not exist \"%HIZOU_DIR%\\{UNINSTALLER}\" exit))");
-        let _ = Command::new("cmd")
+        let script = format!("/c for /l %i in (1,1,60) do @(%SystemRoot%\\System32\\ping.exe -n 2 127.0.0.1 >nul & (if exist \"%HIZOU_DIR%\\{EXE}\" exit) & del /f /q \"%HIZOU_DIR%\\{UNINSTALLER}\" 2>nul & rmdir \"%HIZOU_DIR%\" 2>nul & (if not exist \"%HIZOU_DIR%\\{UNINSTALLER}\" exit))");
+        let system = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from).join("System32");
+        let _ = Command::new(system.join("cmd.exe"))
             .env("HIZOU_DIR", &dir)
             .raw_arg(script)
             .current_dir(std::env::temp_dir())
@@ -380,12 +383,24 @@ fn remove_folder_later(state: &AppState) {
     }
 }
 
+#[link(name = "kernel32")]
+extern "system" {
+    fn SetDefaultDllDirectories(flags: u32) -> i32;
+}
+
 fn main() {
+    // A setup runs from Downloads, where anything can lie next to it. Windows parts only come from Windows.
+    const SYSTEM32: u32 = 0x800;
+    unsafe { SetDefaultDllDirectories(SYSTEM32) };
     let me = std::env::current_exe().ok();
     let named_uninstaller = me.as_ref().and_then(|p| p.file_name()).is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(UNINSTALLER));
     let has = |flag: &str| std::env::args().any(|a| a == flag);
     let mode = if named_uninstaller || has("--uninstall") { Mode::Uninstall } else if has("--update") { Mode::Update } else { Mode::Install };
     let silent = has("--silent") || has("/S");
+    // Removing the app silently needs no window, so it doesn't need WebView2 either.
+    if !(silent && matches!(mode, Mode::Uninstall)) && !webview2::ensure("Hizou Setup", silent) && !silent {
+        std::process::exit(1);
+    }
 
     tauri::Builder::default()
         .manage(AppState { mode, cleanup: Mutex::new(None) })

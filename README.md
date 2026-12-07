@@ -69,4 +69,6 @@ Made for Windows 11. It should also run on 64-bit Windows 10. Automatic tagging 
 - **Does the PIN encrypt my files?** No. It hides them inside Hizou, but they're still normal files on your PC.
 - **Does it run in the background?** No. When you close it, it's closed.
 
-[Build it yourself](docs/building.md) · [MIT license](LICENSE) · [What the installer includes](THIRD_PARTY.md)
+[Build it yourself](docs/building.md) · [GPLv3](LICENSE) with [additional terms](ADDITIONAL-TERMS.md) · [What the installer includes](THIRD_PARTY.md)
+
+Hizou is free. Use it, change it and share it. If you share it, include the source code, keep the credits, and don't pass it off as your own. This page is its only home: if you paid someone for it, the money didn't go to the people who made it.

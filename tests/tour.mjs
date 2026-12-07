@@ -33,8 +33,8 @@ try {
   await sortBy('modified'); await sleep(200);
   check('folders by date modified', (await names()).length === 3, (await names()).join());
   await sortBy('name'); await sleep(150);
-  await h.run(`[...document.querySelectorAll('.hz-card')].find(c=>c.textContent.includes('Travel')).click()`); await sleep(150);
-  await h.run(`[...document.querySelectorAll('.hz-card')].find(c=>c.textContent.includes('Coast')).click()`); await sleep(200);
+  await h.run(`[...document.querySelectorAll('.hz-card')].find(c=>c.textContent.includes('Travel')).click()`); await sleep(700);
+  await h.run(`[...document.querySelectorAll('.hz-card')].find(c=>c.textContent.includes('Coast')).click()`); await sleep(700);
   check('names sort like numbers', (await names()).join() === 'Coast drive 1,Coast drive 2,Coast drive 10', (await names()).join());
   await h.run(`document.querySelector('.hz-more').click()`); await sleep(600);
   await h.shot(work + '/4-details.png');
@@ -44,7 +44,9 @@ try {
   check('no broken pictures', broken === 0, broken);
 
   // Play for real: 35 s clip counts after 30% (10.5 s)
-  await h.run(`document.querySelector('.hz-card').click()`);
+  await h.run(`document.querySelector('.hz-card').click()`); await sleep(700);
+  check('one click on a video shows its details', await h.run(`return !!document.querySelector('.hz-details')`));
+  await h.run(`const c=document.querySelector('.hz-card'); c.click(); c.click()`);
   await sleep(4000);
   let d = await h.run(`const l=await window.__TAURI_INTERNALS__.invoke('library'); return l.rows.find(r=>r[5]==='Coast drive 1.mp4')`);
   check('not counted after 4 seconds', d[15] === 0);

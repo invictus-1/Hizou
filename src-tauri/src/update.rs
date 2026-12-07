@@ -54,12 +54,15 @@ fn newer(a: &str, b: &str) -> bool {
     matches!((parse(a), parse(b)), (Some(a), Some(b)) if a > b)
 }
 
-fn verify(data: &[u8], sig: &str) -> Result<(), String> {
+/// `name` is signed along with the file, so an older setup can't be passed off as a new one.
+fn verify(data: &[u8], sig: &str, name: &str) -> Result<(), String> {
     use base64::Engine;
     let text = |s: &str| base64::engine::general_purpose::STANDARD.decode(s.trim()).ok().and_then(|b| String::from_utf8(b).ok());
     let ok = || {
         let key = minisign_verify::PublicKey::decode(&text(KEY)?).ok()?;
-        key.verify(data, &minisign_verify::Signature::decode(&text(sig)?).ok()?, false).ok()
+        let sig = minisign_verify::Signature::decode(&text(sig)?).ok()?;
+        key.verify(data, &sig, false).ok()?;
+        sig.trusted_comment().split('\t').any(|p| p.strip_prefix("file:") == Some(name)).then_some(())
     };
     ok().ok_or_else(|| "The update's signature doesn't match, so it won't be installed.".to_string())
 }
@@ -118,7 +121,7 @@ fn check(app: &AppHandle) -> Result<(), String> {
         let url = format!("https://github.com/{REPO}/releases/download/v{v}/Hizou-Setup-{v}.exe");
         let sig = String::from_utf8(get(&format!("{url}.sig"))?).map_err(|e| e.to_string())?;
         let data = get(&url)?;
-        verify(&data, &sig)?;
+        verify(&data, &sig, &format!("Hizou-Setup-{v}.exe"))?;
         let save = |e: std::io::Error| format!("Couldn't save the update: {e}");
         let setup = setup_file(&lib, &v);
         let dir = lib.dir.join("update");
@@ -183,9 +186,13 @@ pub fn install_update(app: AppHandle) -> Result<(), String> {
     let _one = WORKING.lock().unwrap_or_else(|e| e.into_inner());
     let lib = app.state::<Lib>();
     let gone = || "The update file is missing. Check for updates again.".to_string();
-    let setup = setup_file(&lib, &ready(&lib).ok_or_else(gone)?);
+    if crate::files::WORKING.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(crate::files::WAIT.into());
+    }
+    let v = ready(&lib).ok_or_else(gone)?;
+    let setup = setup_file(&lib, &v);
     // Checked again just before it runs, in case the file changed since the download.
-    verify(&fs::read(&setup).map_err(|_| gone())?, &fs::read_to_string(sig_file(&setup)).map_err(|_| gone())?)?;
+    verify(&fs::read(&setup).map_err(|_| gone())?, &fs::read_to_string(sig_file(&setup)).map_err(|_| gone())?, &format!("Hizou-Setup-{v}.exe"))?;
     std::process::Command::new(&setup).arg("--update").spawn().map_err(|e| format!("Couldn't start the update: {e}"))?;
     // Closing the window the normal way saves everything first.
     app.get_webview_window("main").ok_or("no window")?.close().map_err(|e| e.to_string())
@@ -213,8 +220,9 @@ mod tests {
     #[test]
     fn only_the_release_key_is_trusted() {
         let (data, sig) = (include_bytes!("../tests-data/signed.txt"), include_str!("../tests-data/signed.txt.sig"));
-        assert!(verify(data, sig).is_ok());
-        assert!(verify(b"something else", sig).is_err());
-        assert!(verify(data, "").is_err());
+        assert!(verify(data, sig, "signed.txt").is_ok());
+        assert!(verify(data, sig, "signed.tx").is_err());
+        assert!(verify(b"something else", sig, "signed.txt").is_err());
+        assert!(verify(data, "", "signed.txt").is_err());
     }
 }

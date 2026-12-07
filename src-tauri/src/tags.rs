@@ -104,7 +104,7 @@ fn removed(db: &Connection) -> Res<HashMap<u32, Vec<i64>>> {
 /// point into. `loadTags` in src/model.ts reads it.
 #[tauri::command(async)]
 pub fn tags(lib: State<Lib>) -> Res<tauri::ipc::Response> {
-    let see = visible(&lib);
+    let see = visible(crate::library::open(&lib));
     let all = crate::library::open(&lib);
     let db = lib.db();
     let words = words(&db)?;
@@ -159,9 +159,9 @@ pub fn of_item(db: &Connection, item: i64, dur: Option<f64>) -> Res<Vec<Value>> 
     let words = words(db)?;
     let mut out = list(db, "select tag_id from item_tags where item_id=?1", [item], |r| Ok(json!([r.get::<_, i64>(0)?, null, null])))?;
     let blob: Option<Vec<u8>> = db.query_row("select tags from auto.found where item_id=?1", [item], |r| r.get(0)).optional().map_err(err)?;
-    let off = removed(db)?.remove(&(item as u32)).unwrap_or_default();
+    let off = list(db, "select tag_id from not_tags where item_id=?1", [item], |r| Ok(json!(r.get::<_, i64>(0)?)))?;
     for t in unpack(&blob.unwrap_or_default()) {
-        let Some(id) = words.get(&t.word).filter(|id| !off.contains(id)) else { continue };
+        let Some(id) = words.get(&t.word).filter(|id| !off.contains(&json!(id))) else { continue };
         let at = dur.filter(|_| t.at != u16::MAX).map(|d| d * t.at as f64 / 65534.0);
         match out.iter_mut().find(|o| o[0] == *id) {
             None => out.push(json!([id, t.score as f32 / 65535.0, at])),

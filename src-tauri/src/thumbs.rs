@@ -25,6 +25,10 @@ pub struct Req {
 }
 
 impl Req {
+    /// The player closed: let go of the file, so it can be moved or deleted.
+    pub fn none() -> Req {
+        Req { path: String::new(), key: 0, step: 0.0, w: 0, h: 0 }
+    }
     /// `hz-thumb <path> <key> <step> <w> <h>` from the UI script.
     pub fn parse(args: &[String]) -> Option<Req> {
         Some(Req {
@@ -95,6 +99,7 @@ pub(crate) fn start_engine(dll: &PathBuf) -> Option<Mpv> {
         ("audio-display", "no"),
         ("sub-auto", "no"),
         ("audio-file-auto", "no"),
+        ("access-references", "no"),
     ] {
         m.opt(k, v);
     }
@@ -121,6 +126,8 @@ fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Req>) {
     let mut graveyard: VecDeque<HashMap<i64, Box<[u8]>>> = VecDeque::new();
     let mut prefetch: VecDeque<i64> = VecDeque::new();
     let mut base: Option<Req> = None;
+    // The file and size `cache` is for. The UI keeps using its pictures until one of them changes.
+    let mut kept = (String::new(), 0, 0);
 
     loop {
         // Newest explicit request wins; otherwise keep prefetching; otherwise sleep.
@@ -133,6 +140,19 @@ fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Req>) {
         }
         while let Ok(r) = rx.try_recv() {
             latest = Some(r);
+        }
+        if latest.as_ref().is_some_and(|r| r.path.is_empty()) {
+            prefetch.clear();
+            base = None;
+            if let Some(e) = &mut eng {
+                let _ = e.mpv.command(&["stop"]);
+                if e.ok {
+                    wait_for(&e.mpv, Duration::from_secs(2), |ev| matches!(ev, Ev::EndFile).then_some(true));
+                }
+                e.path.clear();
+                e.ok = false;
+            }
+            continue;
         }
         let job = if let Some(r) = latest {
             prefetch = (1..=PREFETCH).flat_map(|d| [r.key + d, r.key - d]).collect();
@@ -164,10 +184,6 @@ fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Req>) {
                 wait_for(&e.mpv, Duration::from_secs(2), |ev| matches!(ev, Ev::EndFile).then_some(true));
             }
             e.path = job.path.clone();
-            graveyard.push_back(std::mem::take(&mut cache));
-            if graveyard.len() > 2 {
-                graveyard.pop_front();
-            }
             let _ = e.mpv.command(&["loadfile", &job.path, "replace"]);
             e.ok = wait_for(&e.mpv, Duration::from_secs(8), |ev| match ev {
                 Ev::FileLoaded => Some(true),
@@ -187,6 +203,9 @@ fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Req>) {
         if e.size != (job.w, job.h) {
             e.mpv.set_prop("vf", &format!("lavfi=[scale={}:{}:flags=bilinear]", job.w, job.h));
             e.size = (job.w, job.h);
+        }
+        if kept != (job.path.clone(), job.w, job.h) {
+            kept = (job.path.clone(), job.w, job.h);
             graveyard.push_back(std::mem::take(&mut cache));
             if graveyard.len() > 2 {
                 graveyard.pop_front();

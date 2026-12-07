@@ -1,7 +1,7 @@
 // The grid, the flow and the list. Only the rows on screen exist in the page, so 100 files and 100,000 files
 // scroll the same.
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { bytes, clock, coverUrl, date, label, many, mediaUrl, quality, SORTS, type Entry, type Library, type Sort, type SortKey } from './model';
+import { bytes, clock, coverUrl, date, label, many, mediaUrl, quality, same, SORTS, type Entry, type Library, type Sort, type SortKey } from './model';
 import { above, GAP, plan, rowAt, type Mode } from './layout';
 import { cx, Icon } from './ui';
 
@@ -33,7 +33,7 @@ const Card = memo(function Card({ lib, e, i, focus, on, selecting, sort, acts, s
       onMouseLeave={() => { clearTimeout(timer.current); setHover(false); }}>
       <div className="hz-pic" style={{ height: pic }}>
         {src ? <img src={src} alt="" decoding="async" draggable={false} /> : <Icon name={e.folder ? 'folder' : e.row.video ? 'film' : 'image'} size={32} />}
-        {hover && e.row && <video src={mediaUrl(`preview/${e.row.item}.mp4`)} autoPlay muted loop playsInline />}
+        {hover && e.row && <video src={mediaUrl(`preview/${e.row.item}.mp4?${e.row.modified}`)} autoPlay muted loop playsInline />}
         {e.folder && <span className="hz-badge hz-badge-folder"><Icon name="folder" size={14} /></span>}
         {e.row?.video && <span className="hz-badge">{[quality(e.row), e.row.dur > 0 && clock(e.row.dur)].filter(Boolean).join('  ')}</span>}
         {e.row?.fav && <span className="hz-fav"><Icon name="heart-on" size={16} /></span>}
@@ -104,8 +104,12 @@ export function Browse({ lib, list, place, size, mode, sort, onSort, acts, focus
     setTop(el.scrollTop);
   }, [p]);
 
+  const on = useRef<Entry>();
   useEffect(() => {
-    if (focus < 0 || focus >= list.length || !box.w) return;
+    const was = on.current, now = list[focus];
+    on.current = now;
+    // Moved along with a list that changed: no need to jump after it.
+    if (!now || !box.w || (was && same(was, now))) return;
     const el = ref.current!, r = p.rowOf(focus), y = p.top(r);
     if (y < el.scrollTop) el.scrollTop = r ? y - GAP : 0;
     else if (y + p.tall(r) > el.scrollTop + box.h) el.scrollTop = y + p.tall(r) - box.h;

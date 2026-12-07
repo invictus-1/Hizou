@@ -7,16 +7,46 @@
 //! Any page in this webview could read those folders, so `allowed_navigation` keeps it on Hizou.
 
 use crate::db::Lib;
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::{mpsc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{Manager, WebviewWindow};
+
+/// Library folders that were mapped, or that the page was told about.
+static MAPPED: Mutex<Option<HashSet<i64>>> = Mutex::new(None);
+
+fn library(lib: &Lib) -> Vec<(i64, String)> {
+    let db = lib.db();
+    let all = db.prepare("select id,path from roots where videos or images").and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect());
+    all.unwrap_or_default()
+}
+
+/// The folders that are there. A network drive that's off can take half a minute to say so, and Hizou
+/// doesn't wait for that.
+fn there(all: Vec<(i64, String)>) -> Vec<(i64, String)> {
+    let (send, answers) = mpsc::channel();
+    for (id, path) in all {
+        let send = send.clone();
+        std::thread::spawn(move || send.send(Path::new(&path).is_dir().then_some((id, path))));
+    }
+    drop(send);
+    let until = Instant::now() + Duration::from_millis(1500);
+    std::iter::from_fn(|| answers.recv_timeout(until.saturating_duration_since(Instant::now())).ok()).flatten().collect()
+}
+
+/// Is there a library folder here now that wasn't when the page loaded? Says so once for each.
+pub fn missed(lib: &Lib, offline: &[String]) -> bool {
+    let mut mapped = MAPPED.lock().unwrap_or_else(|e| e.into_inner());
+    let mapped = mapped.get_or_insert_default();
+    library(lib).into_iter().filter(|(id, p)| !offline.contains(p) && mapped.insert(*id)).count() > 0
+}
 
 fn roots(lib: &Lib) -> Vec<(String, String)> {
     let mut out = vec![("media.hizou.example".to_string(), lib.dir.join("media").to_string_lossy().into_owned())];
-    let db = lib.db();
-    if let Ok(mut st) = db.prepare("select id,path from roots") {
-        if let Ok(rows) = st.query_map([], |r| Ok((format!("lib-{}.hizou.example", r.get::<_, i64>(0)?), r.get::<_, String>(1)?))) {
-            out.extend(rows.flatten().filter(|(_, p)| std::path::Path::new(p).is_dir()));
-        }
-    }
+    let here = there(library(lib));
+    *MAPPED.lock().unwrap_or_else(|e| e.into_inner()) = Some(here.iter().map(|r| r.0).collect());
+    out.extend(here.into_iter().map(|(id, p)| (format!("lib-{id}.hizou.example"), p)));
     out
 }
 

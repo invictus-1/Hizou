@@ -2,7 +2,7 @@
   "name": "hizou",
   "private": true,
   "version": "0.8.0",
-  "license": "MIT",
+  "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "vite",

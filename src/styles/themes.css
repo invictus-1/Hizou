@@ -153,3 +153,11 @@
   --checker-b: #eddfe4;
   --shadow-float: 0 8px 28px rgba(42, 28, 34, 0.16), 0 0 0 1px rgba(42, 28, 34, 0.08);
 }
+
+/* What stands on the storehouse shelves behind the plain themes. */
+:is([data-theme="midnight"], [data-theme="oled"], [data-theme="forest"], [data-theme="plum"], [data-theme="nightshade"], [data-theme="paper"], [data-theme="rose"]) {
+  --shelf-a: var(--accent);
+  --shelf-b: color-mix(in oklab, var(--accent) 60%, #10141a);
+  --shelf-c: color-mix(in oklab, var(--accent) 45%, #8a9096);
+  --shelf-d: color-mix(in oklab, var(--accent) 32%, #262c34);
+}
