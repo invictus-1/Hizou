@@ -93,6 +93,7 @@ fn configure(m: &Mpv, stage: isize, script: &Path, data: &Path) {
         ("ytdl", "no"),
         // A video that says it needs other files too doesn't get them.
         ("access-references", "no"),
+        ("cover-art-auto", "no"),
         ("terminal", "no"),
         ("load-stats-overlay", "no"),
         ("load-console", "no"),

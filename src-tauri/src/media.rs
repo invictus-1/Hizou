@@ -38,6 +38,8 @@ fn reader(path: &Path) -> Result<(impl ImageDecoder, Orientation), String> {
     let mut r = ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| e.to_string())?;
     let mut most = image::Limits::default();
     most.max_alloc = Some(LARGEST);
+    // A picture a billion pixels wide and one high is small until it's resized.
+    (most.max_image_width, most.max_image_height) = (Some(65_535), Some(65_535));
     r.limits(most);
     let mut d = r.into_decoder().map_err(|e| e.to_string())?;
     let turn = d.orientation().unwrap_or(Orientation::NoTransforms);
@@ -205,7 +207,18 @@ fn finish(mut c: Command, secs: u64) -> Option<(Vec<u8>, bool)> {
 }
 
 /// A "video" can really be a list of other files or web addresses, and opening it would contact them.
-/// Lists are text, and no real video or picture starts like that.
+/// These go before every file ffmpeg opens: only formats that hold the video themselves, only from disk.
+/// (srt and ass are subtitles inside an avi.)
+const ONLY_VIDEOS: [&str; 4] = [
+    "-protocol_whitelist",
+    "file",
+    "-format_whitelist",
+    "mov,mp4,matroska,webm,avi,asf,asf_o,flv,live_flv,mpeg,mpegts,mpegvideo,m4v,h264,hevc,obu,ivf,ogg,rm,dv,mxf,wtv,nut,nsv,swf,srt,ass,\
+     gif,apng,image2,bmp_pipe,gif_pipe,jpeg_pipe,jpegls_pipe,j2k_pipe,jpegxl_pipe,jpegxl_anim,png_pipe,tiff_pipe,webp_pipe,webp_anim,qoi_pipe",
+];
+
+/// The same, seen from the first bytes, for the player too. Lists are text, and no real video or
+/// picture starts like that.
 pub fn genuine(path: &Path) -> bool {
     use std::io::Read;
     let mut head = Vec::new();
@@ -237,7 +250,7 @@ fn probe(ffprobe: &Path, j: &mut Job, lib: &Lib) -> Option<()> {
         return None;
     }
     let mut c = quiet(ffprobe);
-    c.args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"]).arg(&j.path);
+    c.args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"]).args(ONLY_VIDEOS).arg(&j.path);
     let v: serde_json::Value = serde_json::from_slice(&finish(c, 120)?.0).ok()?;
     let stream = |t: &str| v["streams"].as_array()?.iter().find(|s| s["codec_type"] == t && s["disposition"]["attached_pic"] != 1);
     let video = stream("video")?;
@@ -275,7 +288,7 @@ pub fn frame(ffmpeg: &Path, path: &Path, at: f64, width: u32) -> Option<DynamicI
         return None;
     }
     let mut c = quiet(ffmpeg);
-    c.args(["-v", "error", "-ss", &format!("{at:.3}"), "-i"]).arg(path).args(["-frames:v", "1", "-vf", &format!("scale='min({width},iw)':-2"), "-f", "image2pipe", "-c:v", "png", "-"]);
+    c.args(["-v", "error"]).args(ONLY_VIDEOS).args(["-ss", &format!("{at:.3}"), "-i"]).arg(path).args(["-frames:v", "1", "-vf", &format!("scale='min({width},iw)':-2"), "-f", "image2pipe", "-c:v", "png", "-"]);
     image::load_from_memory(&finish(c, 120)?.0).ok()
 }
 
@@ -290,7 +303,7 @@ fn preview(ffmpeg: &Path, j: &Job, dur: f64, to: &Path) -> Option<()> {
     let parts = if dur > PARTS as f64 * EACH * 1.5 { PARTS } else { 1 };
     for i in 0..parts {
         let len = if parts == 1 { 9.0 } else { EACH };
-        c.args(["-ss", &format!("{:.3}", dur * i as f64 / parts as f64), "-t", &format!("{len}"), "-i"]).arg(&j.path);
+        c.args(ONLY_VIDEOS).args(["-ss", &format!("{:.3}", dur * i as f64 / parts as f64), "-t", &format!("{len}"), "-i"]).arg(&j.path);
     }
     let mut graph = String::new();
     for i in 0..parts {
@@ -469,6 +482,43 @@ mod tests {
         }
     }
 
+    /// A web stream's list with an empty music tag in front isn't text by its first bytes. ffmpeg itself has to refuse it.
+    #[test]
+    fn a_disguised_list_contacts_nobody() {
+        let Some(ffmpeg) = tool("ffmpeg") else { return };
+        let web = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        web.set_nonblocking(true).unwrap();
+        let at = std::env::temp_dir().join(format!("hizou-list-{}.mp4", std::process::id()));
+        let mut b = b"ID3\x03\0\0\0\0\0\0".to_vec();
+        b.extend(format!(r#"<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011" mediaPresentationDuration="PT10S"><Period><AdaptationSet contentType="video" mimeType="video/mp4"><Representation id="1" bandwidth="1000" codecs="avc1.4d401e" width="64" height="64"><BaseURL>http://{}/</BaseURL><SegmentTemplate media="s$Number$.m4s" initialization="init.mp4" duration="10" startNumber="1"/></Representation></AdaptationSet></Period></MPD>"#, web.local_addr().unwrap()).bytes());
+        std::fs::write(&at, b).unwrap();
+        assert!(genuine(&at) && frame(&ffmpeg, &at, 0.0, 64).is_none());
+        assert!(web.accept().is_err());
+        let _ = std::fs::remove_file(at);
+    }
+
+    /// A real picture and a real video still open.
+    #[test]
+    fn real_files_still_open() {
+        let Some(ffmpeg) = tool("ffmpeg") else { return };
+        for (name, codec) in [("mp4", "mpeg4"), ("mkv", "mpeg4"), ("avi", "mpeg4"), ("wmv", "wmv2"), ("flv", "flv"), ("ts", "mpeg2video"), ("mpg", "mpeg2video"), ("webm", "libvpx"), ("gif", "gif"), ("png", "png"), ("jpg", "mjpeg"), ("webp", "libwebp"), ("avif", "libaom-av1"), ("bmp", "bmp")] {
+            let at = std::env::temp_dir().join(format!("hizou-real-{}.{name}", std::process::id()));
+            let mut c = quiet(&ffmpeg);
+            c.args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=64x64:r=25:d=1", "-pix_fmt", if name == "gif" { "rgb8" } else if matches!(name, "png" | "bmp") { "bgr24" } else if name == "jpg" { "yuvj420p" } else { "yuv420p" }, "-c:v", codec]);
+            if matches!(name, "png" | "jpg" | "webp" | "avif" | "bmp") {
+                c.args(["-frames:v", "1"]);
+            }
+            c.arg(&at);
+            if name == "png" {
+                c = quiet(&ffmpeg);
+                c.args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=64x64:r=25:d=1", "-frames:v", "1"]).arg(&at);
+            }
+            assert!(finish(c, 60).is_some_and(|x| x.1), "making a {name}");
+            assert!(frame(&ffmpeg, &at, 0.0, 64).is_some(), "{name}");
+            let _ = std::fs::remove_file(at);
+        }
+    }
+
     /// 60 bytes that say they're a picture of 4 billion pixels.
     #[test]
     fn a_giant_picture_is_refused() {
@@ -478,6 +528,9 @@ mod tests {
         b.extend([1, 0, 24, 0]);
         b.resize(60, 0);
         std::fs::write(&at, b).unwrap();
+        assert!(load(&at).is_err());
+        // And a real one that is far too wide.
+        RgbImage::new(70_000, 1).save_with_format(&at, image::ImageFormat::Png).unwrap();
         assert!(load(&at).is_err());
         let _ = std::fs::remove_file(at);
     }

@@ -4,6 +4,7 @@ use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_FORCE_ICONIC_REPRESENTATION};
 use windows_sys::Win32::Graphics::Gdi::{GetStockObject, BLACK_BRUSH};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_WITH_ALTERED_SEARCH_PATH};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
@@ -55,6 +56,13 @@ pub fn fit_stage(parent: isize, stage: isize, show: bool) {
         let flags = if show { SWP_SHOWWINDOW } else { SWP_NOACTIVATE };
         SetWindowPos(stage as HWND, HWND_TOP, 0, 0, r.right, r.bottom, flags);
     }
+}
+
+/// Windows keeps the last picture of a minimized window for the taskbar and Alt+Tab. With this on it
+/// shows Hizou's icon there instead.
+pub fn cover_preview(window: isize, on: bool) {
+    let on = i32::from(on);
+    unsafe { DwmSetWindowAttribute(window as HWND, DWMWA_FORCE_ICONIC_REPRESENTATION as u32, (&raw const on).cast(), 4) };
 }
 
 pub fn hide_stage(stage: isize) {

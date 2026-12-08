@@ -135,6 +135,7 @@ fn installed_world() -> Option<String> {
 /// F9: whatever is on screen goes away at once, and private folders lock.
 pub fn hide_now(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
+        win::cover_preview(w.hwnd().map_or(0, |h| h.0 as isize), true);
         let _ = w.minimize();
     }
     // Nothing here waits for the database until it's all out of sight.
@@ -263,6 +264,7 @@ pub fn run() {
                 }
             }
             tauri::WindowEvent::Focused(true) => {
+                win::cover_preview(win.hwnd().map_or(0, |h| h.0 as isize), false);
                 if let Some(p) = player::get(win.app_handle()) {
                     p.refocus();
                 }

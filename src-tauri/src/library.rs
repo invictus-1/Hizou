@@ -193,7 +193,7 @@ pub fn save_smart(lib: State<Lib>, id: Option<i64>, name: String, rule: String) 
     let private = lib.has_pin.load(Ordering::Relaxed) && open(&lib);
     let db = lib.db();
     match id {
-        Some(id) => db.execute("update smart set name=?2,rule=?3 where id=?1", params![id, name.trim(), rule]).map(|_| id),
+        Some(id) => db.execute("update smart set name=?2,rule=?3,private=private or ?4 where id=?1", params![id, name.trim(), rule, private]).map(|_| id),
         None => db.execute("insert into smart(name,rule,private) values(?1,?2,?3)", params![name.trim(), rule, private]).map(|_| db.last_insert_rowid()),
     }
     .map_err(err)
