@@ -439,6 +439,12 @@ fn main() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Hizou Setup");
+        .build(tauri::generate_context!())
+        .expect("error while running Hizou Setup")
+        .run(|app, event| {
+            // Closed with Alt+F4 or from the taskbar: the clean-up still has to run.
+            if let tauri::RunEvent::Exit = event {
+                remove_folder_later(&app.state::<AppState>());
+            }
+        });
 }
