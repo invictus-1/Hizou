@@ -43,11 +43,14 @@ export function Home({ lib, lit, world, worlds, surprise, asking, unlock, work, 
   world: string; worlds: (x: number, y: number) => void; surprise: () => void;
   /** The PIN box or a menu is open in front of the hall. */
   asking: boolean; unlock: () => void;
-  lib: Library; lit: boolean; work: string; update: Update | null; setUpdate: (u: Update) => void; go: (v: View) => void; leave: () => void; say: Say;
+  /** Null while it loads: the hall is there at once, the counts follow. */
+  lib: Library | null; lit: boolean; work: string; update: Update | null; setUpdate: (u: Update) => void; go: (v: View) => void; leave: () => void; say: Say;
 }) {
   const hall = useRef<HTMLDivElement>(null);
   const [into, setInto] = useState(-1);
-  const counts = useMemo(() => DOORS.map((d) => d.n(lib)), [lib]);
+  const counts = useMemo(() => DOORS.map((d) => (lib ? d.n(lib) : '')), [lib]);
+  // A door chosen before the library is in: walked through as soon as it is.
+  const [wanted, setWanted] = useState(-1);
   const shelves = useMemo(() => DOORS.map((d, i) => inside(d.things, i, palette(world))), [world]);
   const place = useMemo(() => scene(world), [world]);
   const update_ = useUpdateCheck(setUpdate, say);
@@ -56,6 +59,7 @@ export function Home({ lib, lit, world, worlds, surprise, asking, unlock, work, 
   /** Walks up to a door and through it. */
   const enter = (i: number) => {
     if (into >= 0) return;
+    if (!lib) return setWanted(i);
     setInto(i);
     if (still()) { go(DOORS[i].to); return leave(); }
     const r = doors()[i].querySelector('.hm-frame')!.getBoundingClientRect();
@@ -66,6 +70,7 @@ export function Home({ lib, lit, world, worlds, surprise, asking, unlock, work, 
     // would have it drawn again and again at 4K.
     setTimeout(() => document.startViewTransition(() => flushSync(leave)), 360);
   };
+  useEffect(() => { if (lib && wanted >= 0) { setWanted(-1); enter(wanted); } }, [lib]);
   useEffect(() => {
     // The library is right behind this, so keys stop here. F9 and the browser keys App switches off go on.
     const key = (e: KeyboardEvent) => {
@@ -76,7 +81,7 @@ export function Home({ lib, lit, world, worlds, surprise, asking, unlock, work, 
       const n = Number(e.key), all = doors(), at = all.indexOf(document.activeElement as HTMLButtonElement);
       if (n >= 1 && n <= DOORS.length) enter(n - 1);
       else if ((e.key === 'r' || e.key === 'R') && into < 0) surprise();
-      else if (e.key === 'Escape' && into < 0) leave();
+      else if (e.key === 'Escape' && into < 0 && lib) leave();
       else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); all[(at + 1) % all.length].focus(); }
       else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); all[((at < 0 ? 0 : at) + all.length - 1) % all.length].focus(); }
     };
@@ -90,17 +95,17 @@ export function Home({ lib, lit, world, worlds, surprise, asking, unlock, work, 
       {world === 'dark' && <div className="hm-light" />}
       <nav className="hm-doors" aria-label="Where to?">
         {DOORS.map((d, i) => (
-          <button key={d.sign} type="button" className={cx('hm-door', into === i && 'on')} style={{ '--n': i } as React.CSSProperties} onClick={() => enter(i)}>
+          <button key={d.sign} type="button" className={cx('hm-door', (into === i || wanted === i) && 'on')} style={{ '--n': i } as React.CSSProperties} onClick={() => enter(i)}>
             <span className="hm-plate"><b>{d.name}</b><em>{counts[i]}</em></span>
             <span className="hm-frame" aria-hidden="true"><Drawn className="hm-shelf" html={shelves[i]} /><span className="hm-glow" />
               <span className="hm-leaf hm-leaf-l"><b>{d.sign}</b><i /></span><span className="hm-leaf hm-leaf-r"><b>{d.sign}</b><i /></span></span>
           </button>))}
       </nav>
       <footer className="hm-floor">
-        <div><h1>Where to?</h1><p role="status">{work || `${many(inView(lib, () => true), 'file')} in your library`}</p></div>
+        <div><h1>Where to?</h1><p role="status">{work || (lib ? `${many(inView(lib, () => true), 'file')} in your library` : 'Opening your library…')}</p></div>
         <Button icon="dice" title="Opens something at random (R)" onClick={surprise}>Surprise me</Button>
         <Button icon="image" aria-haspopup="menu" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); worlds(r.left, r.top - 372); }}>Change world</Button>
-        {lib.locked && lib.hasPin && <Button icon="lock" onClick={unlock}>Unlock private folders</Button>}
+        {lib?.locked && lib.hasPin && <Button icon="lock" onClick={unlock}>Unlock private folders</Button>}
         {update && <div className="hm-update"><p role="status">{update.ready ? `Hizou ${update.ready} is ready. You have ${update.current}.` : `Hizou ${update.current}${update_.state === 'done' ? ' is the newest version' : ''}`}</p>
           {update.ready ? <Button variant="primary" onClick={() => invoke('install_update').catch(say)}>Update to {update.ready}</Button>
             : <Button disabled={update_.state === 'checking'} onClick={update_.check}>{update_.state === 'checking' ? 'Checking…' : 'Check for updates'}</Button>}</div>}

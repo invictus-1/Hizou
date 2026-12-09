@@ -170,9 +170,11 @@ export default function App() {
       try {
         const none = await invoke<boolean>('is_empty');
         setEmpty(none);
-        if (!none) { await reload(); sessionStorage.setItem('hizou.in', '1'); await askedForSettings(); }
-        await Promise.all([shut, new Promise(requestAnimationFrame)]);
-        if (first) { setGate('open'); await wait(still() ? 50 : 1300); } else { await invoke('show_main'); invoke('warm_player').catch(say); }
+        const loaded = none ? null : (async () => { await reload(); sessionStorage.setItem('hizou.in', '1'); await askedForSettings(); })();
+        // The hall needs no library to be drawn, so the gate doesn't wait for a big one: its counts follow.
+        await Promise.all([shut, first ? null : loaded, new Promise(requestAnimationFrame)]);
+        if (first) { setGate('open'); await wait(still() ? 50 : 1300); setGate(''); } else { await invoke('show_main'); invoke('warm_player').catch(say); }
+        await loaded;
         const note = sessionStorage.getItem('hizou.note');
         if (note) { sessionStorage.removeItem('hizou.note'); say(note); }
         if (!none) scan(false);
@@ -373,7 +375,7 @@ export default function App() {
 
   const doors = gate && <Gate open={gate === 'open'} slam={slam} look={gateLook || look} />;
   if (empty) return <>{doors}{<Welcome busy={!!job} after={afterImport} addFolder={addFolder} say={say} />}{job && <div className="hz-toast">{job.what}{job.total > 0 && ` ${job.done.toLocaleString()} of ${job.total.toLocaleString()}`}</div>}{toast && !job && <div className="hz-toast">{toast}</div>}</>;
-  if (!lib) return <>{doors}{toast && <div className="hz-toast">{toast}</div>}</>;
+  if (!lib) return <>{doors}{home && <Home {...{ lib, update, setUpdate, go, say, surprise }} world={worldOf(look)} lit={gate !== 'shut' || slam} asking={asking} worlds={(x, y) => setPlaces({ x, y, worlds: true })} unlock={() => setAsking(true)} leave={() => setHome(false)} work="" />}{toast && <div className="hz-toast">{toast}</div>}</>;
 
   const folder = view.t === 'folder' ? lib.folders.get(view.id) : undefined;
   const trail: Folder[] = [];
