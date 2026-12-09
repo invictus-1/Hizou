@@ -247,7 +247,8 @@ export function Stats({ lib, open, say }: { lib: Library; open: (r: Row) => void
 
 /* ---------- Stash import ---------- */
 type Report = { lines: Array<{ label: string; stash: number; hizou: number }>; skipped: string[] };
-export function StashImport({ busy, after, say, again }: { busy: boolean; after: () => Promise<void>; say: Say; again?: boolean }) {
+/** The report takes the place of `children` too. */
+export function StashImport({ busy, after, say, again, children }: { busy: boolean; after: () => Promise<void>; say: Say; again?: boolean; children?: React.ReactNode }) {
   const [dir, setDir] = useState<string | null>(null);
   const [report, setReport] = useState<Report | null>(null);
   const [working, setWorking] = useState(false);
@@ -265,19 +266,21 @@ export function StashImport({ busy, after, say, again }: { busy: boolean; after:
     </div>
   );
   return (
-    <div className="hz-import"><p className="hz-path">{dir ?? 'Choose the folder that has stash-go.sqlite in it.'}</p>
-      <div className="hz-row"><Button variant={again ? 'quiet' : 'primary'} disabled={!dir || busy || working} onClick={run}>{working ? 'Importing…' : again ? 'Import again' : 'Import from Stash'}</Button>
+    <>{children}<div className="hz-import"><p className="hz-path">{dir ?? 'Choose the folder that has stash-go.sqlite in it.'}</p>
+      <div className="hz-row"><Button disabled={!dir || busy || working} onClick={run}>{working ? 'Importing…' : again ? 'Import again' : 'Import from Stash'}</Button>
         <Button variant="ghost" disabled={busy || working} onClick={async () => { const d = await pickFolder({ directory: true, title: 'Your Stash folder' }); if (typeof d === 'string') setDir(d); }}>Choose another folder</Button></div>
-    </div>
+    </div></>
   );
 }
 
 export function Welcome({ busy, after, addFolder, say }: { busy: boolean; after: () => Promise<void>; addFolder: () => void; say: Say }) {
   return (
     <div className="hz-welcome"><h1>Hizou <span>秘蔵</span></h1>
-      <p>Bring your Stash library over with its plays, O-counts, resume points, covers and previews. Stash itself isn't changed.</p>
-      <StashImport {...{ busy, after, say }} />
-      <p className="hz-or">No Stash? <Button variant="ghost" icon="folder" disabled={busy} onClick={addFolder}>Add a folder</Button></p>
+      <StashImport {...{ busy, after, say }}>
+        <p>Add the folders your videos and images are in. Your files stay where they are.</p>
+        <div className="hz-row"><Button variant="primary" icon="folder" disabled={busy} onClick={addFolder}>Add a folder</Button></div>
+        <p className="hz-or">Coming from Stash? Bring your library over with its plays, O-counts, resume points, covers and previews. Stash itself isn't changed.</p>
+      </StashImport>
     </div>
   );
 }

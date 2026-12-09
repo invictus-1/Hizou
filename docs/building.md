@@ -18,4 +18,8 @@ That makes `Hizou Setup.exe`. After changing dependencies, run `python tools/not
 
 ## Releasing
 
-Commit your changes, then run `npm run release -- 1.2.3 "What changed"`. It needs the signing key in `%USERPROFILE%\.hizou-release\update.key`. Keep a backup of that key and never commit it: without it, installed copies can't accept new updates.
+Commit your changes, then:
+
+1. Run `npm run release -- 1.2.3`. It sets the version, builds and checks `release/Hizou-Setup-1.2.3.exe`, and commits.
+2. Test that setup and sign it, which makes `Hizou-Setup-1.2.3.exe.sig` beside it. The signing key is locked with a password and never in this repository. Keep a backup of it: without it, installed copies can't accept new updates.
+3. Run `npm run release -- 1.2.3 "What changed"`, or with a file that has the notes. It checks the signature and publishes.

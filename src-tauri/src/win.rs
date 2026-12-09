@@ -3,11 +3,13 @@
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
-use windows_sys::Win32::Foundation::{HWND, RECT};
-use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_FORCE_ICONIC_REPRESENTATION};
+use std::sync::atomic::{AtomicU32, Ordering};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_FORCE_ICONIC_REPRESENTATION, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows_sys::Win32::Graphics::Gdi::{GetStockObject, BLACK_BRUSH};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_WITH_ALTERED_SEARCH_PATH};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 fn wide(s: &str) -> Vec<u16> {
@@ -63,6 +65,39 @@ pub fn fit_stage(parent: isize, stage: isize, show: bool) {
 pub fn cover_preview(window: isize, on: bool) {
     let on = i32::from(on);
     unsafe { DwmSetWindowAttribute(window as HWND, DWMWA_FORCE_ICONIC_REPRESENTATION as u32, (&raw const on).cast(), 4) };
+}
+
+/// The title bar's colour, 0x00BBGGRR. Until the page says otherwise it's the storehouse's, as in tauri.conf.json.
+static TITLE_BAR: AtomicU32 = AtomicU32::new(0x12100a);
+
+/// Gives Windows' title bar this colour (red, green, blue), with light text if it's a dark one. Windows 10
+/// only knows dark and light.
+pub fn title_bar(window: isize, [r, g, b]: [u8; 3]) {
+    TITLE_BAR.store(u32::from_le_bytes([r, g, b, 0]), Ordering::Relaxed);
+    paint_title_bar(window as HWND);
+}
+
+fn paint_title_bar(window: HWND) {
+    let color = TITLE_BAR.load(Ordering::Relaxed);
+    let [r, g, b, _] = color.to_le_bytes().map(u32::from);
+    let dark = i32::from(r * 299 + g * 587 + b * 114 < 128_000);
+    unsafe {
+        DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, (&raw const dark).cast(), 4);
+        DwmSetWindowAttribute(window, DWMWA_CAPTION_COLOR as u32, (&raw const color).cast(), 4);
+    }
+}
+
+/// Whenever any Windows setting changes, Tauri makes the title bar as dark or light as Windows is, mostly
+/// without saying so. This puts it right again. Call on the main thread.
+pub fn keep_title_bar(window: isize) {
+    unsafe extern "system" fn after(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+        let done = DefSubclassProc(h, msg, w, l);
+        if msg == WM_SETTINGCHANGE {
+            paint_title_bar(h);
+        }
+        done
+    }
+    unsafe { SetWindowSubclass(window as HWND, Some(after), 1, 0) };
 }
 
 pub fn hide_stage(stage: isize) {

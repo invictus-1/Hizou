@@ -119,6 +119,12 @@ fn close_now(window: WebviewWindow) {
 }
 static CLOSING: AtomicBool = AtomicBool::new(false);
 
+/// The title bar goes with the theme: the page sends the colour behind everything (red, green, blue).
+#[tauri::command]
+fn title_bar(window: WebviewWindow, color: [u8; 3]) {
+    win::title_bar(window.hwnd().map_or(0, |h| h.0 as isize), color);
+}
+
 /// Hizou was asked to open its settings (`--settings`). Each time is answered once.
 #[tauri::command]
 fn wants_settings() -> bool {
@@ -250,6 +256,7 @@ pub fn run() {
             let win = builder.build()?;
             // The simpler drawing: the taskbar has no room for the shelves.
             let _ = win.set_icon(tauri::include_image!("icons/window.png"));
+            win::keep_title_bar(win.hwnd().map_or(0, |h| h.0 as isize));
             winstate::restore(&win);
             folderhost::start(&win);
             update::start(app.handle());
@@ -309,6 +316,7 @@ pub fn run() {
             play,
             warm_player,
             close_now,
+            title_bar,
             wants_settings,
             hide,
             lock,

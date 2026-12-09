@@ -92,7 +92,10 @@ export default function App() {
       freshTags();
     } catch (e) { say(e); }
   }, []);
-  useLayoutEffect(() => { document.documentElement.dataset.theme = look; }, [look]);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = look;
+    invoke('title_bar', { color: getComputedStyle(document.body).backgroundColor.match(/\d+/g)!.map(Number) }).catch(say);
+  }, [look]);
   const setTheme = (t: string) => { saveTheme(t); setLook(lookFor(t)); };
   /** The gate falls shut, quickly. */
   const shutGate = async () => {

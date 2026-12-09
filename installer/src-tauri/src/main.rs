@@ -35,7 +35,6 @@ const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstal
 const WORLD: &str = "world.txt";
 const MAGIC: &[u8; 8] = b"HIZOUPK1";
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 
 /// Tests install here instead, without shortcuts or a Settings → Apps entry.
@@ -342,7 +341,7 @@ fn do_uninstall(app: &AppHandle) -> Result<(), String> {
     }
     emit(2);
     let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(UNINSTALL_KEY);
-    // This exe may be running from the install folder: remove the folder after we exit.
+    // This exe may be running from the install folder: it steps aside at the very end.
     if let Some(state) = app.try_state::<AppState>() {
         *state.cleanup.lock().unwrap() = Some(dir);
     }
@@ -362,24 +361,16 @@ fn launch() -> Result<(), String> {
 
 #[tauri::command]
 fn quit(app: AppHandle, state: State<AppState>) {
-    remove_folder_later(&state);
+    step_aside(&state);
     app.exit(0);
 }
 
-fn remove_folder_later(state: &AppState) {
+fn step_aside(state: &AppState) {
     if let Some(dir) = state.cleanup.lock().unwrap().take() {
-        // Once this process has exited, remove the uninstaller and then the install folder, if
-        // nothing else is in it. Retries for about a minute in case the exe is still locked, and
-        // stops if Hizou.exe reappears (a reinstall started). The path goes in through an
-        // environment variable, so nothing in it can be read as part of the command.
-        let script = format!("/c for /l %i in (1,1,60) do @(%SystemRoot%\\System32\\ping.exe -n 2 127.0.0.1 >nul & (if exist \"%HIZOU_DIR%\\{EXE}\" exit) & del /f /q \"%HIZOU_DIR%\\{UNINSTALLER}\" 2>nul & rmdir \"%HIZOU_DIR%\" 2>nul & (if not exist \"%HIZOU_DIR%\\{UNINSTALLER}\" exit))");
-        let system = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from).join("System32");
-        let _ = Command::new(system.join("cmd.exe"))
-            .env("HIZOU_DIR", &dir)
-            .raw_arg(script)
-            .current_dir(std::env::temp_dir())
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
+        // A running exe can't be deleted, but it can be moved. Then the install folder goes, if nothing
+        // else is in it.
+        let _ = fs::rename(dir.join(UNINSTALLER), std::env::temp_dir().join(format!("hizou-uninstalled-{}.tmp", std::process::id())));
+        let _ = fs::remove_dir(&dir);
     }
 }
 
@@ -414,7 +405,7 @@ fn main() {
                         _ => do_install(&handle, has_desktop_link(), mode == Mode::Update),
                     };
                     if let Some(state) = handle.try_state::<AppState>() {
-                        remove_folder_later(&state);
+                        step_aside(&state);
                     }
                     std::process::exit(if result.is_ok() { 0 } else { 1 });
                 });
@@ -444,7 +435,7 @@ fn main() {
         .run(|app, event| {
             // Closed with Alt+F4 or from the taskbar: the clean-up still has to run.
             if let tauri::RunEvent::Exit = event {
-                remove_folder_later(&app.state::<AppState>());
+                step_aside(&app.state::<AppState>());
             }
         });
 }
