@@ -49,7 +49,7 @@ const player = (what: string, value: string | null) => {
 };
 
 const TREE: Record<string, string[]> = { '/storage/emulated/0': ['DCIM', 'Download', 'Hizou backup', 'Movies', 'Pictures'], '/storage/emulated/0/Download': ['Old things'] };
-const own: any[] = ask.has('own') ? [{ id: 2 ** 40 + 1, path: '/storage/emulated/0/DCIM', there: true, guard: 0, files: 5210, bytes: 4.1e10, sealed: 0, originals: 0, lost: 0 }] : [];
+const own: any[] = ask.has('own') ? [{ id: 2 ** 40 + 1, path: '/storage/emulated/0/DCIM', there: true, guard: 0, files: 5210, bytes: 4.1e10, sealed: ask.has('lost') ? 5210 : 0, originals: 0, lost: ask.has('lost') ? 12 : 0 }] : [];
 /* ---------- encrypting that only counts ---------- */
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms)), dirs: any[] = [];
 let password = ask.has('gate') || !ask.has('own') ? 'test' : '', sealed = !ask.has('own'), running: any = null, stop = false, pending = '';

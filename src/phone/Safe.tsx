@@ -37,7 +37,7 @@ export function Keep({ folder: f, free, left, busy, choose, take, onClose }: { f
       <div className="ph-ways" role="radiogroup" aria-label={`How ${last(f.path)} is kept`}>{ways.map(([name, text], i) => (
         <button key={i} type="button" role="radio" aria-checked={to === i} className={cx(to === i && 'on')} onClick={() => setTo(i)}><span><b>{name}</b>{text}</span><i /></button>))}</div>
       {note && <p>{note}</p>}
-      {to > f.guard && free != null && room > free && <p className="hz-wrong">There's {bytes(free)} free, which isn't enough for all of it. It stops when it's full. Then you can remove the originals of what's done, and go on.</p>}
+      {to > f.guard && free != null && room > free && <p className="hz-wrong">There's {bytes(free)} free, which isn't enough for all of it. It stops when it's full.{to === 2 && " Then you can remove the originals of what's done, and go on."}</p>}
       {to > f.guard && left && <><p><b>An earlier Hizou on this phone left encrypted files.</b> If you still know their password, open them first, and the new ones go with them. If not, Hizou makes a second folder and leaves that one alone.</p><Button icon="lock" onClick={() => { left(); close(); }}>Open them first</Button></>}
       <Button variant="primary" disabled={busy || stuck || to === f.guard} onClick={() => { choose(to); close(); }}>{busy ? 'Wait until Hizou is done' : to === f.guard ? 'This is how it is now' : back ? 'Put everything back' : to === 2 ? 'Encrypt them' : to === 1 ? 'Add encrypted copies' : 'Leave them as they are'}</Button>
       {f.sealed === 0 && <Button disabled={busy} onClick={() => { take(); close(); }}>Take this folder out of Hizou</Button>}</div>}</Sheet>
