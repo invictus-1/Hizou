@@ -11,7 +11,7 @@ try {
   await h.until(`document.querySelectorAll('.hz-side button').length > 5 && !document.querySelector('.wg')`, 60000); await sleep(1500);
   if (await h.run(`return !!document.querySelector('.hm')`)) { await h.key('Escape', 'Escape', 27); await sleep(400); }
   await h.run(`[...document.querySelectorAll('.hz-side button')].find((b) => b.querySelector('span')?.textContent === 'Images').click()`); await sleep(500);
-  await view('Flow'); await h.run(`document.querySelector('.hz-scroll').scrollTop = 0`); await sleep(1200);
+  await view('Flow'); await h.run(`document.querySelector('.hz-scroll').scrollTop = 0`); await sleep(3500); // new covers settle into their shapes
   const all = await cards(), rows = Object.values(Object.groupBy(all, (c) => Math.round(c.y)));
   const full = rows.slice(0, -1);
   check('rows reach both edges', full.length > 0 && full.every((r) => Math.abs(r[0].x - 16) < 2 && Math.abs(r.at(-1).x + r.at(-1).w - (r[0].wide - 16)) < 2), `${rows.length} rows`);

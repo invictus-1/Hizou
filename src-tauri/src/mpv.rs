@@ -70,6 +70,62 @@ struct ClientMessage {
 
 type Handle = *mut c_void;
 
+/* ---------- videos that aren't files (mpv's stream_cb.h) ---------- */
+
+pub trait Stream: std::io::Read + std::io::Seek + Send {}
+impl<T: std::io::Read + std::io::Seek + Send> Stream for T {}
+/// Gives a stream and its length for an address.
+pub type Opener = fn(&str) -> Option<(Box<dyn Stream>, u64)>;
+
+#[repr(C)]
+struct StreamInfo {
+    cookie: *mut c_void,
+    read: Option<unsafe extern "C" fn(*mut c_void, *mut c_char, u64) -> i64>,
+    seek: Option<unsafe extern "C" fn(*mut c_void, i64) -> i64>,
+    size: Option<unsafe extern "C" fn(*mut c_void) -> i64>,
+    close: Option<unsafe extern "C" fn(*mut c_void)>,
+    cancel: Option<unsafe extern "C" fn(*mut c_void)>,
+}
+type StreamOpen = unsafe extern "C" fn(*mut c_void, *mut c_char, *mut StreamInfo) -> c_int;
+type Open = (Box<dyn Stream>, u64);
+
+// mpv uses one stream from one thread at a time. A panic mustn't go through it.
+fn safely<T>(bad: T, f: impl FnOnce() -> T) -> T {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or(bad)
+}
+
+unsafe extern "C" fn stream_open(opener: *mut c_void, uri: *mut c_char, info: *mut StreamInfo) -> c_int {
+    const LOADING_FAILED: c_int = -13;
+    safely(LOADING_FAILED, || {
+        let open: Opener = std::mem::transmute(opener);
+        let uri = CStr::from_ptr(uri).to_string_lossy();
+        let Some(s) = open(&uri) else { return LOADING_FAILED };
+        let s: Box<Open> = Box::new(s);
+        *info = StreamInfo { cookie: Box::into_raw(s) as *mut c_void, read: Some(stream_read), seek: Some(stream_seek), size: Some(stream_size), close: Some(stream_close), cancel: None };
+        0
+    })
+}
+
+unsafe extern "C" fn stream_read(s: *mut c_void, buf: *mut c_char, n: u64) -> i64 {
+    safely(-1, || {
+        let to = std::slice::from_raw_parts_mut(buf as *mut u8, n as usize);
+        (*(s as *mut Open)).0.read(to).map_or(-1, |n| n as i64)
+    })
+}
+
+unsafe extern "C" fn stream_seek(s: *mut c_void, at: i64) -> i64 {
+    const GENERIC: i64 = -20;
+    safely(GENERIC, || (*(s as *mut Open)).0.seek(std::io::SeekFrom::Start(at.max(0) as u64)).map_or(GENERIC, |n| n as i64))
+}
+
+unsafe extern "C" fn stream_size(s: *mut c_void) -> i64 {
+    (*(s as *mut Open)).1 as i64
+}
+
+unsafe extern "C" fn stream_close(s: *mut c_void) {
+    safely((), || drop(Box::from_raw(s as *mut Open)));
+}
+
 struct Api {
     create: unsafe extern "C" fn() -> Handle,
     initialize: unsafe extern "C" fn(Handle) -> c_int,
@@ -84,6 +140,7 @@ struct Api {
     wait_event: unsafe extern "C" fn(Handle, f64) -> *mut Event,
     terminate_destroy: unsafe extern "C" fn(Handle),
     free: unsafe extern "C" fn(*mut c_void),
+    stream_cb_add_ro: unsafe extern "C" fn(Handle, *const c_char, *mut c_void, StreamOpen) -> c_int,
     error_string: unsafe extern "C" fn(c_int) -> *const c_char,
 }
 
@@ -129,6 +186,7 @@ impl Mpv {
             wait_event: sym!("mpv_wait_event"),
             terminate_destroy: sym!("mpv_terminate_destroy"),
             free: sym!("mpv_free"),
+            stream_cb_add_ro: sym!("mpv_stream_cb_add_ro"),
             error_string: sym!("mpv_error_string"),
         };
         let h = unsafe { (api.create)() };
@@ -187,6 +245,15 @@ impl Mpv {
             o += &format!(",format_whitelist=%{}%{ok}", ok.len());
         }
         self.set_prop("demuxer-lavf-o", &o);
+    }
+
+    /// From now on `<protocol>://<what>` is read from what `open` gives for it.
+    pub fn serve(&self, protocol: &str, open: Opener) {
+        let p = cstr(protocol);
+        let rc = unsafe { (self.api.stream_cb_add_ro)(self.h, p.as_ptr(), open as *mut c_void, stream_open) };
+        if rc < 0 {
+            eprintln!("[hizou] {protocol}: {}", self.err(rc));
+        }
     }
 
     pub fn set_prop(&self, name: &str, value: &str) {

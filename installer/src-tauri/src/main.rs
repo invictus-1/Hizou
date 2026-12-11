@@ -333,7 +333,7 @@ fn do_uninstall(app: &AppHandle) -> Result<(), String> {
     }
     emit(1);
     fs::remove_file(&exe).or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(err("Couldn't remove Hizou"))?;
-    for f in [WORLD, "libmpv-2.dll", "onnxruntime.dll", "DirectML.dll", "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"] {
+    for f in [WORLD, "Hizou Rescue.exe", "libmpv-2.dll", "onnxruntime.dll", "DirectML.dll", "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"] {
         let _ = fs::remove_file(dir.join(f));
     }
     for d in ["player", "licenses"] {

@@ -4,17 +4,21 @@ import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Browse, type Acts } from './Browse';
-import { entries, inPageOrder, same, type Entry, loadLibrary, newCovers, loadTags, label, many, NO_FILTER, patch, retag, tagsOf, SORTS, viewKey, type Filter, type Folder, type Library, type Row, type Sort, type Rule, type Smart, type SortKey, type View } from './model';
+import { coverUrl, entries, inPageOrder, same, type Entry, loadLibrary, newCovers, loadTags, label, many, NO_FILTER, patch, retag, tagsOf, SORTS, viewKey, type Filter, type Folder, type Library, type Row, type Sort, type Rule, type Smart, type SortKey, type View } from './model';
 import { Compare, Delete, MoveTo } from './Files';
 import { Duplicates } from './Duplicates';
-import { Gate, Home } from './Home';
+import { Gate, Home, Lock } from './Home';
 import type { Mode } from './layout';
 import { hearts, slide, still } from './motion';
 import { lookFor, startLook, SURPRISE, worldOf, WORLDS } from './worlds';
 import { Details, Settings, Stats, Viewer, Welcome, type Taps, type Update } from './Panels';
+import { saveCopies, vaultNews, vaultPart, vaultText, VaultTrouble, type VaultDone, type VaultJob } from './Vault';
 import { Search, TagBox, TagsPage, taggerText, type TaggerNow } from './Tags';
 import { Button, cx, Dialog, Icon, IconButton, Menu, Pick, useSaved, type IconName, type MenuItem } from './ui';
 
+type Tab = { id: number; file: number; on: boolean };
+/** As many as the player takes (player.rs). */
+const MOST_TABS = 30;
 type Job = { what: string; done: number; total: number } | null;
 /** Images used to show their details first and videos to play. Now both show details, and a choice made for images stays. */
 const firstTaps: Taps = { image: /"image":"open"/.test(localStorage.getItem('hizou.taps') ?? '') ? 'open' : 'details', video: 'details' };
@@ -37,6 +41,9 @@ export default function App() {
   const [lib, setLib] = useState<Library | null>(null);
   const [empty, setEmpty] = useState(false);
   const [job, setJob] = useState<Job>(null);
+  /** Encrypting, checking and the like (Vault.tsx). */
+  const [vault, setVault] = useState<VaultJob>(null);
+  const [trouble, setTrouble] = useState<VaultDone | null>(null);
   const [toast, setToast] = useState('');
   const [update, setUpdate] = useState<Update | null>(null);
   const [tagger, setTagger] = useState<TaggerNow>({ phase: '', done: 0, total: 0, error: null });
@@ -48,6 +55,9 @@ export default function App() {
   const [first] = useState(() => atHome && !sessionStorage.getItem('hizou.in'));
   const [gate, setGate] = useState<'' | 'shut' | 'open'>(first ? 'shut' : '');
   const [slam, setSlam] = useState(false);
+  /** The gates have a password and nobody has given it yet. There's nothing here but the gate then. */
+  const [shut, setShut] = useState(false);
+  const entered = useRef<() => void>();
   const [gateLook, setGateLook] = useState('');
   const [home, setHome] = useState(first);
   const [view, setView] = useSaved<View>('view', { t: 'videos' });
@@ -65,6 +75,9 @@ export default function App() {
   const [detail, setDetail] = useState<number | null>(null);
   const [menu, setMenu] = useState<{ e: Entry; x: number; y: number } | null>(null);
   const [viewer, setViewer] = useState<{ rows: Row[]; start: number; show?: boolean } | null>(null);
+  /** Videos open in the player, which keeps them while you're here. */
+  const [tabs, setTabs] = useState<Tab[]>([]);
+  const [shapes, setShapes] = useState(0), reshape = useRef(0);
   const [saving, setSaving] = useState<{ id?: number; name: string; rule: Rule } | null>(null);
   /** The menu for right-clicking anywhere that isn't a file, or the list of worlds. */
   const [places, setPlaces] = useState<{ x: number; y: number; worlds?: boolean } | null>(null);
@@ -142,38 +155,55 @@ export default function App() {
     } catch (e) { say(e); }
   }, []);
 
+  const vaultDone = (d: VaultDone) => {
+    const news = vaultNews(d);
+    if (d.sum?.failed) setTrouble(d); else if (news) say(news);
+    if (d.what !== 'tidy' && d.what !== 'check' && d.what !== 'backup' && d.what !== 'off') reload();
+  };
+  /** Something may have gone on, or ended, behind shut gates. */
+  const askVault = () => { invoke<{ running: VaultJob; last: VaultDone | null }>('vault_status').then((s) => { setVault(s.running); if (s.last) vaultDone(s.last); }, () => {}); };
+
   useEffect(() => {
     const off = [
       listen<Job>('job', (e) => setJob(e.payload)),
+      listen<VaultJob>('vault', (e) => setVault(e.payload)),
+      listen<VaultDone>('vault-done', (e) => { setVault(null); vaultDone(e.payload); }),
       listen<any[][]>('rows', (e) => setLib((l) => l && patch(l, e.payload))),
-      listen<number[][]>('covers', (e) => newCovers(e.payload)),
+      listen<number[][]>('covers', (e) => { if (newCovers(e.payload)) { clearTimeout(reshape.current); reshape.current = window.setTimeout(() => setShapes((n) => n + 1), 500); } }),
       listen<Update>('update', (e) => setUpdate(e.payload)),
       listen<TaggerNow>('tagger', (e) => { setTagger(e.payload); if (e.payload.phase === 'tagging' && e.payload.done && Date.now() - tagged.current > 60000) freshTags(); }),
       listen('tags', reload),
+      listen<Tab[]>('player-tabs', (e) => setTabs(e.payload)),
       // Closing: the gate falls shut first, unless there's nobody to see it. Hizou closes by itself if this hangs.
       listen('closing', async () => { if (!still() && localStorage.getItem('hizou.home') !== 'false' && !document.hidden && !document.querySelector('.wg')) await shutGate(); invoke('close_now'); }),
       listen<string>('notice', (e) => say(e.payload)),
-      listen('settings', () => askedForSettings()),
-      listen('locked', () => { era.current++; setLib((l) => (l?.hasPin ? null : l)); setViewer(null); setSaving(null); setSmartMenu(null); setPlaces(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setCompare([]); setMoving([]); setDeleting([]); setPast([]); setView({ t: 'videos' }); setHome(localStorage.getItem('hizou.home') !== 'false'); reload(); }),
+      // Asked while the gates are shut: it's looked at again once they open.
+      listen('settings', () => askedForSettings().catch(() => {})),
+      listen<boolean>('locked', (e) => { era.current++; if (e.payload) { setShut(true); setAsking(false); setToast(''); } setLib((l) => (e.payload || l?.hasPin ? null : l)); setViewer(null); setSaving(null); setSmartMenu(null); setPlaces(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setCompare([]); setMoving([]); setDeleting([]); setTrouble(null); setPast([]); setView({ t: 'videos' }); setHome(localStorage.getItem('hizou.home') !== 'false'); if (!e.payload) reload(); }),
     ];
-    invoke<Update>('update_status').then(setUpdate, say);
     (async () => {
       const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-      let shut = Promise.resolve<unknown>(0);
-      if (first) {
+      let ready = Promise.resolve<unknown>(0);
+      const needs = await invoke<boolean>('gate_shut'), doors = first || needs;
+      if (doors) {
+        if (needs) { setShut(true); setGate('shut'); }
         // Hizou is on screen at once, doors shut, while the library loads behind them.
         await Promise.race([document.fonts.ready.then(() => new Promise(requestAnimationFrame)), wait(300)]);
         await invoke('show_main');
         invoke('warm_player').catch(say);
-        shut = wait(still() ? 0 : 750);
+        ready = wait(still() ? 0 : 750);
+        if (needs) await new Promise<void>((r) => { entered.current = r; });
       }
+      invoke<Update>('update_status').then(setUpdate, say);
+      invoke<Tab[]>('tabs_open').then(setTabs, say);
+      askVault();
       try {
         const none = await invoke<boolean>('is_empty');
         setEmpty(none);
         const loaded = none ? null : (async () => { await reload(); sessionStorage.setItem('hizou.in', '1'); await askedForSettings(); })();
         // The hall needs no library to be drawn, so the gate doesn't wait for a big one: its counts follow.
-        await Promise.all([shut, first ? null : loaded, new Promise(requestAnimationFrame)]);
-        if (first) { setGate('open'); await wait(still() ? 50 : 1300); setGate(''); } else { await invoke('show_main'); invoke('warm_player').catch(say); }
+        await Promise.all([ready, doors ? null : loaded, new Promise(requestAnimationFrame)]);
+        if (doors) { setGate('open'); await wait(still() ? 50 : 1300); setGate(''); } else { await invoke('show_main'); invoke('warm_player').catch(say); }
         await loaded;
         const note = sessionStorage.getItem('hizou.note');
         if (note) { sessionStorage.removeItem('hizou.note'); say(note); }
@@ -182,6 +212,20 @@ export default function App() {
     })().catch(say);
     return () => off.forEach((p) => p.then((f) => f()));
   }, []);
+
+  /** The password was right. */
+  const comeIn = async () => {
+    setShut(false);
+    // Hizou is still starting, and goes on from here.
+    if (entered.current) { entered.current(); entered.current = undefined; return; }
+    const now = era.current;
+    setSlam(false); setGate('shut');
+    reload(); invoke<Update>('update_status').then(setUpdate, say); askedForSettings().catch(say); askVault();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    setGate('open');
+    await new Promise((r) => setTimeout(r, still() ? 50 : 1300));
+    if (now === era.current) setGate('');
+  };
 
   const go = (v: View) => {
     if (viewKey(v) === viewKey(view)) return;
@@ -215,12 +259,12 @@ export default function App() {
   const busyNow = useRef(false);
   busyNow.current = !home && (!!viewer || !!detail || !!search || !!menu || compare.length > 0 || picked.size > 0 || moving.length > 0 || deleting.length > 0 || view.t !== 'videos');
   const compared = compare.flatMap((id) => byId.get(id) ?? []).filter((r) => !r.missing);
-  const openRow = (r: Row, from?: number) => {
+  const openRow = (r: Row, from?: number, place: 'front' | 'behind' = 'front') => {
     if (!lib) return;
     if (r.missing) return say('This file isn\'t on disk any more. Its history is kept.');
     const same = list.flatMap((e) => (e.row && e.row.video === r.video && !e.row.missing ? [e.row] : []));
     const queue = same.some((x) => x.id === r.id) ? same : [r];
-    if (r.video) invoke('play', { queue: queue.map((x) => x.id), at: queue.findIndex((x) => x.id === r.id), from }).catch(say);
+    if (r.video) invoke('play', { queue: queue.map((x) => x.id), at: queue.findIndex((x) => x.id === r.id), from, place }).catch(say);
     else {
       const rows = view.t === 'folder' ? inPageOrder(lib, queue) : queue;
       setViewer({ rows, start: rows.findIndex((x) => x.id === r.id) });
@@ -249,6 +293,7 @@ export default function App() {
   }, say);
   const acts: Acts = {
     open: (i) => { const e = list[i]; if (!e) return; if (e.folder) go({ t: 'folder', id: e.folder.id }); else { setFocus(i); openRow(e.row); } },
+    behind: (i) => { const r = list[i]?.row; if (r?.video) openRow(r, undefined, 'behind'); },
     tap: (i, x, y) => {
       const r = list[i]?.row, last = tapped.current, now = performance.now();
       // Details opening can move things, so a double-click opens what its first click was on.
@@ -272,10 +317,12 @@ export default function App() {
   };
   /** What keys and menus work on: the selection, or else the file you're on. */
   const chosen = (): Row[] => (picked.size ? [...picked].flatMap((id) => byId.get(id) ?? []) : [list[focus]?.row ?? (detail != null ? byId.get(detail) : undefined)].flatMap((r) => r ?? [])).filter((r) => !r.missing);
+  const inTabs = (rows: Row[]) => { for (const r of rows) openRow(r, undefined, 'behind'); setPicked(new Set()); };
   const copy = (rows: Row[]) => { if (rows.length) invoke<number>('copy_files', { files: rows.map((r) => r.id) }).then((n) => say(`Copied ${many(n, 'file')}. Paste ${n === 1 ? 'it' : 'them'} anywhere.`), say); };
   const again = (rows: Row[]) => invoke('tag_again', { items: [...new Set(rows.map((r) => r.item))] }).then(() => say(`Tagging ${many(rows.length, 'file')} again.`), say);
   const changedFiles = () => { setPicked(new Set()); reload(); };
   const pictures = (rows: Row[]) => rows.length > 1 && rows.length < 5 && rows.every((r) => !r.video);
+  const allVideos = (rows: Row[]) => rows.length > 1 && rows.length <= MOST_TABS && rows.every((r) => r.video);
   const tagItems = async (items: number[], name: string, on: boolean) => {
     try {
       const id = await invoke<number>('tag_items', { items, name, on });
@@ -294,9 +341,13 @@ export default function App() {
     if (e.folder) return [{ icon: 'folder', label: 'Open', run: () => go({ t: 'folder', id: e.folder.id }) }];
     const r = byId.get(e.row.id) ?? e.row;
     const some = picked.has(r.id) ? chosen() : [r].filter((x) => !x.missing), all = some.length > 1 ? ` ${some.length.toLocaleString()} files` : '';
+    // Windows and other programs can't do anything with a file that's only in the vault.
+    const only = r.sealed === 2, inVault = some.some((x) => x.sealed === 2);
     return [
       { icon: 'play', label: r.video ? (r.resume > 5 ? 'Resume' : 'Play') : 'Open', keys: 'Enter', run: () => openRow(r) },
-      ...(r.video ? [{ icon: 'undo', label: 'Play from the start', run: () => openRow(r, 0) }, { icon: 'external', label: 'Open in Dōga', run: () => invoke('open_doga', { file: r.id }).catch(say) }] as MenuItem[] : []),
+      ...(r.video && !all ? [{ icon: 'tabs', label: 'Open in a tab for later', keys: 'Middle-click', run: () => openRow(r, undefined, 'behind') }] as MenuItem[] : []),
+      ...(allVideos(some) ? [{ icon: 'tabs', label: `Open ${some.length} videos in tabs`, run: () => inTabs(some) }] as MenuItem[] : []),
+      ...(r.video ? [{ icon: 'undo', label: 'Play from the start', run: () => openRow(r, 0) }, ...(only ? [] : [{ icon: 'external', label: 'Open in Dōga', run: () => invoke('open_doga', { file: r.id }).catch(say) }])] as MenuItem[] : []),
       '-',
       { icon: 'info', label: 'Details', keys: 'I', run: () => setDetail(r.id) },
       ...(pictures(some) ? [{ icon: 'columns', label: `Compare ${some.length} images`, run: () => setCompare(some.map((x) => x.id)) }] as MenuItem[] : []),
@@ -306,10 +357,10 @@ export default function App() {
       { icon: 'check', label: picked.has(r.id) ? 'Unselect' : 'Select', keys: 'Ctrl+click', run: () => acts.pick(list.findIndex((x) => same(x, e)), false) },
       '-',
       { icon: 'folder', label: 'Go to its folder', run: () => go({ t: 'folder', id: r.folder }) },
-      { icon: 'external', label: 'Show in File Explorer', run: () => invoke('show_in_folder', { file: r.id }).catch(say) },
-      ...(some.length ? ['-', { icon: 'copy', label: `Copy${all}`, keys: 'Ctrl+C', run: () => copy(some) },
+      ...(only ? [] : [{ icon: 'external', label: 'Show in File Explorer', run: () => invoke('show_in_folder', { file: r.id }).catch(say) }] as MenuItem[]),
+      ...(some.length ? ['-', inVault ? { icon: 'downward', label: some.length > 1 ? `Save copies of ${some.length.toLocaleString()} files…` : 'Save a copy…', run: () => saveCopies(some, say) } : { icon: 'copy', label: `Copy${all}`, keys: 'Ctrl+C', run: () => copy(some) },
         ...(!r.video && !all ? [{ icon: 'image', label: 'Copy as a picture', run: () => invoke('copy_picture', { file: r.id }).then(() => say('Copied. Paste it into a drawing app.'), say) }] : []),
-        { icon: 'folder', label: `Move${all} to…`, run: () => setMoving(some) }, { icon: 'tag', label: `Tag${all} again`, run: () => again(some) },
+        ...(inVault ? [] : [{ icon: 'folder', label: `Move${all} to…`, run: () => setMoving(some) }]), { icon: 'tag', label: `Tag${all} again`, run: () => again(some) },
         { icon: 'trash', label: `Delete${all}`, keys: 'Del', run: () => setDeleting(some) }] as MenuItem[] : []),
     ];
   };
@@ -317,7 +368,7 @@ export default function App() {
   const addFolder = async () => {
     const paths = await pickFolder({ directory: true, multiple: true, title: 'Add folders to Hizou' });
     let added = 0;
-    for (const path of paths ?? []) await invoke<string | null>('add_root', { path }).then((was) => { added++; if (was) sessionStorage.setItem('hizou.note', `This is ${was} in a new place, so everything Hizou knew about it came along.`); }, say);
+    for (const path of paths ?? []) await invoke<string | null>('add_root', { path }).then((was) => { added++; if (was) sessionStorage.setItem('hizou.note', `Hizou knew this folder from another place, so everything Hizou knew about it came along.`); }, say);
     // The page reloads so the new folders' pictures can be shown; looking through them starts from there.
     if (added) invoke('remap').catch(say);
   };
@@ -339,13 +390,14 @@ export default function App() {
       { icon: 'image', label: 'Change world…', run: () => setPlaces({ x, y, worlds: true }) },
       { icon: 'plus', label: 'Add folders…', run: addFolder }, '-',
       update?.ready ? { icon: 'downward', label: `Update to ${update.ready}`, run: () => invoke('install_update').catch(say) } : { icon: 'downward', label: 'Check for updates', run: checkUpdate },
+      ...(lib?.hasGate ? [{ icon: 'gate', label: 'Shut the gates', run: () => invoke('gate_close') }] as MenuItem[] : []),
       ...(lib?.hasPin ? [{ icon: 'lock', label: lib.locked ? 'Unlock private folders' : 'Lock', run: lock }] as MenuItem[] : []),
     ];
   };
   useEffect(() => {
     // Files, tags and collections have their own menus, and those have had their turn by now.
     const right = (e: MouseEvent) => {
-      if (e.defaultPrevented || !lib || empty || gate || viewer || compared.length > 1 || (e.target as HTMLElement).closest('input,textarea,.hz-cover')) return;
+      if (e.defaultPrevented || shut || !lib || empty || gate || viewer || compared.length > 1 || (e.target as HTMLElement).closest('input,textarea,.hz-cover')) return;
       e.preventDefault(); setPlaces({ x: e.clientX, y: e.clientY });
     };
     document.addEventListener('contextmenu', right);
@@ -353,12 +405,18 @@ export default function App() {
   });
   const afterImport = async () => { await invoke('remap'); };
 
+  /** A tab whose file is gone or hidden isn't shown. */
+  const here = tabs.flatMap((t) => { const row = byId.get(t.file); return row && !row.missing ? [{ ...t, row }] : []; });
+  const showTab = (t: Tab) => invoke('tab_show', { id: t.id }).then(() => setHome(false), say);
+
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'F9') { e.preventDefault(); invoke('hide'); }
+      else if (shut) { if (e.ctrlKey && !['a', 'v', 'x', 'z'].includes(e.key)) e.preventDefault(); }
       else if (e.ctrlKey && e.key === 'f') { e.preventDefault(); find.current?.select(); }
       else if (e.ctrlKey && e.key === 'a' && list.length && !(e.target as HTMLElement).closest('input,textarea,.hz-cover') && !viewer && compared.length < 2) { e.preventDefault(); setPicked(new Set(list.flatMap((x) => x.row?.id ?? []))); }
       else if (e.ctrlKey && e.key === 'c' && browsing && !viewer && compared.length < 2 && !(e.target as HTMLElement).closest('input,textarea,.hz-cover') && !String(getSelection())) { e.preventDefault(); copy(chosen()); }
+      else if (e.ctrlKey && e.key === 'Tab') { e.preventDefault(); if (here.length && !e.repeat && !viewer && !document.querySelector('.hz-cover')) showTab(here.find((t) => t.on) ?? here[0]); }
       else if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); back(); }
       else if (['F5', 'F3', 'F7'].includes(e.key) || (e.ctrlKey && ['r', 'p', 'g', 'j', 'u'].includes(e.key))) e.preventDefault(); // browser keys
       else if (!(e.target as HTMLElement).closest('input,select,textarea,.hz-cover') && !viewer && !menu && compared.length < 2 && !document.querySelector('.hz-cover')) {
@@ -373,7 +431,8 @@ export default function App() {
     return () => { removeEventListener('keydown', key); removeEventListener('mouseup', mouse); };
   });
 
-  const doors = gate && <Gate open={gate === 'open'} slam={slam} look={gateLook || look} />;
+  const doors = (shut || gate) && <Gate open={!shut && gate === 'open'} slam={slam && !shut} look={gateLook || look} />;
+  if (shut) return <>{doors}<Lock look={look} enter={comeIn} /></>;
   if (empty) return <>{doors}{<Welcome busy={!!job} after={afterImport} addFolder={addFolder} say={say} />}{job && <div className="hz-toast">{job.what}{job.total > 0 && ` ${job.done.toLocaleString()} of ${job.total.toLocaleString()}`}</div>}{toast && !job && <div className="hz-toast">{toast}</div>}</>;
   if (!lib) return <>{doors}{home && <Home {...{ lib, update, setUpdate, go, say, surprise }} world={worldOf(look)} lit={gate !== 'shut' || slam} asking={asking} worlds={(x, y) => setPlaces({ x, y, worlds: true })} unlock={() => setAsking(true)} leave={() => setHome(false)} work="" />}{toast && <div className="hz-toast">{toast}</div>}</>;
 
@@ -407,16 +466,24 @@ export default function App() {
           {lib.collections.map((c) => <button key={c.id} type="button" className={cx('hz-nav', view.t === 'collection' && view.id === c.id && 'on')} onClick={() => go({ t: 'collection', id: c.id })}><Icon name="stack" /><span>{c.name}</span></button>)}
         </div>
         {job && <div className="hz-job"><span>{job.what}{job.total > 0 && ` ${job.done.toLocaleString()} / ${job.total.toLocaleString()}`}</span><i style={{ width: job.total ? `${(job.done / job.total) * 100}%` : '100%' }} /></div>}
+        {vault && <button type="button" className="hz-job" onClick={() => go({ t: 'settings' })}><span>{vaultText(vault)}</span><i style={{ width: `${vaultPart(vault)}%` }} /></button>}
         {tagger.phase && <button type="button" className="hz-job" onClick={() => go({ t: 'tags' })}><span>{taggerText(tagger)}</span><i style={{ width: `${(tagger.done / Math.max(1, tagger.total)) * 100}%` }} /></button>}
         <div className="hz-foot">
           {update?.ready && <button type="button" className="hz-nav hz-update" title="Hizou closes, updates and opens again" onClick={() => invoke('install_update').catch(say)}><Icon name="downward" /><span>Update to {update.ready}</span></button>}
           <button type="button" className={cx('hz-nav', view.t === 'duplicates' && 'on')} onClick={() => go({ t: 'duplicates' })}><Icon name="twins" /><span>Duplicates</span></button>
           <button type="button" className={cx('hz-nav', view.t === 'stats' && 'on')} onClick={() => go({ t: 'stats' })}><Icon name="chart" /><span>Stats</span></button>
           <button type="button" className={cx('hz-nav', view.t === 'settings' && 'on')} onClick={() => go({ t: 'settings' })}><Icon name="settings" /><span>Settings</span></button>
+          {lib.hasGate && <button type="button" className="hz-nav" title="Closes everything and asks for the password again" onClick={() => invoke('gate_close')}><Icon name="gate" /><span>Shut the gates</span></button>}
           {lib.hasPin && <button type="button" className="hz-nav" onClick={lock}><Icon name="lock" /><span>{lib.locked ? 'Unlock' : 'Lock'}</span></button>}
         </div>
       </nav>
       <main className="hz-main">
+        {here.length > 0 && <div className="hz-tabs" role="toolbar" aria-label="Videos open in tabs">
+          <div className="hz-tabs-row">{here.map((t) => { const src = coverUrl(lib, t.row); return <div key={t.id} className={cx('hz-tab', t.on && 'on')} onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} onAuxClick={(e) => { if (e.button === 1) invoke('tab_close', { id: t.id }); }}>
+            <button type="button" className="hz-tab-main" title={`Play ${label(t.row)}`} onClick={() => showTab(t)}>{src ? <img src={src} alt="" draggable={false} /> : <Icon name="film" size={14} />}<span>{label(t.row)}</span></button>
+            <IconButton icon="close" label={`Close ${label(t.row)}`} onClick={() => invoke('tab_close', { id: t.id })} /></div>; })}</div>
+          {here.length > 1 && <Button variant="ghost" onClick={() => invoke('tab_close', { id: null })}>Close all</Button>}
+        </div>}
         <header className="hz-bar">
           <IconButton icon="back" label="Back" disabled={!past.length} onClick={back} />
           <div className="hz-trail">{inFolders ? <><button type="button" onClick={() => go({ t: 'folders' })}>Folders</button>{trail.map((f) => <React.Fragment key={f.id}><Icon name="next" size={12} /><button type="button" onClick={() => go({ t: 'folder', id: f.id })}>{f.name}</button></React.Fragment>)}</> : <b>{title}</b>}
@@ -447,15 +514,15 @@ export default function App() {
         </div>}
         <div className="hz-body" ref={body}>
           {view.t === 'duplicates' ? <Duplicates {...{ lib, say }} busy={!!job} after={reload} compare={(r) => setCompare(r.map((x) => x.id))} open={openRow} /> : view.t === 'tags' ? <TagsPage {...{ lib, say }} now={tagger} refresh={freshTags} go={(id) => go({ t: 'tag', id })} /> : view.t === 'stats' ? <Stats lib={lib} say={say} open={(r) => setDetail(r.id)} />
-            : view.t === 'settings' ? <Settings {...{ lib, theme, setTheme, addFolder, reload, say, update, setUpdate, atHome, setAtHome, taps, setTaps }} busy={!!job} scan={() => scan(true)} after={afterImport} />
-              : list.length ? <Browse {...{ lib, list, size, mode, sort, acts, focus, picked }} setFocus={(i) => { setFocus(i); const r = list[i]?.row; if (detail != null && r) setDetail(r.id); }} place={viewKey(view)} onSort={pickSort} />
+            : view.t === 'settings' ? <Settings {...{ lib, theme, setTheme, addFolder, reload, say, update, setUpdate, atHome, setAtHome, taps, setTaps, vault }} busy={!!job} scan={() => scan(true)} after={afterImport} />
+              : list.length ? <Browse {...{ lib, list, size, shapes, mode, sort, acts, focus, picked }} setFocus={(i) => { setFocus(i); const r = list[i]?.row; if (detail != null && r) setDetail(r.id); }} place={viewKey(view)} onSort={pickSort} />
                 : <div className="hz-none"><p>{typed || filtering ? 'Nothing matches.' : view.t === 'favorites' ? 'Nothing here yet. Right-click a video or image to add it.' : 'Nothing here yet.'}</p></div>}
           {shown && <Details lib={lib} row={shown} tagItems={tagItems} favorite={favorite} like={moreLike} go={(id) => go({ t: 'tag', id })} say={say} onClose={() => setDetail(null)} play={(from) => openRow(shown, from)} />}
         </div>
         {browsing && picked.size > 0 && <div className="hz-picked"><b>{picked.size.toLocaleString()} selected</b>
           <TagBox className="hz-input" up fresh list={lib.tags} value={tagText[0]} onChange={(t) => setTagText([t, ''])} label="Add a tag to the selected files" placeholder="Add a tag" onPick={(n) => tagPicked(n, true)} />
           <TagBox className="hz-input" up list={pickedTags} value={tagText[1]} onChange={(t) => setTagText(['', t])} label="Remove a tag from the selected files" placeholder="Remove a tag" onPick={(n) => tagPicked(n, false)} />
-          <span className="hz-gap" />{pictures(chosen()) && <Button icon="columns" onClick={() => setCompare(chosen().map((r) => r.id))}>Compare</Button>}
+          <span className="hz-gap" />{allVideos(chosen()) && <Button icon="tabs" onClick={() => inTabs(chosen())}>Open in tabs</Button>}{pictures(chosen()) && <Button icon="columns" onClick={() => setCompare(chosen().map((r) => r.id))}>Compare</Button>}
           <IconButton icon="copy" label="Copy (Ctrl+C)" onClick={() => copy(chosen())} /><IconButton icon="folder" label="Move to another folder" onClick={() => setMoving(chosen())} />
           <IconButton icon="trash" label="Delete (Del)" onClick={() => setDeleting(chosen())} /><Button variant="ghost" onClick={() => setPicked(new Set())}>Done</Button></div>}
       </main>
@@ -471,6 +538,7 @@ export default function App() {
       {deleting.length > 0 && <Delete {...{ say }} rows={deleting} onClose={() => setDeleting([])} after={changedFiles} />}
       {viewer && <Viewer lib={lib} {...viewer} say={say} onClose={(r) => { setViewer(null); setFocus(list.findIndex((e) => e.row?.id === r.id)); }} />}
     </div>
+    {trouble && <VaultTrouble done={trouble} close={() => setTrouble(null)} />}
     {places && <Menu key={String(!!places.worlds)} x={places.x} y={places.y} items={placeItems(places)} onDone={() => setPlaces(null)} />}
       {asking && <Dialog title="Unlock private folders" onClose={() => { setAsking(false); setWrong(''); }}>
         <form onSubmit={(e) => { e.preventDefault(); const pin = String(new FormData(e.currentTarget).get('pin')); invoke('unlock', { pin }).then(() => { setAsking(false); setWrong(''); reload(); }, (x) => setWrong(String(x))); }}>

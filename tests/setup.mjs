@@ -37,7 +37,7 @@ await sleep(1200); await s.shot(join(work, 'setup-3-done.png'));
 assert.equal(sha(join(dir, 'Hizou.exe')), sha('src-tauri/target/release/hizou.exe'));
 assert.equal(sha(join(dir, 'libmpv-2.dll')), sha('vendor/mpv/libmpv-2.dll'));
 assert.equal(sha(join(dir, 'player/player.lua')), sha('src-tauri/player/player.lua'));
-assert.deepEqual(readdirSync(dir).sort(), ['Hizou.exe', 'Uninstall Hizou.exe', 'libmpv-2.dll', 'player', 'onnxruntime.dll', 'DirectML.dll', 'licenses'].sort());
+assert.deepEqual(readdirSync(dir).sort(), ['Hizou.exe', 'Hizou Rescue.exe', 'Uninstall Hizou.exe', 'libmpv-2.dll', 'player', 'onnxruntime.dll', 'DirectML.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'world.txt', 'licenses'].sort());
 assert(existsSync(startLink) && registered());
 step(`installed, uninstaller is ${(statSync(join(dir, 'Uninstall Hizou.exe')).size / 1048576).toFixed(1)} MB`);
 

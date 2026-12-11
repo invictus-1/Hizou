@@ -105,10 +105,11 @@ export function MoveTo({ lib, rows, onClose, after, say }: { lib: Library; rows:
 
 export function Delete({ rows, onClose, after, say }: { rows: Row[]; onClose: () => void; after: () => void; say: Say }) {
   const [busy, setBusy] = useState(false);
-  const go = () => { setBusy(true); invoke<Done>('delete_files', { files: rows.map((r) => r.id) }).then((d) => { onClose(); after(); say(result(d, 'Put in the Recycle Bin:')); }, (e) => { setBusy(false); say(e); }); };
+  const inVault = rows.filter((r) => r.sealed === 2).length, where = inVault === rows.length ? 'the vault\'s bin, which keeps them for 30 days' : inVault ? 'the Recycle Bin, or to the vault\'s own bin for 30 days if they\'re only in Hizou' : 'the Recycle Bin';
+  const go = () => { setBusy(true); invoke<Done>('delete_files', { files: rows.map((r) => r.id) }).then((d) => { onClose(); after(); say(result(d, inVault ? 'Deleted:' : 'Put in the Recycle Bin:')); }, (e) => { setBusy(false); say(e); }); };
   return (
     <Dialog title={rows.length === 1 ? `Delete ${rows[0].name}?` : `Delete ${many(rows.length, 'file')}?`} onClose={onClose}><form onSubmit={(e) => { e.preventDefault(); if (!busy) go(); }}>
-      <p>{rows.length === 1 ? 'It goes' : `They go`} to the Recycle Bin ({bytes(rows.reduce((n, r) => n + r.size, 0))}). Plays, counts and tags are kept, and come back if you restore {rows.length === 1 ? 'it' : 'them'}.</p>
+      <p>{rows.length === 1 ? 'It goes' : `They go`} to {rows.length === 1 ? where.replace('them', 'it') : where} ({bytes(rows.reduce((n, r) => n + r.size, 0))}). Plays, counts and tags are kept, and come back if you restore {rows.length === 1 ? 'it' : 'them'}.</p>
       <div className="hz-row"><Button variant="danger" type="submit" autoFocus disabled={busy}>Delete</Button><Button onClick={onClose}>Keep</Button></div></form></Dialog>
   );
 }

@@ -7,9 +7,11 @@ import { flushSync } from 'react-dom';
 import { many, type Library, type View } from './model';
 import { useUpdateCheck, type Say, type Update } from './Panels';
 import { still } from './motion';
-import { Button, cx } from './ui';
+import { lock } from './locks';
+import { Button, cx, Icon } from './ui';
 import { gate, palette, scene, THINGS, worldOf } from './worlds';
 import './styles/home.css';
+import './styles/locks.css';
 
 /** Markup from worlds.js, drawn once per world. */
 const Drawn = React.memo(({ className, html }: { className: string; html: string }) => <div className={className} aria-hidden="true" dangerouslySetInnerHTML={{ __html: html }} />);
@@ -19,6 +21,36 @@ export const Gate = ({ open, slam, look }: { open: boolean; slam: boolean; look:
   const world = worldOf(look);
   const html = useMemo(() => ({ __html: gate(world) }), [world]);
   return <div className={cx('wg', 'w-' + world, open && 'open', slam && 'slam')} data-theme={look} aria-hidden="true" dangerouslySetInnerHTML={html} />;
+};
+
+/** The lock on it, when Hizou has a password. It lets go first, and then `enter` opens the gate. */
+export const Lock = ({ look, enter }: { look: string; enter: () => void }) => {
+  const world = worldOf(look), field = useRef<HTMLInputElement>(null);
+  const html = useMemo(() => ({ __html: lock(world) }), [world]);
+  const [state, setState] = useState<'' | 'busy' | 'no' | 'ok'>(''), [note, setNote] = useState(''), tries = useRef(0);
+  useEffect(() => {
+    // Wherever you click or whatever you type, it goes in the field.
+    const back = () => field.current?.focus();
+    back(); addEventListener('focus', back); addEventListener('click', back);
+    return () => { removeEventListener('focus', back); removeEventListener('click', back); };
+  }, []);
+  const open = (e: React.FormEvent) => {
+    e.preventDefault();
+    const password = field.current!.value;
+    if (!password || state === 'busy' || state === 'ok') return;
+    setState('busy');
+    invoke('gate_enter', { password }).then(() => { setState('ok'); setNote(''); setTimeout(enter, still() ? 0 : 480); }, (x) => {
+      setState('no'); setNote(++tries.current > 1 && !/Wait/.test(String(x)) ? `${x} The recovery key works too.` : String(x)); field.current!.select();
+    });
+  };
+  return (
+    <form className={cx('wl', 'w-' + world, (state === 'no' || state === 'ok') && state)} data-theme={look} onSubmit={open} onAnimationEnd={(e) => { if (e.animationName === 'wl-no') setState(''); }}>
+      <div className="wl-hang" aria-hidden="true" dangerouslySetInnerHTML={html} />
+      <div className="wl-in"><label htmlFor="wl-field">Password</label>
+        <input ref={field} id="wl-field" type="password" autoFocus autoComplete="off" spellCheck={false} onChange={() => setNote('')} />
+        <button type="submit" aria-label="Open the gates" disabled={state === 'busy'}><Icon name="next" /></button><p role="alert">{note}</p></div>
+    </form>
+  );
 };
 
 /* ---------- the hall ---------- */

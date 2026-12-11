@@ -5,11 +5,16 @@
 //! apart means a file can move, be renamed or be copied without its history going anywhere.
 //!
 //! Nothing here is ever deleted because a file went away: the file is marked missing.
+//!
+//! With a vault (secure.rs) the database is encrypted (vfs.rs). Then it can't be opened until the
+//! password is given, and an empty one stands in for it: no command gets to it before that.
 
+use crate::vault::{self, Keys};
+use crate::vfs;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 pub const VIDEO: i64 = 0;
 pub const IMAGE: i64 = 1;
@@ -31,12 +36,28 @@ pub struct Lib {
     pub unlocked: AtomicBool,
     /// There is a PIN. Kept here too, so hiding never waits for the database.
     pub has_pin: AtomicBool,
+    /// There's a password on the gates (gate.rs), and it was given since they last shut.
+    pub has_gate: AtomicBool,
+    pub inside: AtomicBool,
     /// A scan, import or media run is going.
     pub busy: AtomicBool,
     /// Held while folders are looked through, and while files are moved or deleted.
     pub files: Mutex<()>,
+    /// Wrong passwords in a row, and when the last one was.
+    pub wrong: Mutex<(u32, i64)>,
+    /// The library is encrypted, so the password on the gates is the vault's.
+    pub sealed: AtomicBool,
+    /// What opens the vault, from the moment the password is given until Hizou closes.
+    keys: RwLock<Option<Arc<Keys>>>,
+    /// The key file as it was when the vault was opened. What's on the disk may be swapped while the
+    /// gates are shut.
+    pub key_file: Mutex<Option<vault::KeyFile>>,
     db: Mutex<Connection>,
 }
+
+/// What an ordinary library.db says when the real one is encrypted, so that an older Hizou asks for
+/// an update instead of starting over with an empty library.
+pub const STUB: i64 = 1000;
 
 const SCHEMA: &str = "
 create table meta(key text primary key, value text) without rowid;
@@ -75,69 +96,112 @@ impl Lib {
         for d in ["backups", "archive", "media/cover", "media/art", "media/preview", "media/sprite", "media/marker"] {
             std::fs::create_dir_all(dir.join(d)).map_err(|e| format!("Couldn't create {}: {e}", dir.join(d).display()))?;
         }
-        let file = dir.join("library.db");
-        let db = Connection::open(&file).map_err(err)?;
-        db.execute_batch("pragma journal_mode=wal; pragma synchronous=full; pragma foreign_keys=on; pragma busy_timeout=5000;").map_err(err)?;
-        let version: i64 = db.query_row("pragma user_version", [], |r| r.get(0)).map_err(err)?;
-        match version {
-            0 => db.execute_batch(&format!("begin; {SCHEMA} pragma user_version=1; commit;")).map_err(err)?,
-            1..=4 => {}
-            v => return Err(format!("This library was made by a newer Hizou (version {v}). Update Hizou to open it.")),
+        let sealed = is_sealed(dir);
+        let db = if sealed { blank()? } else { open_db(dir, None)? };
+        let lib = Lib {
+            dir: dir.to_path_buf(),
+            unlocked: AtomicBool::new(false),
+            has_pin: AtomicBool::new(true),
+            has_gate: AtomicBool::new(true),
+            inside: AtomicBool::new(false),
+            busy: AtomicBool::new(false),
+            files: Mutex::new(()),
+            wrong: Mutex::default(),
+            key_file: Mutex::default(),
+            sealed: AtomicBool::new(sealed),
+            keys: RwLock::new(None),
+            db: Mutex::new(db),
+        };
+        if !sealed {
+            lib.settle()?;
         }
-        // Version 2: tags know where they came from.
-        if version == 1 {
-            copy_db(&db, &dir.join("backups").join("before-version-2.db"))?;
+        Ok(lib)
+    }
+
+    /// Reads whether there's a PIN and a password. Not knowing mustn't pass for not having one.
+    fn settle(&self) -> Result<(), String> {
+        let has = |key: &str| self.db().query_row("select 1 from meta where key=?1", [key], |_| Ok(())).optional().map(|v| v.is_some()).map_err(err);
+        let (pin, gate) = (has("pin")?, has("gate")? || self.sealed.load(Ordering::SeqCst));
+        self.unlocked.store(!pin, Ordering::SeqCst);
+        self.has_pin.store(pin, Ordering::SeqCst);
+        self.has_gate.store(gate, Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// The library is encrypted and nobody has given the password yet.
+    pub fn waiting(&self) -> bool {
+        self.sealed.load(Ordering::SeqCst) && self.keys().is_none()
+    }
+
+    pub fn keys(&self) -> Option<Arc<Keys>> {
+        self.keys.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Opens the encrypted library. With `new`, one that isn't there is made, empty.
+    pub fn enter(&self, keys: Arc<Keys>, new: bool) -> Result<(), String> {
+        if !new && !self.dir.join("library.vdb").is_file() {
+            return Err(GONE.into());
         }
-        if version < 2 {
-            db.execute_batch(
-                "begin;
-                 alter table tags add column kind integer not null default 0;
-                 alter table tags add column blocked integer not null default 0;
-                 alter table tags add column alias_of integer;
-                 alter table item_tags add column src integer not null default 1;
-                 create index item_tags_tag on item_tags(tag_id);
-                 pragma user_version=2; commit;",
-            )
-            .map_err(err)?;
+        let db = open_db(&self.dir, Some(&vfs::register(&keys)?))?;
+        self.put(db, Some(keys))
+    }
+
+    /// Goes on with another database, encrypted if there are keys for it.
+    fn put(&self, db: Connection, keys: Option<Arc<Keys>>) -> Result<(), String> {
+        self.swap(self.db(), db, keys)
+    }
+
+    /// `put`, for when the old one has been held since it was copied: nothing written to it in
+    /// between can get lost.
+    pub fn swap(&self, mut now: MutexGuard<'_, Connection>, db: Connection, keys: Option<Arc<Keys>>) -> Result<(), String> {
+        self.sealed.store(keys.is_some(), Ordering::SeqCst);
+        if keys.is_none() {
+            *self.key_file.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
-        // Version 3: tags taken off single items stay off when they're tagged again.
-        if version == 2 {
-            copy_db(&db, &dir.join("backups").join("before-version-3.db"))?;
-        }
-        if version < 3 {
-            db.execute_batch("begin; create table not_tags(item_id integer not null, tag_id integer not null, primary key(item_id, tag_id)) without rowid; pragma user_version=3; commit;").map_err(err)?;
-        }
-        // Version 4: saved searches, and what you said isn't a duplicate.
-        if version == 3 {
-            copy_db(&db, &dir.join("backups").join("before-version-4.db"))?;
-        }
-        if version < 4 {
-            db.execute_batch(
-                "begin;
-                 create table smart(id integer primary key, name text not null, rule text not null, private integer not null default 0);
-                 create table not_same(a integer not null, b integer not null, primary key(a, b)) without rowid;
-                 pragma user_version=4; commit;",
-            )
-            .map_err(err)?;
-        }
-        if let Err(e) = attach_auto(&db, dir) {
-            if !damaged(&e) {
-                return Err(e);
-            }
-            // It can all be made again, so a damaged one only costs time.
-            let _ = db.execute("detach auto", []);
-            set_aside(&dir.join("auto.db"))?;
-            attach_auto(&db, dir)?;
-        }
-        // Not knowing whether there's a PIN mustn't pass for not having one.
-        let pin: Option<String> = db.query_row("select value from meta where key='pin'", [], |r| r.get(0)).optional().map_err(err)?;
-        let locked = pin.is_some();
-        Ok(Lib { dir: dir.to_path_buf(), unlocked: AtomicBool::new(!locked), has_pin: AtomicBool::new(locked), busy: AtomicBool::new(false), files: Mutex::new(()), db: Mutex::new(db) })
+        *self.keys.write().unwrap_or_else(|e| e.into_inner()) = keys;
+        *now = db;
+        drop(now);
+        self.settle()
+    }
+
+    /// `enter`, after putting back the newest backup. The damaged library is kept beside it.
+    pub fn enter_restored(&self, keys: Arc<Keys>) -> Result<(), String> {
+        let newest = newest_backup(&self.dir, true).ok_or("There is no backup.")?;
+        let file = self.dir.join("library.vdb");
+        set_aside(&file)?;
+        std::fs::copy(newest, file).map_err(|e| e.to_string())?;
+        self.enter(keys, false)?;
+        // What it says was deleted may have been brought back since then.
+        self.db().execute("update vault_trash set at=?1 where at>0", [now()]).map(|_| ()).map_err(err)
+    }
+
+    /// Do these keys open the encrypted library that's here?
+    pub fn opens(&self, keys: &Keys) -> bool {
+        let at = self.dir.join("library.vdb");
+        let open = || -> Result<i64, String> { connect(&at, Some(&vfs::register(keys)?))?.query_row("select count(*) from sqlite_master", [], |r| r.get(0)).map_err(err) };
+        at.is_file() && open().is_ok()
+    }
+
+    /// Do these keys open the newest backup of the encrypted library? None if there isn't one.
+    pub fn opens_backup(&self, keys: &Keys) -> Option<bool> {
+        let p = newest_backup(&self.dir, true)?;
+        let open = || -> Result<i64, String> { connect(&p, Some(&vfs::register(keys)?))?.query_row("select count(*) from meta", [], |r| r.get(0)).map_err(err) };
+        Some(open().is_ok())
+    }
+
+    /// The same keys, with the recovery part put right (secure.rs, mend_keys).
+    pub fn new_keys(&self, keys: Keys) {
+        *self.keys.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(keys));
+    }
+
+    /// Nothing goes to the page now but the gate itself.
+    pub fn gate_shut(&self) -> bool {
+        self.has_gate.load(Ordering::SeqCst) && !self.inside.load(Ordering::SeqCst)
     }
 
     /// `open`, after putting back the newest backup. The damaged library is kept beside it.
     pub fn restore(dir: &Path) -> Result<Lib, String> {
-        let newest = newest_backup(dir).ok_or("There is no backup.")?;
+        let newest = newest_backup(dir, false).ok_or("There is no backup.")?;
         let file = dir.join("library.db");
         set_aside(&file)?;
         std::fs::copy(newest, file).map_err(|e| e.to_string())?;
@@ -151,6 +215,31 @@ impl Lib {
 
     pub fn media(&self, rel: &str) -> PathBuf {
         self.dir.join("media").join(rel)
+    }
+
+    /// A cover, preview or sprite, whether it's encrypted or not.
+    pub fn picture(&self, rel: &str) -> Option<Vec<u8>> {
+        if let Some(k) = self.keys() {
+            if let Ok(b) = std::fs::read(self.media(&format!("{rel}.{PICTURE}"))) {
+                return vault::open_picture(&k, rel, &b);
+            }
+        }
+        std::fs::read(self.media(rel)).ok()
+    }
+
+    /// With a vault: encrypts one that was just made, and takes away the ordinary one.
+    pub fn seal_picture(&self, rel: &str) -> Result<(), String> {
+        let (Some(k), from) = (self.keys(), self.media(rel)) else { return Ok(()) };
+        let Ok(plain) = std::fs::read(&from) else { return Ok(()) };
+        let to = self.media(&format!("{rel}.{PICTURE}"));
+        vault::write_whole(&to, &vault::seal_picture(&k, rel, &plain)?)?;
+        if std::fs::read(&to).ok().and_then(|b| vault::open_picture(&k, rel, &b)).as_deref() != Some(&plain[..]) {
+            return Err(format!("{} wasn't saved properly.", to.display()));
+        }
+        match std::fs::remove_file(&from) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Couldn't delete {}: {e}", from.display())),
+            _ => Ok(()),
+        }
     }
 
     pub fn meta(&self, key: &str) -> Option<String> {
@@ -169,15 +258,17 @@ impl Lib {
 
     /// Keeps one backup a day: the newest fourteen, and the last one of each month for a year. Has its
     /// own connection, so nothing waits for it.
-    pub fn daily_backup(dir: &Path) -> Result<(), String> {
-        let to = dir.join("backups").join(format!("library-{}.db", chrono::Local::now().format("%Y-%m-%d")));
+    pub fn daily_backup(dir: &Path, keys: Option<Arc<Keys>>) -> Result<(), String> {
+        let vfs = keys.map(|k| vfs::register(&k)).transpose()?;
+        let ext = ext(vfs.is_some());
+        let to = dir.join("backups").join(format!("library-{}.{ext}", chrono::Local::now().format("%Y-%m-%d")));
         if to.exists() {
             return Ok(());
         }
-        let db = Connection::open(dir.join("library.db")).map_err(err)?;
+        let db = connect(&dir.join(format!("library.{ext}")), vfs.as_deref())?;
         db.execute_batch("pragma busy_timeout=5000;").map_err(err)?;
         copy_db(&db, &to)?;
-        for p in surplus(&backups(dir)) {
+        for p in surplus(&backups(dir, vfs.is_some())) {
             let _ = std::fs::remove_file(p);
         }
         Ok(())
@@ -185,13 +276,140 @@ impl Lib {
 
     /// Written under a temporary name first, so a half-finished copy is never taken for a backup.
     pub fn backup_to(&self, to: &Path) -> Result<(), String> {
-        copy_db(&self.db(), to)
+        let to = if self.sealed.load(Ordering::SeqCst) { to.with_extension("vdb") } else { to.to_path_buf() };
+        copy_db(&self.db(), &to)
     }
 }
 
+/// How an encrypted picture's name goes on.
+pub const PICTURE: &str = "hzp";
+pub const GONE: &str = "The encrypted library is missing.";
+
+pub fn ext(sealed: bool) -> &'static str {
+    if sealed { "vdb" } else { "db" }
+}
+
+/// Is there an ordinary library in this folder, and not just the note for older versions?
+pub fn ordinary(dir: &Path) -> bool {
+    let at = dir.join("library.db");
+    let version = || open_readonly(&at).and_then(|d| d.query_row("pragma user_version", [], |r| r.get::<_, i64>(0)).map_err(err));
+    // One that can't be read is a damaged one.
+    at.exists() && version().map_or(true, |v| v != STUB && v != 0)
+}
+
+/// Is the library in this folder encrypted? While it's being turned into one or back, both kinds are
+/// there: then the encrypted one counts if it has everything it needs.
+pub fn is_sealed(dir: &Path) -> bool {
+    let key = dir.join(vault::KEY_FILE).exists() || dir.join("backups").join(vault::KEY_FILE).exists();
+    let library = dir.join("library.vdb").exists();
+    if ordinary(dir) { key && library } else { key || library }
+}
+
+pub fn connect(file: &Path, vfs: Option<&str>) -> Result<Connection, String> {
+    match vfs {
+        Some(v) => vfs::connect(file, v),
+        None => Connection::open(file),
+    }
+    .map_err(err)
+}
+
+/// Stands in for an encrypted library that isn't open yet.
+fn blank() -> Result<Connection, String> {
+    let db = Connection::open_in_memory().map_err(err)?;
+    upgrade(&db, None)?;
+    attach_auto(&db, ":memory:")?;
+    Ok(db)
+}
+
+/// The library and what can be made again beside it, brought up to date.
+pub fn open_db(dir: &Path, vfs: Option<&str>) -> Result<Connection, String> {
+    let ext = ext(vfs.is_some());
+    let db = connect(&dir.join(format!("library.{ext}")), vfs)?;
+    db.execute_batch("pragma journal_mode=wal; pragma synchronous=full; pragma foreign_keys=on; pragma busy_timeout=5000;").map_err(err)?;
+    upgrade(&db, Some((&dir.join("backups"), ext)))?;
+    let auto = dir.join(format!("auto.{ext}"));
+    if let Err(e) = attach_auto(&db, &auto.to_string_lossy()) {
+        if !damaged(&e) {
+            return Err(e);
+        }
+        // It can all be made again, so a damaged one only costs time.
+        let _ = db.execute("detach auto", []);
+        set_aside(&auto)?;
+        attach_auto(&db, &auto.to_string_lossy())?;
+    }
+    Ok(db)
+}
+
+/// Brings an older library up to date, after keeping a copy of it as it was.
+fn upgrade(db: &Connection, backups: Option<(&Path, &str)>) -> Result<(), String> {
+        let keep = |v: i64| backups.map_or(Ok(()), |(dir, ext)| copy_db(db, &dir.join(format!("before-version-{v}.{ext}"))));
+        let version: i64 = db.query_row("pragma user_version", [], |r| r.get(0)).map_err(err)?;
+        match version {
+            0 => db.execute_batch(&format!("begin; {SCHEMA} pragma user_version=1; commit;")).map_err(err)?,
+            1..=5 => {}
+            STUB => return Err("This library is encrypted, and its key file is missing (vault.key).".into()),
+            v => return Err(format!("This library was made by a newer Hizou (version {v}). Update Hizou to open it.")),
+        }
+        // Version 2: tags know where they came from.
+        if version == 1 {
+            keep(2)?;
+        }
+        if version < 2 {
+            db.execute_batch(
+                "begin;
+                 alter table tags add column kind integer not null default 0;
+                 alter table tags add column blocked integer not null default 0;
+                 alter table tags add column alias_of integer;
+                 alter table item_tags add column src integer not null default 1;
+                 create index item_tags_tag on item_tags(tag_id);
+                 pragma user_version=2; commit;",
+            )
+            .map_err(err)?;
+        }
+        // Version 3: tags taken off single items stay off when they're tagged again.
+        if version == 2 {
+            keep(3)?;
+        }
+        if version < 3 {
+            db.execute_batch("begin; create table not_tags(item_id integer not null, tag_id integer not null, primary key(item_id, tag_id)) without rowid; pragma user_version=3; commit;").map_err(err)?;
+        }
+        // Version 4: saved searches, and what you said isn't a duplicate.
+        if version == 3 {
+            keep(4)?;
+        }
+        if version < 4 {
+            db.execute_batch(
+                "begin;
+                 create table smart(id integer primary key, name text not null, rule text not null, private integer not null default 0);
+                 create table not_same(a integer not null, b integer not null, primary key(a, b)) without rowid;
+                 pragma user_version=4; commit;",
+            )
+            .map_err(err)?;
+        }
+        // Version 5: encrypted files (secure.rs). `guard`: 0 nothing, 1 encrypted copies beside the
+        // originals, 2 only encrypted. `blob` is the vault folder's id and the encrypted file's name.
+        if version == 4 {
+            keep(5)?;
+        }
+        if version < 5 {
+            db.execute_batch(
+                "begin;
+                 create table vaults(id integer primary key, path text not null unique collate nocase);
+                 create table vault_trash(blob text primary key, file_id integer not null, at integer not null, replaced integer not null default 0) without rowid;
+                 alter table roots add column guard integer not null default 0;
+                 alter table files add column blob text;
+                 alter table files add column original integer not null default 1;
+                 create index files_blob on files(blob) where blob is not null;
+                 pragma user_version=5; commit;",
+            )
+            .map_err(err)?;
+        }
+        Ok(())
+}
+
 /// What the tagger found (tags.rs) and what looks alike (dupes.rs).
-fn attach_auto(db: &Connection, dir: &Path) -> Result<(), String> {
-    db.execute("attach ?1 as auto", [dir.join("auto.db").to_string_lossy()]).map_err(err)?;
+fn attach_auto(db: &Connection, file: &str) -> Result<(), String> {
+    db.execute("attach ?1 as auto", [file]).map_err(err)?;
     db.execute_batch(
         "pragma auto.journal_mode=wal; pragma auto.synchronous=normal;
          create table if not exists auto.words(id integer primary key, name text not null unique collate nocase, kind integer not null);
@@ -228,18 +446,18 @@ pub fn damaged(e: &str) -> bool {
     e.contains("malformed") || e.contains("not a database")
 }
 
-pub fn newest_backup(dir: &Path) -> Option<PathBuf> {
-    backups(dir).pop()
+pub fn newest_backup(dir: &Path, sealed: bool) -> Option<PathBuf> {
+    backups(dir, sealed).pop()
 }
 
 /// The daily ones, oldest first.
-fn backups(dir: &Path) -> Vec<PathBuf> {
+fn backups(dir: &Path, sealed: bool) -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = std::fs::read_dir(dir.join("backups"))
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("library-")) && p.extension().is_some_and(|x| x == "db"))
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("library-")) && p.extension().is_some_and(|x| x == ext(sealed)))
         .collect();
     all.sort();
     all
@@ -259,10 +477,11 @@ fn set_aside(file: &Path) -> Result<(), String> {
 
 /// A compact, consistent copy of a database, even while something else is writing to it.
 pub fn copy_db(db: &Connection, to: &Path) -> Result<(), String> {
-    let tmp = to.with_extension("partial");
+    // library-2026-01-31.vdb.partial: the end says whether it's an encrypted one (secure.rs, tidy).
+    let tmp = to.with_file_name(format!("{}.partial", to.file_name().unwrap_or_default().to_string_lossy()));
     let _ = std::fs::remove_file(&tmp);
     db.execute("vacuum into ?1", [tmp.to_string_lossy()]).map_err(err)?;
-    std::fs::rename(&tmp, to).map_err(|e| e.to_string())
+    vault::rename_flushed(&tmp, to).map_err(|e| e.to_string())
 }
 
 /// Opens someone else's database without leaving anything behind. SQLite normally puts helper
@@ -335,7 +554,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let lib = Lib::open(&dir).unwrap();
         lib.set_meta("mine", Some("yes")).unwrap();
-        Lib::daily_backup(&dir).unwrap();
+        Lib::daily_backup(&dir, None).unwrap();
         drop(lib);
         for f in ["library.db", "auto.db"] {
             std::fs::write(dir.join(f), vec![7u8; 9000]).unwrap();

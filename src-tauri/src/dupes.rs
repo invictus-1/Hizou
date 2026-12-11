@@ -8,7 +8,7 @@
 
 use crate::db::{err, Lib, HAS_COVER, IMAGE, VIDEO};
 use crate::import::Progress;
-use crate::library::{file_path, visible, Res};
+use crate::library::{reach, visible, Res};
 use crate::media::{cores, frame, load, pool, stopping, tool};
 use image::imageops::FilterType;
 use image::DynamicImage;
@@ -127,8 +127,8 @@ fn items(db: &Connection) -> Res<Vec<One>> {
 
 /// The picture to look at: the cover is quick, and the same for every size of original.
 fn picture(lib: &Lib, o: &One) -> Option<DynamicImage> {
-    let cover = lib.media(&format!("cover/{}.jpg", o.item));
-    if o.cover { load(&cover).ok() } else { None }.or_else(|| load(&o.path).ok())
+    let cover = || crate::media::load_bytes(&lib.picture(&format!("cover/{}.jpg", o.item))?).ok();
+    if o.cover { cover() } else { None }.or_else(|| load(&o.path).ok())
 }
 
 fn make(lib: &Lib, o: &One, ffmpeg: Option<&Path>) -> Option<Vec<u8>> {
@@ -374,10 +374,21 @@ fn maybe_same(a: &Path, b: &Path) -> bool {
     }
 }
 
-fn identical(a: &Path, b: &Path) -> std::io::Result<bool> {
-    let (mut x, mut y) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
-    let mut left = x.metadata()?.len();
-    if left != y.metadata()?.len() {
+/// The file itself, or its encrypted copy if that's all there is, and how long it is.
+fn open(lib: &Lib, file: i64) -> Res<(Box<dyn Read>, u64)> {
+    let (path, sealed) = reach(lib, file)?;
+    if sealed.is_some() {
+        let s = crate::secure::open(lib, file)?;
+        let n = s.meta.size;
+        return Ok((Box::new(s), n));
+    }
+    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let n = f.metadata().map_err(|e| e.to_string())?.len();
+    Ok((Box::new(f), n))
+}
+
+fn identical((mut x, mut left): (impl Read, u64), (mut y, other): (impl Read, u64)) -> std::io::Result<bool> {
+    if left != other {
         return Ok(false);
     }
     let (mut p, mut q) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
@@ -417,16 +428,21 @@ fn keep(lib: &Lib, owner: isize, groups: &[Group], exact: bool) -> Res<crate::fi
     let mut go: Vec<(i64, i64)> = Vec::new(); // file, the one kept instead
     let mut skipped = 0;
     for g in groups {
-        let kept = file_path(lib, g.keep)?.1;
         // Two ways to the same file would mean deleting the one that's kept.
-        let Ok(real) = std::fs::canonicalize(&kept) else {
+        let real = |f: i64| -> Res<Option<std::path::PathBuf>> {
+            Ok(match reach(lib, f)? {
+                (_, Some(sealed)) => crate::secure::open(lib, f).ok().map(|_| sealed),
+                (path, None) => std::fs::canonicalize(path).ok(),
+            })
+        };
+        let Some(kept) = real(g.keep)? else {
             skipped += g.drop.len();
             continue;
         };
         for f in g.drop.iter().filter(|f| **f != g.keep) {
-            let path = file_path(lib, *f)?.1;
-            let other = std::fs::canonicalize(&path).is_ok_and(|p| !maybe_same(&real, &p));
-            if other && (!exact || identical(&kept, &path).unwrap_or(false)) {
+            let other = real(*f)?.is_some_and(|p| !maybe_same(&kept, &p));
+            let same = || open(lib, g.keep).and_then(|a| Ok((a, open(lib, *f)?))).is_ok_and(|(a, b)| identical(a, b).unwrap_or(false));
+            if other && (!exact || same()) {
                 go.push((*f, g.keep));
             } else {
                 skipped += 1;

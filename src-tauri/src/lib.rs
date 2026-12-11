@@ -5,16 +5,20 @@ mod db;
 mod dupes;
 mod files;
 mod folderhost;
+mod gate;
 mod import;
 mod library;
 mod media;
 mod mpv;
 mod player;
 mod scan;
+mod secure;
 mod tagger;
 mod tags;
 mod thumbs;
 mod update;
+pub mod vault;
+mod vfs;
 mod win;
 mod winstate;
 
@@ -56,7 +60,12 @@ fn job<T>(app: &AppHandle, work: impl FnOnce(&Lib, import::Progress) -> Result<T
 
 #[tauri::command(async)]
 fn import_stash(app: AppHandle, dir: String) -> Result<import::Report, String> {
-    job(&app, |lib, p| import::run(lib, Path::new(&dir), p))
+    job(&app, |lib, p| {
+        let done = import::run(lib, Path::new(&dir), p);
+        // What it brought is ordinary files still, also if it didn't get to the end.
+        secure::tidy(lib, &|w, a, b| p(w, a as usize, b as usize), &|| false)?;
+        done
+    })
 }
 
 /// Making covers steps aside and anything else finishes first, so folders can be added one after
@@ -100,8 +109,30 @@ fn remap(window: WebviewWindow) {
 }
 
 #[tauri::command]
-fn play(app: AppHandle, queue: Vec<i64>, at: usize, from: Option<f64>) -> Result<(), String> {
-    player::start(&app)?.open(&app, queue, at, from)
+fn play(app: AppHandle, queue: Vec<i64>, at: usize, from: Option<f64>, place: Option<player::Place>) -> Result<(), String> {
+    player::start(&app)?.open(&app, queue, at, from, place.unwrap_or(player::Place::Front))
+}
+
+/// The videos open in tabs.
+#[tauri::command]
+fn tabs_open(app: AppHandle) -> Vec<serde_json::Value> {
+    player::get(&app).map(|p| p.tabs()).unwrap_or_default()
+}
+
+#[tauri::command]
+fn tab_show(app: AppHandle, id: u64) -> Result<(), String> {
+    player::start(&app)?.show(&app, id, None)
+}
+
+/// Closes one tab, or all of them.
+#[tauri::command]
+fn tab_close(app: AppHandle, id: Option<u64>) {
+    if let Some(p) = player::get(&app) {
+        match id {
+            Some(id) => p.close_tab(&app, id),
+            None => p.close_all(&app),
+        }
+    }
 }
 
 /// Called once the library is on screen: gets the playback engine ready.
@@ -144,15 +175,23 @@ pub fn hide_now(app: &AppHandle) {
         win::cover_preview(w.hwnd().map_or(0, |h| h.0 as isize), true);
         let _ = w.minimize();
     }
+    put_away(app);
+}
+
+/// Locks, and closes what's open. Whatever is on screen goes first.
+pub fn put_away(app: &AppHandle) {
     // Nothing here waits for the database until it's all out of sight.
     let player = player::get(app);
     if let Some(p) = &player {
         p.hush();
+        p.forget();
     }
-    lock(app.state());
-    let _ = app.emit("locked", ());
+    app.state::<Lib>().inside.store(false, Ordering::SeqCst);
+    lock_library(app);
+    // True if the gates are shut.
+    let _ = app.emit("locked", app.state::<Lib>().gate_shut());
     if let Some(p) = player {
-        p.close(app);
+        p.close_all(app);
     }
 }
 
@@ -161,8 +200,17 @@ fn hide(app: AppHandle) {
     hide_now(&app);
 }
 
+/// A tab goes on through the list it came from, which can have private videos in it. So they all close.
 #[tauri::command(async)]
-fn lock(lib: State<Lib>) {
+fn lock(app: AppHandle) {
+    lock_library(&app);
+    if let Some(p) = player::get(&app) {
+        p.close_all(&app);
+    }
+}
+
+fn lock_library(app: &AppHandle) {
+    let lib = app.state::<Lib>();
     if lib.has_pin.load(Ordering::Relaxed) {
         lib.unlocked.store(false, Ordering::Relaxed);
     }
@@ -173,12 +221,52 @@ fn is_empty(lib: State<Lib>) -> bool {
     library::is_empty(&lib)
 }
 
+/// Answers nothing but the gate while that's shut.
+fn gated(handler: impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static) -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if gate::refuses(&invoke.message.webview_ref().state::<Lib>(), invoke.message.command()) {
+            invoke.resolver.reject("The gates are shut.");
+            return true;
+        }
+        handler(invoke)
+    }
+}
+
 fn data_dir() -> PathBuf {
     // Tests point this somewhere else, so they never touch the real library.
     std::env::var_os("HIZOU_DATA")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("Hizou")))
         .expect("no APPDATA folder")
+}
+
+/// Opens the encrypted library with the keys the password gave, and does what otherwise happens when
+/// Hizou starts. A damaged or missing one can be put back.
+pub fn open_vault(app: &AppHandle, lib: &Lib, keys: std::sync::Arc<vault::Keys>) -> Result<(), String> {
+    if let Err(e) = lib.enter(keys.clone(), false) {
+        if e != db::GONE && !db::damaged(&e) {
+            return Err(e);
+        }
+        if lib.opens_backup(&keys) == Some(false) {
+            return Err(format!("That opens the key file vault.key, but not this library or its backup. The key file belongs to another vault. Copy the right one from your vault folder to {} and start Hizou again.", lib.dir.display()));
+        }
+        let backup = db::newest_backup(&lib.dir, true);
+        let ask = match backup.as_ref().and_then(|p| p.file_stem()) {
+            Some(n) => format!("Hizou's encrypted library is damaged or missing.\n\nPut back the backup from {}? Plays, tags and other changes since then will be missing. Your encrypted files aren't touched, and Hizou finds the ones that came after by itself.", n.to_string_lossy().replace("library-", "")),
+            None => "Hizou's encrypted library is missing, and there is no backup of it.\n\nStart with an empty one? Your encrypted files aren't touched. Choose your vault folder under Maximum security in the settings, and Hizou fills the library in again from the files.".into(),
+        };
+        if !win::message(&ask, true) {
+            return Err(e);
+        }
+        if backup.is_some() { lib.enter_restored(keys)? } else { lib.enter(keys, true)? }
+    }
+    if let Some(p) = player::get(app) {
+        p.settings(lib);
+    }
+    let (dir, keys) = (lib.dir.clone(), lib.keys());
+    std::thread::spawn(move || Lib::daily_backup(&dir, keys));
+    secure::wake(app);
+    Ok(())
 }
 
 /// The library. If it can't be opened, Hizou says why and closes. A damaged one can be put back from
@@ -191,7 +279,7 @@ fn open_library(dir: &Path) -> Lib {
     match Lib::open(dir) {
         Ok(lib) => lib,
         Err(e) if db::damaged(&e) => {
-            let Some(day) = db::newest_backup(dir).and_then(|p| Some(p.file_stem()?.to_string_lossy().replace("library-", ""))) else { sorry(e) };
+            let Some(day) = db::newest_backup(dir, false).and_then(|p| Some(p.file_stem()?.to_string_lossy().replace("library-", ""))) else { sorry(e) };
             if !win::message(&format!("Hizou's library is damaged and can't be opened.\n\nPut back the backup from {day}? Plays, tags and other changes since then will be missing. Your videos and images aren't touched, and the damaged library is kept."), true) {
                 std::process::exit(1)
             }
@@ -234,11 +322,19 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_dialog::init())
         .manage(player::Slot::default())
+        // With a vault the page gets its pictures here: they're only ever decrypted in memory.
+        .register_asynchronous_uri_scheme_protocol("vault", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || responder.respond(secure::answer(&app.state::<Lib>(), &request)));
+        })
         .plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("navigation-guard").on_navigation(|_, url| folderhost::allowed_navigation(url)).build())
         .setup(|app| {
             let new = !data_dir().join("library.db").exists();
             app.manage(open_library(&data_dir()));
-            std::thread::spawn(|| Lib::daily_backup(&data_dir()));
+            secure::serve_from(app.handle());
+            if !app.state::<Lib>().waiting() {
+                std::thread::spawn(|| Lib::daily_backup(&data_dir(), None));
+            }
             let config = app.config().app.windows.iter().find(|w| w.label == "main").cloned().expect("main window config");
             let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
             // The tests drive Hizou through WebView2's DevTools port, only with a test library.
@@ -253,7 +349,8 @@ pub fn run() {
             if let Some(w) = installed_world().filter(|_| new) {
                 builder = builder.initialization_script(format!("window.hizouWorld = '{w}'"));
             }
-            let win = builder.build()?;
+            // What's typed into Hizou is nobody's to keep.
+            let win = builder.general_autofill_enabled(false).build()?;
             // The simpler drawing: the taskbar has no room for the shelves.
             let _ = win.set_icon(tauri::include_image!("icons/window.png"));
             win::keep_title_bar(win.hwnd().map_or(0, |h| h.0 as isize));
@@ -301,7 +398,25 @@ pub fn run() {
             tauri::WindowEvent::Destroyed => winstate::save(win.app_handle()),
             _ => {}
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(gated(tauri::generate_handler![
+            gate::gate_shut,
+            gate::gate_enter,
+            gate::gate_close,
+            gate::gate_set,
+            secure::vault_status,
+            secure::vault_begin,
+            secure::vault_confirm,
+            secure::vault_folder,
+            secure::vault_guard,
+            secure::vault_encrypt,
+            secure::vault_remove_originals,
+            secure::vault_put_back,
+            secure::vault_check,
+            secure::vault_backup,
+            secure::vault_export,
+            secure::vault_deleted,
+            secure::vault_off,
+            secure::vault_stop,
             winstate::show_main,
             import_stash,
             scan,
@@ -314,6 +429,9 @@ pub fn run() {
             library::delete_smart,
             remap,
             play,
+            tabs_open,
+            tab_show,
+            tab_close,
             warm_player,
             close_now,
             title_bar,
@@ -340,6 +458,7 @@ pub fn run() {
             files::drag_out,
             files::copy_files,
             files::copy_picture,
+            files::copy_secret,
             files::delete_files,
             files::move_files,
             tagger::tagger_status,
@@ -353,7 +472,7 @@ pub fn run() {
             library::show_in_folder,
             library::open_doga,
             library::guess_stash
-        ])
+        ]))
         .run(tauri::generate_context!())
         .expect("error while running Hizou");
 }

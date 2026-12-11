@@ -15,3 +15,5 @@ Hizou Setup.exe
 *Handoff.md
 # the update signing key never belongs here
 *.key
+# this one belongs to the made-up vault the tests open, and protects nothing
+!tests/vault-1/vault.key

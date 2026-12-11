@@ -53,7 +53,7 @@ pub struct Status {
 }
 
 const LEFT: &str = "from items i join files f on f.item_id=i.id and f.main=1 join folders d on d.id=f.folder_id join roots r on r.id=d.root_id
-  where f.missing=0 and (r.videos or r.images) and (i.kind=1 or f.dur>0) and (not exists(select 1 from auto.found a where a.item_id=i.id) or exists(select 1 from auto.redo a where a.item_id=i.id))";
+  where f.missing=0 and f.original=1 and (r.videos or r.images) and (i.kind=1 or f.dur>0) and (not exists(select 1 from auto.found a where a.item_id=i.id) or exists(select 1 from auto.redo a where a.item_id=i.id))";
 
 fn now() -> std::sync::MutexGuard<'static, Now> {
     NOW.lock().unwrap_or_else(|e| e.into_inner())

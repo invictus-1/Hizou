@@ -34,11 +34,13 @@ function even(n: number, cols: number, w: number, pic: number, tall: number, hea
 /** Every picture keeps its shape, and each row is made just high enough to reach both edges. */
 function flow(list: Entry[], inner: number, size: number): Plan {
   const least = Math.max(0.45, 84 / size), starts = [0], tops = [HEAD], pics: number[] = [];
+  // Looked up once: a picture's size can become known while this is on screen.
+  const shapes = list.map((e) => shape(e, least));
   const high = (sum: number, n: number) => (inner - NEAR * (n - 1)) / sum;
   const end = (at: number, h: number) => { pics.push(Math.round(h)); starts.push(at); tops.push(tops[tops.length - 1] + Math.round(h) + CAPTION + NEAR); };
   let sum = 0, from = 0;
   for (let i = 0; i < list.length; i++) {
-    const s = shape(list[i], least), n = i - from, h = high(sum + s, n + 1);
+    const s = shapes[i], n = i - from, h = high(sum + s, n + 1);
     if (h > size) { sum += s; continue; }
     // Full with this one. It stays if that's closer to the size asked for than leaving it for the next row.
     if (n && high(sum, n) / size < size / h) { end(i, high(sum, n)); from = i; sum = s; if (high(s, 1) <= size) { end(i + 1, high(s, 1)); from = i + 1; sum = 0; } }
@@ -49,7 +51,7 @@ function flow(list: Entry[], inner: number, size: number): Plan {
   return {
     rows: pics.length, height: tops[pics.length], first: (r) => starts[r], rowOf: (i) => Math.min(pics.length - 1, find(starts, i)), top: (r) => tops[r], tall: (r) => tops[r + 1] - tops[r], pic: (r) => pics[r],
     cells: (r) => {
-      const row = list.slice(starts[r], starts[r + 1]).map((e) => shape(e, least)), full = r < pics.length - 1 || high(row.reduce((a, b) => a + b, 0), row.length) <= size;
+      const row = shapes.slice(starts[r], starts[r + 1]), full = r < pics.length - 1 || high(row.reduce((a, b) => a + b, 0), row.length) <= size;
       const h = full ? high(row.reduce((a, b) => a + b, 0), row.length) : pics[r];
       let x = GAP;
       return row.map((s) => { const a = Math.round(x), b = Math.round(x + s * h); x += s * h + NEAR; return [a, b - a]; });

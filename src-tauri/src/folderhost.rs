@@ -37,6 +37,10 @@ fn there(all: Vec<(i64, String)>) -> Vec<(i64, String)> {
 
 /// Is there a library folder here now that wasn't when the page loaded? Says so once for each.
 pub fn missed(lib: &Lib, offline: &[String]) -> bool {
+    // With a vault every picture comes from secure.rs instead.
+    if lib.sealed.load(std::sync::atomic::Ordering::SeqCst) {
+        return false;
+    }
     let mut mapped = MAPPED.lock().unwrap_or_else(|e| e.into_inner());
     let mapped = mapped.get_or_insert_default();
     library(lib).into_iter().filter(|(id, p)| !offline.contains(p) && mapped.insert(*id)).count() > 0
@@ -64,6 +68,19 @@ pub fn start(win: &WebviewWindow) {
             }
         }
         let _ = core.Navigate(&HSTRING::from(url));
+    });
+}
+
+/// Whatever WebView2 still has of the pictures it showed, from before they were encrypted.
+pub fn forget_pictures(win: &WebviewWindow) {
+    let _ = win.with_webview(|w| unsafe {
+        use webview2_com::ClearBrowsingDataCompletedHandler;
+        use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Profile2, ICoreWebView2_13, COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE, COREWEBVIEW2_BROWSING_DATA_KINDS_GENERAL_AUTOFILL};
+        use windows_core::Interface;
+        let profile = w.controller().CoreWebView2().and_then(|c| c.cast::<ICoreWebView2_13>()).and_then(|c| c.Profile()).and_then(|p| p.cast::<ICoreWebView2Profile2>());
+        if let Ok(p) = profile {
+            let _ = p.ClearBrowsingData(COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE | COREWEBVIEW2_BROWSING_DATA_KINDS_GENERAL_AUTOFILL, &ClearBrowsingDataCompletedHandler::create(Box::new(|_| Ok(()))));
+        }
     });
 }
 

@@ -142,6 +142,10 @@ pub fn start(app: &AppHandle) {
     let app = app.clone();
     std::thread::spawn(move || {
         let lib = app.state::<Lib>();
+        // An encrypted library only says what it wants once it's open.
+        while lib.waiting() {
+            std::thread::sleep(Duration::from_secs(1));
+        }
         if ready(&lib).is_none() {
             let _ = fs::remove_dir_all(lib.dir.join("update")); // installed by now
         }

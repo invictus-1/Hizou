@@ -9,6 +9,8 @@ const root = new URL('..', import.meta.url);
 const read = (p) => readFileSync(new URL(p, root));
 const files = [
   ['Hizou.exe', read('src-tauri/target/release/hizou.exe')],
+  // opens encrypted files without Hizou
+  ['Hizou Rescue.exe', read('src-tauri/target/release/hizou-rescue.exe')],
   ['libmpv-2.dll', read('vendor/mpv/libmpv-2.dll')],
   ['player/player.lua', read('src-tauri/player/player.lua')],
   // what the tagger runs on

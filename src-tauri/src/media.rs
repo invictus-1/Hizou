@@ -35,7 +35,11 @@ pub fn stopping() -> bool {
 
 /// A picture's decoder, and how it has to be turned: phones often save photos on their side.
 fn reader(path: &Path) -> Result<(impl ImageDecoder, Orientation), String> {
-    let mut r = ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| e.to_string())?;
+    decoder(std::io::BufReader::new(std::fs::File::open(path).map_err(|e| e.to_string())?))
+}
+
+fn decoder<'a, R: std::io::BufRead + std::io::Seek + 'a>(from: R) -> Result<(impl ImageDecoder + 'a, Orientation), String> {
+    let mut r = ImageReader::new(from).with_guessed_format().map_err(|e| e.to_string())?;
     let mut most = image::Limits::default();
     most.max_alloc = Some(LARGEST);
     // A picture a billion pixels wide and one high is small until it's resized.
@@ -69,8 +73,7 @@ impl Drop for Room {
     }
 }
 
-fn decode(path: &Path) -> Result<(DynamicImage, Room), String> {
-    let (d, turn) = reader(path)?;
+fn decode((d, turn): (impl ImageDecoder, Orientation)) -> Result<(DynamicImage, Room), String> {
     if d.total_bytes() > LARGEST {
         return Err("this picture is too big".into());
     }
@@ -81,12 +84,16 @@ fn decode(path: &Path) -> Result<(DynamicImage, Room), String> {
 }
 
 pub fn load(path: &Path) -> Result<DynamicImage, String> {
-    decode(path).map(|x| x.0)
+    decode(reader(path)?).map(|x| x.0)
+}
+
+/// One that's in memory, as it came out of the vault.
+pub fn load_bytes(b: &[u8]) -> Result<DynamicImage, String> {
+    decode(decoder(std::io::Cursor::new(b))?).map(|x| x.0)
 }
 
 /// Width and height, the right way up.
-fn dimensions(path: &Path) -> Result<(u32, u32), String> {
-    let (d, turn) = reader(path)?;
+fn dimensions((d, turn): (impl ImageDecoder, Orientation)) -> Result<(u32, u32), String> {
     let (w, h) = d.dimensions();
     Ok(if matches!(turn, Orientation::Rotate90 | Orientation::Rotate270 | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH) { (h, w) } else { (w, h) })
 }
@@ -102,7 +109,7 @@ fn turn_covers(lib: &Lib, progress: Progress) -> Result<(), String> {
         let mut st = db
             .prepare(
                 "select i.id,d.path,f.name from items i join files f on f.item_id=i.id and f.main=1 join folders d on d.id=f.folder_id
-                 where i.kind=1 and f.missing=0 and i.media&1 and (f.name like '%.jpg' or f.name like '%.jpeg' or f.name like '%.webp')",
+                 where i.kind=1 and f.missing=0 and f.original=1 and i.media&1 and (f.name like '%.jpg' or f.name like '%.jpeg' or f.name like '%.webp')",
             )
             .map_err(err)?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, Path::new(&r.get::<_, String>(1)?).join(r.get::<_, String>(2)?)))).map_err(err)?;
@@ -154,9 +161,12 @@ fn save_jpg(img: &RgbImage, to: &Path) -> Result<(), String> {
 
 /// A grid-sized copy of a picture, so scrolling never decodes full-size art.
 pub fn shrink(from: &Path, to: &Path) -> Result<(), String> {
-    let (img, _room) = decode(from)?;
+    save_jpg(&shrunk(decode(reader(from)?)?), to)
+}
+
+fn shrunk((img, _room): (DynamicImage, Room)) -> RgbImage {
     let img = if img.width() > COVER_WIDTH { img.resize(COVER_WIDTH, COVER_WIDTH * 4, FilterType::Triangle) } else { img };
-    save_jpg(&img.to_rgb8(), to)
+    img.to_rgb8()
 }
 
 /// Full paths only: asking Windows for a bare "ffmpeg" would also look in the current folder.
@@ -220,9 +230,13 @@ const ONLY_VIDEOS: [&str; 4] = [
 /// The same, seen from the first bytes, for the player too. Lists are text, and no real video or
 /// picture starts like that.
 pub fn genuine(path: &Path) -> bool {
+    std::fs::File::open(path).is_ok_and(genuine_in)
+}
+
+pub fn genuine_in(f: impl std::io::Read) -> bool {
     use std::io::Read;
     let mut head = Vec::new();
-    std::fs::File::open(path).is_ok_and(|f| f.take(64).read_to_end(&mut head).is_ok()) && !is_text(&head)
+    f.take(64).read_to_end(&mut head).is_ok() && !is_text(&head)
 }
 
 fn is_text(head: &[u8]) -> bool {
@@ -243,6 +257,8 @@ struct Job {
     media: i64,
     dur: Option<f64>,
     wide: Option<i64>,
+    /// There's only the encrypted copy.
+    sealed: bool,
 }
 
 fn probe(ffprobe: &Path, j: &mut Job, lib: &Lib) -> Option<()> {
@@ -363,8 +379,35 @@ fn save_made(lib: &Lib, list: Vec<Made>) -> Result<(), String> {
     tx.commit().map_err(err)
 }
 
+/// With a vault, nothing that was made stays readable.
+fn seal(lib: &Lib, item: i64) {
+    for p in [format!("cover/{item}.jpg"), format!("preview/{item}.mp4"), format!("sprite/{item}.jpg"), format!("sprite/{item}.vtt")] {
+        let _ = lib.seal_picture(&p); // what can't be sealed now is tidied up later (secure.rs)
+    }
+}
+
+/// A picture that's only in the vault. Its details were lost with the library, or never made.
+fn make_sealed(lib: &Lib, j: &Job) -> Option<Made> {
+    let bytes = crate::secure::open(lib, j.file).ok()?.all().ok()?;
+    let from = || decoder(std::io::Cursor::new(&bytes[..]));
+    let (w, h) = from().and_then(dimensions).unwrap_or((0, 0));
+    // Never on the disk as it is, not even for a moment.
+    let rel = format!("cover/{}.jpg", j.item);
+    let made = from().and_then(decode).and_then(|p| {
+        let mut jpg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 84).encode_image(&shrunk(p)).map_err(|e| e.to_string())?;
+        let keys = lib.keys().ok_or("The vault is shut.")?;
+        crate::vault::write_whole(&lib.media(&format!("{rel}.{}", crate::db::PICTURE)), &crate::vault::seal_picture(&keys, &rel, &jpg)?)
+    });
+    let made = made.is_ok();
+    Some([j.file, j.item, w as i64, h as i64, j.media | TRIED | if made { HAS_COVER } else { 0 }])
+}
+
 /// None if it couldn't be tried: there's no ffmpeg, Hizou is closing, or the drive isn't connected.
 fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) -> Option<Made> {
+    if j.sealed {
+        return make_sealed(lib, j);
+    }
     if !j.path.is_file() {
         return None;
     }
@@ -373,7 +416,7 @@ fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) -
     let cover = lib.media(&format!("cover/{}.jpg", j.item));
     if j.kind == IMAGE {
         if j.wide.is_none() {
-            if let Ok((w, h)) = dimensions(&j.path) {
+            if let Ok((w, h)) = reader(&j.path).and_then(dimensions) {
                 size = (w as i64, h as i64);
             }
         }
@@ -401,6 +444,7 @@ fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) -
             }
         }
     }
+    seal(lib, j.item);
     if stopping() || !j.path.is_file() {
         return None; // interrupted isn't the same as failed
     }
@@ -417,8 +461,8 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<usize, String> {
         let db = lib.db();
         let mut st = db
             .prepare(
-                "select i.id,f.id,i.kind,d.path,f.name,i.media,f.dur,f.w from items i join files f on f.item_id=i.id and f.main=1 join folders d on d.id=f.folder_id join roots r on r.id=d.root_id
-                 where f.missing=0 and (r.videos or r.images) and i.media&64=0 and ((i.kind=0 and (i.media&7<>7 or f.dur is null)) or (i.kind=1 and (i.media&1=0 or f.w is null)))
+                "select i.id,f.id,i.kind,d.path,f.name,i.media,f.dur,f.w,f.original=0 from items i join files f on f.item_id=i.id and f.main=1 join folders d on d.id=f.folder_id join roots r on r.id=d.root_id
+                 where f.missing=0 and (f.original=1 or i.kind=1) and (r.videos or r.images) and i.media&64=0 and ((i.kind=0 and (i.media&7<>7 or f.dur is null)) or (i.kind=1 and (i.media&1=0 or f.w is null)))
                  order by i.kind, f.added desc",
             )
             .map_err(err)?;
@@ -426,7 +470,7 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<usize, String> {
             .query_map([], |r| {
                 let dir: String = r.get(3)?;
                 let name: String = r.get(4)?;
-                Ok(Job { item: r.get(0)?, file: r.get(1)?, kind: r.get(2)?, path: Path::new(&dir).join(name), media: r.get(5)?, dur: r.get(6)?, wide: r.get(7)? })
+                Ok(Job { item: r.get(0)?, file: r.get(1)?, kind: r.get(2)?, path: Path::new(&dir).join(name), media: r.get(5)?, dur: r.get(6)?, wide: r.get(7)?, sealed: r.get(8)? })
             })
             .map_err(err)?;
         rows.collect::<Result<_, _>>().map_err(err)?

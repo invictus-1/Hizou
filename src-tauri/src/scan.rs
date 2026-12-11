@@ -46,6 +46,15 @@ pub struct Summary {
     pub remap: bool,
 }
 
+/// What an encrypted copy is to the file it was made from.
+#[derive(Clone, Copy, PartialEq)]
+enum Copy_ {
+    None,
+    Beside,
+    /// The original is gone, and isn't expected back.
+    Only,
+}
+
 struct Found {
     root: usize,
     dir: String,
@@ -67,6 +76,8 @@ struct Known {
     name: String,
     oshash: Option<String>,
     md5: Option<String>,
+    folder: i64,
+    copy: Copy_,
 }
 
 fn ms(t: std::io::Result<SystemTime>) -> Option<i64> {
@@ -114,9 +125,13 @@ fn key(dir: &str, name: &str) -> String {
 
 /// The OpenSubtitles hash: file size plus the first and last 64 KB. Stash uses the same one.
 pub fn oshash(path: &Path) -> std::io::Result<String> {
-    const CHUNK: u64 = 64 * 1024;
-    let mut f = File::open(path)?;
+    let f = File::open(path)?;
     let size = f.metadata()?.len();
+    oshash_in(f, size)
+}
+
+fn oshash_in(mut f: impl Read + Seek, size: u64) -> std::io::Result<String> {
+    const CHUNK: u64 = 64 * 1024;
     let n = size.min(CHUNK);
     let mut sum = size;
     for at in [0, size - n] {
@@ -144,10 +159,24 @@ fn touched(a: i64, b: i64) -> bool {
     d >= 1000 && (d - 3_600_000).abs() > 2000
 }
 
+/// A name nothing has in this folder, on disk or in the library.
+pub fn another_name(db: &rusqlite::Connection, folder: i64, dir: &str, name: &str) -> Result<String, String> {
+    let (stem, ext) = name.rsplit_once('.').map_or((name, String::new()), |(s, e)| (s, format!(".{e}")));
+    for n in 2..10_000 {
+        let new = format!("{stem} ({n}){ext}");
+        let known: bool = db.query_row("select exists(select 1 from files where folder_id=?1 and name=?2)", params![folder, new], |r| r.get(0)).map_err(err)?;
+        if !known && !Path::new(dir).join(&new).exists() {
+            return Ok(new);
+        }
+    }
+    Err("There are too many files with that name.".into())
+}
+
 pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
     let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
     let mut sum = Summary::default();
     progress("Looking through your folders", 0, 0);
+    sum.back += crate::secure::adopt(lib)?;
 
     let roots: Vec<(i64, String, bool, bool)> = {
         let db = lib.db();
@@ -162,8 +191,13 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
     for (i, (id, path, videos, images)) in roots.iter().enumerate() {
         // An empty folder is as suspicious as an absent one: an unmounted drive can look like that.
         if std::fs::read_dir(path).ok().and_then(|mut d| d.next()).is_none() {
-            sum.offline.push(path.clone());
-            offline.push(*id);
+            // Unless everything in it was encrypted and the originals removed.
+            let only = "select exists(select 1 from files f join folders d on d.id=f.folder_id where d.root_id=?1 and f.original=0 and f.missing=0)
+                and not exists(select 1 from files f join folders d on d.id=f.folder_id where d.root_id=?1 and f.original=1 and f.missing=0)";
+            if !lib.db().query_row(only, [id], |r| r.get::<_, bool>(0)).map_err(err)? {
+                sum.offline.push(path.clone());
+                offline.push(*id);
+            }
             continue;
         }
         online.insert(*id);
@@ -181,7 +215,7 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
         let db = lib.db();
         let mut st = db
             .prepare(
-                "select f.id,f.item_id,i.kind,f.size,f.mtime,f.btime,f.missing,f.name,f.oshash,f.md5,d.path,d.root_id
+                "select f.id,f.item_id,i.kind,f.size,f.mtime,f.btime,f.missing,f.name,f.oshash,f.md5,d.path,d.root_id,f.folder_id,f.blob is not null,f.original
                  from files f join items i on i.id=f.item_id join folders d on d.id=f.folder_id",
             )
             .map_err(err)?;
@@ -204,6 +238,12 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
                         name,
                         oshash: r.get(8)?,
                         md5: r.get(9)?,
+                        folder: r.get(12)?,
+                        copy: match (r.get(13)?, r.get(14)?) {
+                            (false, _) => Copy_::None,
+                            (true, true) => Copy_::Beside,
+                            (true, false) => Copy_::Only,
+                        },
                     },
                 ))
             };
@@ -219,10 +259,19 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
         .par_iter()
         .filter_map(|f| {
             let k = known.get(&key(&f.dir, &f.name))?;
+            let path = Path::new(&f.dir).join(&f.name);
+            // The original is back: only if it's the same to the last byte.
+            if k.copy == Copy_::Only {
+                return (k.size == f.size && crate::secure::same_as(lib, k.id, &path)).then_some(k.id);
+            }
             let ask = f.kind == VIDEO && k.size == f.size && touched(k.mtime, f.mtime) && k.oshash.is_some();
-            (ask && oshash(&Path::new(&f.dir).join(&f.name)).ok() == k.oshash).then_some(k.id)
+            (ask && oshash(&path).ok() == k.oshash).then_some(k.id)
         })
         .collect();
+
+    // Encrypted ones whose encrypted copy is gone, with the ordinary file here. It happens with a library
+    // that came back from a backup: the files were put back after that.
+    let lost: HashSet<i64> = found.iter().filter_map(|f| known.get(&key(&f.dir, &f.name))).filter(|k| k.copy == Copy_::Only && !same.contains(&k.id) && crate::secure::lost(lib, k.id)).map(|k| k.id).collect();
 
     // Files where we left them
     let mut fresh: Vec<Found> = Vec::new();
@@ -232,6 +281,23 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
         let tx = db.transaction().map_err(err)?;
         for f in found {
             match known.remove(&key(&f.dir, &f.name)) {
+                Some(k) if k.copy == Copy_::Only && same.contains(&k.id) => {
+                    tx.execute("update files set mtime=?2,btime=?3,original=1 where id=?1", params![k.id, f.mtime, f.btime]).map_err(err)?;
+                    sum.changed += 1;
+                }
+                Some(k) if k.copy == Copy_::Only && lost.contains(&k.id) => {
+                    tx.execute("update files set blob=null,original=1,missing=0,size=?2,mtime=?3,btime=?4 where id=?1", params![k.id, f.size, f.mtime, f.btime]).map_err(err)?;
+                    sum.changed += 1;
+                    if k.size != f.size || touched(k.mtime, f.mtime) {
+                        edits.push(k);
+                    }
+                }
+                // Another file has its place now. Both stay, and the encrypted one gets another name.
+                Some(k) if k.copy == Copy_::Only => {
+                    let name = another_name(&tx, k.folder, &f.dir, &k.name)?;
+                    tx.execute("update files set name=?2 where id=?1", params![k.id, name]).map_err(err)?;
+                    fresh.push(f);
+                }
                 Some(k) => {
                     let edited = k.size != f.size || (touched(k.mtime, f.mtime) && !same.contains(&k.id));
                     if edited || (k.mtime - f.mtime).abs() >= 1000 || k.btime != f.btime || k.missing {
@@ -247,12 +313,22 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
             }
         }
         // What's left in `known` has gone from where it was.
-        for k in known.values().filter(|k| !k.missing) {
-            tx.execute("update files set missing=1 where id=?1", [k.id]).map_err(err)?;
-            sum.missing += 1;
+        for (at, k) in known.iter().filter(|(_, k)| !k.missing && k.copy != Copy_::Only) {
+            if k.copy == Copy_::Beside {
+                // Only not looked for: its folder doesn't show this kind.
+                if Path::new(at).exists() {
+                    continue;
+                }
+                tx.execute("update files set original=0 where id=?1", [k.id]).map_err(err)?;
+            } else {
+                tx.execute("update files set missing=1 where id=?1", [k.id]).map_err(err)?;
+                sum.missing += 1;
+            }
         }
         // Replaced in place: same entry and history, but its details, cover and tags are made again.
         for k in edits {
+            // The encrypted copy is of what it was before. It waits in the vault for a while.
+            crate::secure::retire(&tx, k.id, true)?;
             tx.execute("update files set oshash=null,md5=null,phash=null,dur=null,w=null,h=null where id=?1", [k.id]).map_err(err)?;
             // It shared its entry with a copy, and isn't the same video any more: the copy keeps the entry.
             let other: Option<i64> = tx.query_row("select min(id) from files where item_id=?1 and id<>?2 and missing=0", [k.item, k.id], |r| r.get(0)).map_err(err)?;
@@ -273,7 +349,7 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
 
     // New files: are they ones that went missing from somewhere else?
     let mut gone: HashMap<(i64, i64), Vec<Known>> = HashMap::new();
-    for k in known.into_values() {
+    for k in known.into_values().filter(|k| k.copy != Copy_::Only) {
         gone.entry((k.kind, k.size)).or_default().push(k);
     }
     let total = fresh.len();
@@ -293,16 +369,24 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
                 }
             })
             .collect();
+        // Ones that have an encrypted copy, which says for sure whether this is something else.
+        let others: Vec<HashSet<i64>> = batch
+            .par_iter()
+            .map(|f| {
+                let path = Path::new(&f.dir).join(&f.name);
+                gone.get(&(f.kind, f.size)).into_iter().flatten().filter(|k| k.copy == Copy_::Beside && crate::secure::differs(lib, k.id, &path)).map(|k| k.id).collect()
+            })
+            .collect();
         let mut db = lib.db();
         let tx = db.transaction().map_err(err)?;
-        for (f, hash) in batch.iter().zip(hashes) {
+        for ((f, hash), other) in batch.iter().zip(hashes).zip(others) {
             let (root_id, root, ..) = &roots[f.root];
             let folder = db::ensure_folder(&tx, *root_id, root, &f.dir).map_err(err)?;
             let old = gone.get_mut(&(f.kind, f.size)).and_then(|list| {
                 let theirs = |k: &Known| if f.kind == VIDEO { k.oshash.clone() } else { k.md5.clone() };
-                let exact = list.iter().position(|k| hash.is_some() && theirs(k) == hash);
+                let exact = list.iter().position(|k| hash.is_some() && theirs(k) == hash && !other.contains(&k.id));
                 // Most pictures have no hash from before. Moving and renaming keep the date, so that decides, then the name.
-                let maybe = |k: &Known| theirs(k).is_none() || hash.is_none();
+                let maybe = |k: &Known| (theirs(k).is_none() || hash.is_none()) && !other.contains(&k.id);
                 let name = |k: &Known| k.name.eq_ignore_ascii_case(&f.name);
                 let date = |k: &Known| (k.mtime - f.mtime).abs() < 1000;
                 let only = || {
@@ -312,13 +396,14 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
                 let at = exact
                     .or_else(|| list.iter().position(|k| maybe(k) && date(k) && name(k)))
                     .or_else(only)
-                    .or_else(|| list.iter().position(|k| maybe(k) && name(k)));
+                    // A name alone isn't enough to give it someone else's encrypted copy.
+                    .or_else(|| list.iter().position(|k| maybe(k) && name(k) && k.copy == Copy_::None));
                 at.map(|i| list.swap_remove(i))
             });
             if let Some(k) = old {
-                tx.execute("update files set folder_id=?2,name=?3,mtime=?4,btime=?5,missing=0 where id=?1", params![k.id, folder, f.name, f.mtime, f.btime]).map_err(err)?;
+                tx.execute("update files set folder_id=?2,name=?3,mtime=?4,btime=?5,missing=0,original=1 where id=?1", params![k.id, folder, f.name, f.mtime, f.btime]).map_err(err)?;
                 sum.moved += 1;
-                sum.missing = sum.missing.saturating_sub(!k.missing as usize);
+                sum.missing = sum.missing.saturating_sub((!k.missing && k.copy == Copy_::None) as usize);
                 continue;
             }
             // A second copy of a video shares the first one's entry, as in Stash.
@@ -354,7 +439,8 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
         rows.collect::<Result<_, _>>().map_err(err)?
     };
     for (id, dir, name) in unhashed {
-        if let Ok(h) = oshash(&Path::new(&dir).join(name)) {
+        let sealed = || crate::secure::open(lib, id).and_then(|s| { let n = s.meta.size; oshash_in(s, n).map_err(|e| e.to_string()) });
+        if let Ok(h) = oshash(&Path::new(&dir).join(name)).or_else(|_| sealed()) {
             lib.db().execute("update files set oshash=?2 where id=?1", params![id, h]).map_err(err)?;
         }
     }
@@ -377,7 +463,7 @@ pub fn use_copies(db: &rusqlite::Connection, offline: &[i64]) -> Result<(), Stri
     db.execute_batch(&format!(
         "create temp table away as select d.id from folders d join roots r on r.id=d.root_id where not (r.videos or r.images) or r.id in ({offline});
          create temp table swap as select f.item_id as item, min(g.id) as id from files f join files g on g.item_id=f.item_id and g.missing=0 and g.folder_id not in (select id from away)
-           where f.main=1 and (f.missing=1 or f.folder_id in (select id from away)) group by f.item_id;
+           where f.main=1 and (f.missing=1 or (f.blob is null and f.folder_id in (select id from away))) group by f.item_id;
          update files set main=(id in (select id from swap)) where item_id in (select item from swap);
          drop table swap; drop table away;"
     ))

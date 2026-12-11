@@ -5,10 +5,15 @@ import { bytes, clock, coverUrl, date, label, many, mediaUrl, quality, same, SOR
 import { above, GAP, plan, rowAt, type Mode } from './layout';
 import { cx, Icon } from './ui';
 
-export type Acts = { open: (i: number) => void; tap: (i: number, x: number, y: number) => void; drag: (i: number) => void; info: (i: number) => void; menu: (i: number, x: number, y: number) => void; pick: (i: number, range: boolean) => void };
+export type Acts = { open: (i: number) => void; behind: (i: number) => void; tap: (i: number, x: number, y: number) => void; drag: (i: number) => void; info: (i: number) => void; menu: (i: number, x: number, y: number) => void; pick: (i: number, range: boolean) => void };
 
 /** Ctrl or Shift selects; once something is selected, so does a plain click. */
 const click = (acts: Acts, i: number, e: Entry, selecting: boolean) => (ev: React.MouseEvent) => (e.row && (ev.ctrlKey || ev.shiftKey || selecting) ? acts.pick(i, ev.shiftKey) : acts.tap(i, ev.clientX, ev.clientY));
+/** The middle button puts a video in a tab, for later. Without the first part, Windows starts its scrolling instead. */
+const middle = (acts: React.MutableRefObject<Acts>, i: number) => ({
+  onMouseDown: (ev: React.MouseEvent) => { if (ev.button === 1) ev.preventDefault(); },
+  onAuxClick: (ev: React.MouseEvent) => { if (ev.button === 1) acts.current.behind(i); },
+});
 /** Dragging a file carries it out of Hizou, into a chat or a folder. */
 const drag = (acts: React.MutableRefObject<Acts>, i: number) => (ev: React.DragEvent) => { ev.preventDefault(); acts.current.drag(i); };
 
@@ -28,7 +33,7 @@ const Card = memo(function Card({ lib, e, i, focus, on, selecting, sort, acts, s
     : [fact, e.row.plays > 0 && sort !== 'plays' && many(e.row.plays, 'play'), e.row.o > 0 && sort !== 'o' && `O ${e.row.o}`].filter(Boolean).join(' · ');
   return (
     <div className={cx('hz-card', focus && 'hz-focus', on && 'hz-on', e.folder && 'hz-card-folder')} style={style} data-i={i} data-file={e.row?.id} role="button" aria-label={e.folder ? e.folder.name : label(e.row)} aria-pressed={selecting ? on : undefined}
-      draggable={!!e.row} onDragStart={drag(acts, i)} onClick={(ev) => click(acts.current, i, e, selecting)(ev)} onContextMenu={(ev) => { ev.preventDefault(); acts.current.menu(i, ev.clientX, ev.clientY); }}
+      draggable={!!e.row} onDragStart={drag(acts, i)} {...middle(acts, i)} onClick={(ev) => click(acts.current, i, e, selecting)(ev)} onContextMenu={(ev) => { ev.preventDefault(); acts.current.menu(i, ev.clientX, ev.clientY); }}
       onMouseEnter={() => { if (e.row && e.row.media & 2) timer.current = window.setTimeout(() => setHover(true), 120); }}
       onMouseLeave={() => { clearTimeout(timer.current); setHover(false); }}>
       <div className="hz-pic" style={{ height: pic }}>
@@ -52,7 +57,7 @@ const COLUMNS: Array<[SortKey | 'where', string]> = [['name', 'Name'], ['where',
 const Line = memo(function Line({ lib, e, i, focus, on, selecting, acts, style }: { lib: Library; e: Entry; i: number; focus: boolean; on: boolean; selecting: boolean; acts: React.MutableRefObject<Acts>; style: React.CSSProperties }) {
   const x = e.row ?? e.folder, r = e.row ?? e.folder.cover, src = r && coverUrl(lib, r);
   return (
-    <div className={cx('hz-line', focus && 'hz-focus', on && 'hz-on')} style={style} data-i={i} role="button" draggable={!!e.row} onDragStart={drag(acts, i)} onClick={(ev) => click(acts.current, i, e, selecting)(ev)}
+    <div className={cx('hz-line', focus && 'hz-focus', on && 'hz-on')} style={style} data-i={i} role="button" draggable={!!e.row} onDragStart={drag(acts, i)} {...middle(acts, i)} onClick={(ev) => click(acts.current, i, e, selecting)(ev)}
       onContextMenu={(ev) => { ev.preventDefault(); acts.current.menu(i, ev.clientX, ev.clientY); }}>
       <span className="hz-line-name"><span className="hz-mini">{e.folder ? <Icon name="folder" /> : src && <img src={src} alt="" decoding="async" draggable={false} />}</span><b>{e.folder ? e.folder.name : label(e.row)}</b></span>
       <span>{e.row ? lib.folders.get(e.row.folder)?.name : many(e.folder.videos + e.folder.images, 'file')}</span>
@@ -64,8 +69,8 @@ const Line = memo(function Line({ lib, e, i, focus, on, selecting, acts, style }
 
 const scrolls = new Map<string, number>();
 
-export function Browse({ lib, list, place, size, mode, sort, onSort, acts, focus, setFocus, picked }: {
-  lib: Library; list: Entry[]; place: string; size: number; mode: Mode; sort: Sort; onSort: (by: SortKey) => void;
+export function Browse({ lib, list, place, size, shapes, mode, sort, onSort, acts, focus, setFocus, picked }: {
+  lib: Library; list: Entry[]; place: string; size: number; /** Goes up when pictures turned out to have other shapes. */ shapes: number; mode: Mode; sort: Sort; onSort: (by: SortKey) => void;
   acts: Acts; focus: number; setFocus: (i: number) => void; picked: Set<number>;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -84,7 +89,7 @@ export function Browse({ lib, list, place, size, mode, sort, onSort, acts, focus
   useLayoutEffect(() => { const t = scrolls.get(place) ?? 0; ref.current!.scrollTop = t; setTop(ref.current!.scrollTop); }, [place, box.w > 0]);
 
   const upright = useMemo(() => list.length > 0 && list.reduce((n, e) => n + (e.row ? (e.row.video ? 1 : -1) : e.folder.videos >= e.folder.images ? 1 : -1), 0) < 0, [list]);
-  const p = useMemo(() => plan(list, mode, box.w, size, upright), [list, mode, box.w, size, upright]);
+  const p = useMemo(() => plan(list, mode, box.w, size, upright), [list, mode, box.w, size, upright, mode === 'flow' && shapes]);
 
   // When the layout changes (details opening, a new size, another view), what you were looking at stays where it was.
   const was = useRef({ p, list, place, ready: false });

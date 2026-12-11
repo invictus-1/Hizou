@@ -4,10 +4,16 @@ version = "0.9.4"
 description = "A fast, private library for your videos and images"
 edition = "2021"
 license = "GPL-3.0-only"
+default-run = "hizou"
 
 [lib]
 name = "hizou_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+# Gets files out of a vault without Hizou.
+[[bin]]
+name = "hizou-rescue"
+path = "src/bin/rescue.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -25,6 +31,10 @@ rayon = "1"
 md-5 = "0.10"
 sha2 = "0.10"
 argon2 = { version = "0.5", features = ["std"] }
+# encryption: vault.rs for files, vfs.rs for the database. ring is the one updates use already.
+ring = "0.17"
+aes = { version = "0.9", features = ["zeroize"] }
+zeroize = "1"
 # updates (update.rs)
 ureq = { version = "2", features = ["json"] }
 minisign-verify = "0.2"
@@ -39,6 +49,7 @@ windows-sys = { version = "0.59", features = [
   "Win32_Graphics_Gdi",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
+  "Win32_System_Console",
   "Win32_System_DataExchange",
   "Win32_System_LibraryLoader",
   "Win32_System_Memory",

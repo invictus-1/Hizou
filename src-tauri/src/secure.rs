@@ -1,0 +1,2772 @@
+//! Maximum security: turning encryption on and off, and everything done to files because of it.
+//!
+//! The rules here, in this order:
+//! 1. Nothing is ever deleted until its encrypted copy has been read back from the disk, opened and
+//!    compared with it. Originals are compared a second time right before they go.
+//! 2. Every step is finished by one small change that either happened or didn't. Hizou can be closed,
+//!    crash or lose power at any point, and the next time it carries on from there.
+//! 3. The library isn't the only one who knows what's in the vault. Each encrypted file says itself
+//!    what it is, so the library can be filled in again from the files (`adopt`).
+
+use crate::db::{self, err, now, Lib, HAS_COVER, HAS_PREVIEW, HAS_SPRITE, TRIED};
+use crate::library::Res;
+use crate::vault::{self, KeyFile, Keys, Meta, KEY_FILE, STOPPED};
+use crate::{gate, media, vfs};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+
+/// Only encrypted copies, beside the originals; or encrypted and nothing else.
+pub const COPY: i64 = 1;
+pub const ONLY: i64 = 2;
+
+/// Files that were deleted or replaced stay in the vault this long.
+const KEPT: i64 = 30 * 24 * 3600 * 1000;
+/// Never fills a drive to the last byte.
+const SPARE: u64 = 1 << 30;
+
+const README: &str = "This folder holds files that Hizou encrypted.\r\n\r\n\
+Don't rename, move or delete anything in here yourself. If the originals were removed, this is the only copy.\r\n\r\n\
+To open the files, start Hizou and type your password or your recovery key.\r\n\r\n\
+If Hizou itself doesn't work any more, \"Hizou Rescue.exe\" gets the files back without it. It's in this folder \
+and in Hizou's own folder, and installing Hizou on any PC brings it too: https://github.com/invictus-1/Hizou/releases. It needs this folder and your password or recovery key.\r\n\r\n\
+Without the password and the recovery key nobody can open these files, and that includes the people who made Hizou.\r\n";
+
+/* ---------- reading ---------- */
+
+/// A sealed file that's read like any other. Nothing decrypted touches the disk.
+pub fn open(lib: &Lib, file: i64) -> Res<vault::Sealed> {
+    let keys = lib.keys().ok_or("The vault is shut.")?;
+    let at = {
+        let db = lib.db();
+        let blob: Option<String> = db.query_row("select blob from files where id=?1", [file], |r| r.get(0)).map_err(err)?;
+        blob.and_then(|b| blob_path(&db, &b)).ok_or("This file isn't in the vault.")?
+    };
+    if !at.is_file() {
+        return Err(format!("The encrypted file can't be reached. Is the drive connected? {}", at.display()));
+    }
+    vault::Sealed::open(&keys, &at)
+}
+
+/// Is the file at `path` exactly what was sealed?
+pub fn same_as(lib: &Lib, file: i64, path: &Path) -> bool {
+    let sealed = open(lib, file).map(|s| s.meta.sha256).ok();
+    sealed.is_some() && vault::open_held(path).ok().and_then(|mut f| vault::sha256(&mut f, &mut |_| true).ok()) == sealed
+}
+
+/// Is the file at `path` certainly something else than what was sealed?
+pub fn differs(lib: &Lib, file: i64, path: &Path) -> bool {
+    open(lib, file).is_ok() && !same_as(lib, file, path)
+}
+
+/// Is a file's encrypted copy gone, with the vault there to say so?
+pub fn lost(lib: &Lib, file: i64) -> bool {
+    let db = lib.db();
+    let blob: Option<String> = db.query_row("select blob from files where id=?1", [file], |r| r.get(0)).ok().flatten();
+    blob.is_some_and(|b| gone(&db, &b))
+}
+
+fn gone(db: &Connection, blob: &str) -> bool {
+    // <vault>/files/ab/ab12….hzv
+    blob_path(db, blob).is_some_and(|p| !p.exists() && p.ancestors().nth(3).is_some_and(|d| d.join("files").is_dir()))
+}
+
+/// `hzv://12` is the twelfth file's encrypted copy, for the player and its previews.
+pub const PROTOCOL: &str = "hzv";
+static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+pub fn serve_from(app: &AppHandle) {
+    let _ = APP.set(app.clone());
+}
+
+pub fn stream(uri: &str) -> Option<(Box<dyn crate::mpv::Stream>, u64)> {
+    let lib = APP.get()?.state::<Lib>();
+    if lib.gate_shut() {
+        return None;
+    }
+    let s = open(&lib, uri.strip_prefix(PROTOCOL)?.strip_prefix("://")?.trim_end_matches('/').parse().ok()?).ok()?;
+    let n = s.meta.size;
+    Some((Box::new(s), n))
+}
+
+/// What the page asks for with `http://vault.localhost/media/cover/12.jpg` or `/file/12`.
+pub fn answer(lib: &Lib, request: &tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::{header, Response, StatusCode};
+    // Nothing is kept by the browser, and only the page itself may read it.
+    let new = |code: StatusCode| Response::builder().status(code).header(header::CACHE_CONTROL, "no-store").header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+    let none = || new(StatusCode::NOT_FOUND).body(Vec::new()).unwrap_or_default();
+    let Some((bytes, kind)) = (if lib.gate_shut() { None } else { wanted(lib, request.uri().path()) }) else { return none() };
+    let all = bytes.len();
+    let made = match request.headers().get(header::RANGE).and_then(|r| r.to_str().ok()).and_then(|r| range(r, all)) {
+        Some((from, to)) => new(StatusCode::PARTIAL_CONTENT)
+            .header(header::CONTENT_TYPE, kind)
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CONTENT_RANGE, format!("bytes {from}-{to}/{all}"))
+            .body(bytes[from..=to].to_vec()),
+        None => new(StatusCode::OK).header(header::CONTENT_TYPE, kind).header(header::ACCEPT_RANGES, "bytes").body(bytes),
+    };
+    made.unwrap_or_else(|_| none())
+}
+
+/// "bytes=100-" or "bytes=100-199": the first and the last byte.
+fn range(r: &str, all: usize) -> Option<(usize, usize)> {
+    let (from, to) = r.strip_prefix("bytes=")?.split_once('-')?;
+    let from: usize = from.parse().ok()?;
+    let to = if to.is_empty() { all.checked_sub(1)? } else { to.parse::<usize>().ok()?.min(all.checked_sub(1)?) };
+    (from <= to).then_some((from, to))
+}
+
+fn wanted(lib: &Lib, path: &str) -> Option<(Vec<u8>, &'static str)> {
+    let open_ = lib.unlocked.load(Ordering::Relaxed);
+    let mut parts = path.trim_start_matches('/').split('/');
+    let (what, a, b) = (parts.next()?, parts.next()?, parts.next());
+    if parts.next().is_some() {
+        return None;
+    }
+    if what == "media" {
+        let name = b?;
+        if !["cover", "art", "preview", "sprite", "marker"].contains(&a) || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.') {
+            return None;
+        }
+        let id: i64 = name.split('.').next()?.parse().ok()?;
+        let sql = "select exists(select 1 from files f join folders d on d.id=f.folder_id join roots r on r.id=d.root_id where r.private and f.item_id=(case when ?2 then (select item_id from markers where id=?1) else ?1 end))";
+        if !open_ && lib.db().query_row(sql, params![id, a == "marker"], |r| r.get::<_, bool>(0)).unwrap_or(true) {
+            return None;
+        }
+        let kind = match name.rsplit_once('.').map(|x| x.1) {
+            Some("mp4") => "video/mp4",
+            Some("vtt") => "text/vtt",
+            _ => "image/jpeg",
+        };
+        return Some((lib.picture(&format!("{a}/{name}"))?, kind));
+    }
+    if what != "file" || b.is_some() {
+        return None;
+    }
+    let id: i64 = a.parse().ok()?;
+    let private: bool = lib.db().query_row("select r.private from files f join folders d on d.id=f.folder_id join roots r on r.id=d.root_id where f.id=?1", [id], |r| r.get(0)).ok()?;
+    if private && !open_ {
+        return None;
+    }
+    let (path, sealed) = crate::library::reach(lib, id).ok()?;
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let kind = match ext.as_str() {
+        "jpg" | "jpeg" | "jfif" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        _ => return None,
+    };
+    Some((if sealed.is_some() { open(lib, id).ok()?.all().ok()? } else { std::fs::read(path).ok()? }, kind))
+}
+
+/* ---------- where things are ---------- */
+
+pub fn vault_dirs(db: &Connection) -> Vec<(i64, PathBuf)> {
+    db.prepare("select id,path from vaults order by id").and_then(|mut s| s.query_map([], |r| Ok((r.get(0)?, PathBuf::from(r.get::<_, String>(1)?))))?.collect()).unwrap_or_default()
+}
+
+/// `3/ab12….hzv` is that file in the third vault folder.
+pub fn blob_path(db: &Connection, blob: &str) -> Option<PathBuf> {
+    let (id, name) = blob.split_once('/')?;
+    let dir: String = db.query_row("select path from vaults where id=?1", [id.parse::<i64>().ok()?], |r| r.get(0)).ok()?;
+    Some(vault::place(Path::new(&dir), name))
+}
+
+/// Key files are written by one at a time, so an older one never ends up over a newer one.
+static WRITING: Mutex<()> = Mutex::new(());
+
+/// Makes `file` the key file, everywhere it's kept. At least the two places in Hizou's own folder
+/// have to work.
+pub fn write_keys(lib: &Lib, file: &KeyFile) -> Res<()> {
+    let others = other_keys(lib);
+    let _one = held(&WRITING);
+    for at in gate::key_files(lib) {
+        put_key(file, &at)?;
+    }
+    *lib.key_file.lock().unwrap_or_else(|e| e.into_inner()) = Some(file.clone());
+    for at in others {
+        if key_fits(file, &at, true).is_ok() {
+            let _ = file.write(&at);
+        }
+    }
+    Ok(())
+}
+
+/// In Hizou's own folder. Another vault's key file there may be the only one it has, so it's kept.
+fn put_key(file: &KeyFile, at: &Path) -> Res<()> {
+    if KeyFile::read(at).is_ok_and(|k| !k.same_vault(file)) {
+        std::fs::rename(at, old_key(at)).map_err(|e| format!("Couldn't move {}: {e}", at.display()))?;
+    }
+    file.write(at)
+}
+
+/// The key file as it is right now, in a vault folder or a backup.
+fn place_key(lib: &Lib, at: &Path, ours: bool) -> Res<()> {
+    let _one = held(&WRITING);
+    let mine = sure_keys(lib)?;
+    key_fits(&mine, at, ours)?;
+    mine.write(at)
+}
+
+/// Where else this vault's key file is.
+fn other_keys(lib: &Lib) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = vault_dirs(&lib.db()).into_iter().map(|d| d.1).collect();
+    all.extend(lib.meta("vault_backup").map(PathBuf::from));
+    all.into_iter().filter(|d| d.is_dir()).map(|d| d.join(KEY_FILE)).collect()
+}
+
+/// Was the key file damaged or changed? Then a copy that wasn't puts it right, recovery key included.
+pub fn mend_keys(lib: &Lib, secret: &str) -> Res<()> {
+    let Some(keys) = lib.keys() else { return Ok(()) };
+    let mine = gate::key_file(lib)?;
+    if mine.proven(&keys) {
+        return Ok(());
+    }
+    let good = gate::key_files(lib).into_iter().chain(other_keys(lib)).filter_map(|p| KeyFile::read(&p).ok()).filter(|k| k.same_vault(&mine) && k.proven(&keys)).max_by_key(|k| k.turn());
+    let Some(good) = good else { return Ok(()) };
+    let file = mine.mended(&good, &keys, secret)?;
+    let Some(new) = file.unlock(secret)?.filter(|k| *k == *keys) else { return Ok(()) };
+    write_keys(lib, &file)?;
+    lib.new_keys(new); // every sealed file carries the recovery part
+    Ok(())
+}
+
+/// The key file, if it's certainly as Hizou wrote it. Nothing new is built on another.
+pub fn sure_keys(lib: &Lib) -> Res<KeyFile> {
+    let file = gate::key_file(lib)?;
+    if lib.keys().is_some_and(|k| file.proven(&k)) {
+        return Ok(file);
+    }
+    Err("The file vault.key was damaged or changed, so your recovery key may not work any more. Connect your vault folder or its backup and open the gates again: Hizou puts it right from there. If that doesn't help, put everything back, turn encryption off and on again.".into())
+}
+
+/// Can our key file go there? Not in the place of another vault's, or of one nobody can read.
+fn key_fits(mine: &KeyFile, at: &Path, ours: bool) -> Res<()> {
+    match KeyFile::read(at) {
+        Ok(k) if !k.same_vault(mine) => Err("That folder holds another vault's files. Choose a different one.".into()),
+        Err(e) if at.exists() && (!ours || e == vault::NEWER) => Err(format!("{e} Choose a different folder.")),
+        _ => Ok(()),
+    }
+}
+
+/// Every place has the newest key file: a drive that was away when the password changed, or one whose
+/// copy got lost.
+fn spread_keys(lib: &Lib) {
+    let others = other_keys(lib); // a drive that's asleep takes its time
+    let _one = held(&WRITING);
+    let Some(file) = lib.key_file.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
+    if !lib.keys().is_some_and(|k| file.proven(&k)) {
+        return;
+    }
+    for p in gate::key_files(lib) {
+        if KeyFile::read(&p).ok().as_ref() != Some(&file) {
+            let _ = put_key(&file, &p);
+        }
+    }
+    for p in others {
+        if KeyFile::read(&p).ok().as_ref() != Some(&file) && key_fits(&file, &p, true).is_ok() {
+            let _ = file.write(&p);
+        }
+    }
+}
+
+/// The space left for us on a folder's drive. None if it can't be reached.
+fn free(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let at = dir.ancestors().find(|d| d.is_dir())?;
+    let wide: Vec<u16> = at.as_os_str().encode_wide().chain([0]).collect();
+    let mut n = 0u64;
+    let ok = unsafe { windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(wide.as_ptr(), &mut n, std::ptr::null_mut(), std::ptr::null_mut()) };
+    (ok != 0).then_some(n)
+}
+
+/// Where new encrypted files go. Makes the folder the first time.
+fn vault_dir(lib: &Lib) -> Res<(i64, PathBuf)> {
+    let id = lib.meta("vault_dir").and_then(|v| v.parse::<i64>().ok()).ok_or("Choose a folder for the encrypted files first.")?;
+    let dir = vault_dirs(&lib.db()).into_iter().find(|d| d.0 == id).ok_or("Choose a folder for the encrypted files first.")?.1;
+    if !dir.is_dir() {
+        return Err(format!("The vault folder can't be reached: {}", dir.display()));
+    }
+    // Another drive can have got its letter.
+    key_fits(&gate::key_file(lib)?, &dir.join(KEY_FILE), true)?;
+    Ok((id, dir))
+}
+
+const RESCUE: &str = "Hizou Rescue.exe";
+
+/// The program that opens the files without Hizou goes where the files are.
+fn leave_rescue(dir: &Path) {
+    if let Some(from) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join(RESCUE))).filter(|p| p.is_file()) {
+        let _ = std::fs::copy(from, dir.join(RESCUE));
+    }
+}
+
+/// Makes `dir` the vault folder for new files.
+fn use_dir(lib: &Lib, dir: &Path) -> Res<()> {
+    if !dir.is_absolute() {
+        return Err("That folder can't be used.".into());
+    }
+    let inside: Option<String> = {
+        let db = lib.db();
+        let mut st = db.prepare("select path from roots where videos or images").map_err(err)?;
+        let rows: Vec<String> = st.query_map([], |r| r.get(0)).map_err(err)?.flatten().collect();
+        rows.into_iter().find(|r| db::within(&dir.to_string_lossy(), r))
+    };
+    if let Some(r) = inside {
+        return Err(format!("Choose a folder outside {r}, which is in your library."));
+    }
+    let mine = sure_keys(lib)?;
+    key_fits(&mine, &dir.join(KEY_FILE), vault_dirs(&lib.db()).iter().any(|d| d.1 == dir))?;
+    std::fs::create_dir_all(dir.join("files")).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+    place_key(lib, &dir.join(KEY_FILE), true)?;
+    vault::write_whole(&dir.join("Read me.txt"), README.as_bytes())?;
+    leave_rescue(dir);
+    let id: i64 = {
+        let db = lib.db();
+        db.execute("insert or ignore into vaults(path) values(?1)", [dir.to_string_lossy()]).map_err(err)?;
+        db.query_row("select id from vaults where path=?1", [dir.to_string_lossy()], |r| r.get(0)).map_err(err)?
+    };
+    lib.set_meta("vault_dir", Some(&id.to_string()))
+}
+
+/* ---------- the library itself ---------- */
+
+/// Are all the rows the same in both? `of` is the attached name in the first one.
+fn same_rows(a: &Connection, of: &str, b: &Connection) -> Res<bool> {
+    use ring::digest::{Context, SHA256};
+    use rusqlite::types::ValueRef;
+    let tables: Vec<String> = a.prepare(&format!("select name from {of}.sqlite_master where type='table' and name not like 'sqlite_%' order by name")).map_err(err)?.query_map([], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+    let sum = |db: &Connection, from: &str| -> rusqlite::Result<Vec<u8>> {
+        let mut h = Context::new(&SHA256);
+        let mut st = db.prepare(&format!("select * from {from}"))?;
+        let n = st.column_count();
+        // Each on its own, added up, so the order they come in doesn't matter.
+        let mut total = [0u64; 4];
+        let mut rows = st.query([])?;
+        while let Some(r) = rows.next()? {
+            let mut one = Context::new(&SHA256);
+            for i in 0..n {
+                match r.get_ref(i)? {
+                    ValueRef::Null => one.update(b"n"),
+                    ValueRef::Integer(v) => one.update(&[&b"i"[..], &v.to_le_bytes()].concat()),
+                    ValueRef::Real(v) => one.update(&[&b"r"[..], &v.to_le_bytes()].concat()),
+                    ValueRef::Text(v) => one.update(&[&b"t"[..], &(v.len() as u64).to_le_bytes(), v].concat()),
+                    ValueRef::Blob(v) => one.update(&[&b"b"[..], &(v.len() as u64).to_le_bytes(), v].concat()),
+                }
+            }
+            for (t, c) in total.iter_mut().zip(one.finish().as_ref().chunks_exact(8)) {
+                *t = t.wrapping_add(u64::from_le_bytes(c.try_into().unwrap()));
+            }
+        }
+        total.iter().for_each(|t| h.update(&t.to_le_bytes()));
+        Ok(h.finish().as_ref().to_vec())
+    };
+    for t in tables {
+        if sum(a, &format!("{of}.\"{t}\"")).map_err(err)? != sum(b, &format!("\"{t}\"")).map_err(err)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Copies a whole database into a new file, encrypted or not, and makes sure nothing is missing.
+fn convert(from: &Connection, of: &str, to: &Path, vfs: Option<&str>) -> Res<()> {
+    let tmp = to.with_file_name(format!("{}.partial", to.file_name().unwrap_or_default().to_string_lossy()));
+    let clear = || {
+        for end in ["", "-wal", "-shm", "-journal"] {
+            let _ = std::fs::remove_file(format!("{}{end}", tmp.display()));
+        }
+    };
+    clear();
+    let made = (|| -> Res<()> {
+        {
+            let mut dst = db::connect(&tmp, vfs)?;
+            rusqlite::backup::Backup::new_with_names(from, of, &mut dst, "main").and_then(|b| b.run_to_completion(4096, Duration::ZERO, None)).map_err(err)?;
+        }
+        // Opened again: what counts is what's in the file.
+        let dst = db::connect(&tmp, vfs)?;
+        dst.execute_batch("pragma journal_mode=delete;").map_err(err)?;
+        let ok: String = dst.query_row("pragma integrity_check", [], |r| r.get(0)).map_err(err)?;
+        if ok != "ok" || !same_rows(from, of, &dst)? {
+            return Err("The library couldn't be copied properly. Nothing was changed.".into());
+        }
+        drop(dst);
+        let f = std::fs::OpenOptions::new().read(true).write(true).open(&tmp).map_err(|e| e.to_string())?;
+        f.sync_all().map_err(|e| e.to_string())?;
+        drop(f);
+        vault::rename_flushed(&tmp, to).map_err(|e| format!("Couldn't save {}: {e}", to.display()))
+    })();
+    if made.is_err() {
+        clear();
+    }
+    made
+}
+
+fn old_key(p: &Path) -> PathBuf {
+    p.with_file_name(format!("{KEY_FILE} old {}", chrono::Local::now().format("%Y-%m-%d %H%M%S")))
+}
+
+/// Turns encryption on: from here on the library, its covers and its backups are encrypted. The
+/// files themselves come after, when asked.
+fn encrypt_library(lib: &Lib, file: &KeyFile, keys: Arc<Keys>) -> Res<()> {
+    let vfs = vfs::register(&keys)?;
+    let at = |n: &str| lib.dir.join(format!("{n}.vdb"));
+    // Left over from a vault that was turned off. It isn't deleted, only put out of the way.
+    for p in gate::key_files(lib).iter().filter(|p| p.exists()) {
+        std::fs::rename(p, old_key(p)).map_err(|e| format!("Couldn't move {}: {e}", p.display()))?;
+    }
+    // Held until the new one has taken over, so nothing that's written meanwhile gets lost.
+    let db = lib.db();
+    {
+        for n in ["library", "auto"] {
+            for end in ["-wal", "-shm"] {
+                let _ = std::fs::remove_file(format!("{}{end}", at(n).display()));
+            }
+        }
+        let made = convert(&db, "auto", &at("auto"), Some(&vfs)).and_then(|_| convert(&db, "main", &at("library"), Some(&vfs)));
+        // This is the step that counts: with the key file there, the encrypted library is the library.
+        // It has to open first, or else this session would go on in one library and the next in another.
+        let made = made.and_then(|_| db::open_db(&lib.dir, Some(&vfs))).and_then(|new| gate::key_files(lib).iter().try_for_each(|p| file.write(p)).map(|_| new));
+        match made {
+            Ok(new) => lib.swap(db, new, Some(keys))?,
+            Err(e) => {
+                let files = gate::key_files(lib).into_iter().chain(["library.vdb", "auto.vdb", "library.vdb-wal", "library.vdb-shm", "auto.vdb-wal", "auto.vdb-shm"].map(|n| lib.dir.join(n)));
+                files.for_each(|p| drop(std::fs::remove_file(p)));
+                return Err(e);
+            }
+        }
+    }
+    *lib.key_file.lock().unwrap_or_else(|e| e.into_inner()) = Some(file.clone());
+    Ok(())
+}
+
+/// Encrypts or removes everything ordinary that's still in Hizou's folder. Can be cut off anywhere
+/// and done again.
+pub fn tidy(lib: &Lib, say: &dyn Fn(&str, u64, u64), stop: &dyn Fn() -> bool) -> Res<()> {
+    let Some(keys) = lib.keys() else { return Ok(()) };
+    let vfs = vfs::register(&keys)?;
+    let gone = |p: &Path| std::fs::remove_file(p).map_err(|e| format!("Couldn't delete {}: {e}", p.display()));
+    let list = |d: &str| -> Vec<PathBuf> { std::fs::read_dir(lib.dir.join(d)).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file()).collect() };
+    let ext = |p: &Path, x: &str| p.extension().is_some_and(|e| e == x);
+
+    // The old library. The encrypted one has been open since, so it's good. If another program has
+    // one of these open, everything else is still encrypted, and it's said at the end.
+    let mut kept = Ok(());
+    let old: &[&str] = if db::ordinary(&lib.dir) { &["library", "auto"] } else { &["auto"] };
+    for name in old {
+        for end in ["-wal", "-shm", ""] {
+            let p = lib.dir.join(format!("{name}.db{end}"));
+            if p.exists() {
+                kept = kept.and(gone(&p));
+            }
+        }
+    }
+    // Half of an ordinary copy, from a time Hizou was cut off.
+    for p in list(".").into_iter().chain(list("backups")).chain(list("archive")) {
+        let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        if name.contains(".partial") && !name.contains(".vdb.partial") && !name.starts_with(KEY_FILE) {
+            gone(&p)?;
+        }
+    }
+    if !lib.dir.join("library.db").exists() {
+        let note = Connection::open(lib.dir.join("library.db")).map_err(err)?;
+        note.execute_batch(&format!("pragma user_version={};", db::STUB)).map_err(err)?;
+    }
+    // Backups stay backups.
+    for p in list("backups").into_iter().filter(|p| ext(p, "db")) {
+        if stop() {
+            return Err(STOPPED.into());
+        }
+        say("Encrypting your backups", 0, 0);
+        let to = p.with_extension("vdb");
+        // One that was damaged before can't be converted, and is kept as it is, encrypted.
+        let done = to.exists() || db::open_readonly(&p).and_then(|old| convert(&old, "main", &to, Some(&vfs))).is_ok();
+        if done {
+            gone(&p)?;
+        }
+    }
+    // What's left is kept as plain encrypted files: Stash's databases, damaged libraries.
+    let left = list("archive").into_iter().chain(list("backups")).chain(list("."));
+    for p in left {
+        let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let archive = p.parent().is_some_and(|d| d.ends_with("archive")) && !ext(&p, vault::EXT);
+        let backup = p.parent().is_some_and(|d| d.ends_with("backups")) && ext(&p, "db");
+        let damaged = name.starts_with("library.db damaged") || name.starts_with("auto.db damaged");
+        if archive || backup || damaged {
+            let dir = lib.dir.join("archive");
+            let (made, meta) = vault::seal_file(&keys, &p, "", &dir, &mut |_| true)?;
+            if vault::check(&keys, &vault::place(&dir, &made), &mut |_| true)? != meta {
+                return Err(format!("{} couldn't be encrypted properly.", p.display()));
+            }
+            gone(&p)?;
+        }
+    }
+    // Covers and previews.
+    let mut all = Vec::new();
+    for kind in ["cover", "art", "preview", "sprite", "marker"] {
+        for p in list(&format!("media/{kind}")) {
+            let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            if name.ends_with(".partial") {
+                // Being made right now, if anything is.
+                if !lib.busy.load(Ordering::Relaxed) {
+                    let _ = std::fs::remove_file(&p);
+                }
+            } else if !ext(&p, db::PICTURE) {
+                all.push(format!("{kind}/{name}"));
+            }
+        }
+    }
+    use rayon::prelude::*;
+    let done = std::sync::atomic::AtomicU64::new(0);
+    let bad: Mutex<Option<String>> = Mutex::new(None);
+    for part in all.chunks(512) {
+        if stop() {
+            return Err(STOPPED.into());
+        }
+        say("Encrypting covers and previews", done.load(Ordering::Relaxed), all.len() as u64);
+        part.par_iter().for_each(|rel| {
+            if let Err(e) = lib.seal_picture(rel) {
+                *bad.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
+            }
+            done.fetch_add(1, Ordering::Relaxed);
+        });
+    }
+    bad.into_inner().unwrap_or_else(|e| e.into_inner()).map_or(kept, Err)
+}
+
+/// Turns encryption off. If that doesn't work out, nothing readable stays behind.
+fn turn_off(lib: &Lib, say: &dyn Fn(&str, u64, u64)) -> Res<()> {
+    let done = decrypt_library(lib, say);
+    if done.is_err() && lib.keys().is_some() {
+        let _ = tidy(lib, say, &|| false);
+    }
+    done
+}
+
+/// Only once every file is back: then the library follows.
+fn decrypt_library(lib: &Lib, say: &dyn Fn(&str, u64, u64)) -> Res<()> {
+    let Some(keys) = lib.keys() else { return Err("Encryption isn't on.".into()) };
+    adopt(lib)?;
+    empty_trash(lib, false)?;
+    if let Some(d) = vault_dirs(&lib.db()).into_iter().find(|d| !d.1.is_dir()) {
+        return Err(format!("The vault folder can't be reached, so Hizou can't tell whether files are still in it: {}", d.1.display()));
+    }
+    let left: i64 = lib.db().query_row("select (select count(*) from files where blob is not null)+(select count(*) from vault_trash)", [], |r| r.get(0)).map_err(err)?;
+    if left > 0 {
+        return Err("Put every folder back first, private ones too, and empty the deleted files. Then encryption can be turned off.".into());
+    }
+    for (_, d) in vault_dirs(&lib.db()) {
+        let mut all = Vec::new();
+        vault::find_sealed(&d.join("files"), &mut all);
+        if !all.is_empty() {
+            return Err(format!("There are still {} encrypted files in {} that Hizou can't open. Move them somewhere safe first. Encryption stays on.", all.len(), d.display()));
+        }
+    }
+    let vfs = vfs::register(&keys)?;
+    for kind in ["cover", "art", "preview", "sprite", "marker"] {
+        let all: Vec<PathBuf> = std::fs::read_dir(lib.dir.join("media").join(kind)).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        for (n, p) in all.iter().enumerate() {
+            let Some(name) = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(&format!(".{}", db::PICTURE))) else { continue };
+            let rel = format!("{kind}/{name}");
+            let open = std::fs::read(p).ok().and_then(|b| vault::open_picture(&keys, &rel, &b));
+            match open {
+                Some(b) if !lib.media(&rel).exists() => vault::write_whole(&lib.media(&rel), &b)?,
+                _ => {} // damaged: it's made again
+            }
+            let _ = std::fs::remove_file(p);
+            if n % 100 == 0 {
+                say("Putting covers back", n as u64, all.len() as u64);
+            }
+        }
+    }
+    say("Putting the library back", 0, 0);
+    for e in std::fs::read_dir(lib.dir.join("backups")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "vdb")) {
+        let done = db::connect(&e, Some(&vfs)).and_then(|old| convert(&old, "main", &e.with_extension("db"), None)).is_ok();
+        if done {
+            let _ = std::fs::remove_file(e);
+        }
+    }
+    let mut archive = Vec::new();
+    vault::find_sealed(&lib.dir.join("archive"), &mut archive);
+    for p in archive {
+        let name = vault::Sealed::open(&keys, &p).ok().and_then(|s| Some(Path::new(&s.meta.path).file_name()?.to_owned()));
+        if let Some(to) = name.map(|n| lib.dir.join("archive").join(n)) {
+            if vault::unseal_file(&keys, &p, &to, &mut |_| true).is_ok() {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+    let dirs = vault_dirs(&lib.db());
+    let db = lib.db();
+    for end in ["-wal", "-shm"] {
+        for n in ["library", "auto"] {
+            let _ = std::fs::remove_file(lib.dir.join(format!("{n}.db{end}")));
+        }
+    }
+    convert(&db, "auto", &lib.dir.join("auto.db"), None)?;
+    convert(&db, "main", &lib.dir.join("library.db"), None)?;
+    let new = db::open_db(&lib.dir, None)?;
+    lib.swap(db, new, None)?;
+    // Once the encrypted library is gone, the ordinary one counts (db::is_sealed).
+    // If something else has it open right now, the missing key file says the same.
+    for p in [lib.dir.join("library.vdb"), lib.dir.join("auto.vdb"), lib.dir.join(KEY_FILE)] {
+        for _ in 0..20 {
+            if std::fs::remove_file(&p).is_ok() || !p.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    // One key file stays beside the backups. It opens nothing here any more, but it would a vault
+    // folder that Hizou wasn't told about.
+    for p in gate::key_files(lib).iter().filter(|p| p.exists()) {
+        let _ = std::fs::rename(p, old_key(p));
+    }
+    if db::is_sealed(&lib.dir) {
+        return Err(format!("Another program is using the files in {}, so encryption couldn't be turned off completely. Close that program and Hizou, rename library.vdb in that folder, and start Hizou again.", lib.dir.display()));
+    }
+    for (_, d) in dirs {
+        for f in [KEY_FILE, "Read me.txt", RESCUE] {
+            let _ = std::fs::remove_file(d.join(f));
+        }
+        remove_empty(&d.join("files"));
+        let _ = std::fs::remove_dir(d);
+    }
+    let db = lib.db();
+    db.execute_batch("delete from vaults; update roots set guard=0; delete from meta where key in ('vault_dir','vault_backup','vault_backup_at','vault_checked','vault_newer');").map_err(err)
+}
+
+/* ---------- the files ---------- */
+
+struct File {
+    id: i64,
+    path: PathBuf,
+    root: String,
+    size: i64,
+    mtime: i64,
+    blob: String,
+    private: bool,
+}
+
+const FILES: &str = "select f.id,d.path,f.name,r.path,f.size,f.mtime,coalesce(f.blob,''),r.private from files f join items i on i.id=f.item_id join folders d on d.id=f.folder_id join roots r on r.id=d.root_id";
+
+fn files(lib: &Lib, rest: &str, args: impl rusqlite::Params) -> Res<Vec<File>> {
+    let db = lib.db();
+    let mut st = db.prepare(&format!("{FILES} where {rest}")).map_err(err)?;
+    let rows = st
+        .query_map(args, |r| {
+            Ok(File { id: r.get(0)?, path: Path::new(&r.get::<_, String>(1)?).join(r.get::<_, String>(2)?), root: r.get(3)?, size: r.get(4)?, mtime: r.get(5)?, blob: r.get(6)?, private: r.get(7)? })
+        })
+        .map_err(err)?;
+    rows.collect::<Result<_, _>>().map_err(err)
+}
+
+/// What still has to be encrypted. A file's cover and preview are made first: afterwards nothing but
+/// Hizou can read it.
+fn to_do(lib: &Lib, ready: bool) -> String {
+    let videos = media::tool("ffmpeg").is_some();
+    let made = HAS_COVER | HAS_PREVIEW | HAS_SPRITE;
+    let made = format!("(i.media&{TRIED}<>0 or (i.kind=1 and i.media&1<>0 and f.w is not null) or (i.kind=0 and ({} or (i.media&{made}={made} and f.dur is not null))))", u8::from(!videos));
+    format!("r.guard>0 and (r.videos or r.images) and f.missing=0 and f.blob is null{} and {}{made} order by i.kind, f.added, f.id", seen(lib), if ready { "" } else { "not " })
+}
+
+/// While private folders are hidden, nothing is done to them and nothing said about them.
+fn seen(lib: &Lib) -> &'static str {
+    if lib.unlocked.load(Ordering::Relaxed) { "" } else { " and r.private=0" }
+}
+
+/// The private folders were locked while a job was on its way.
+fn locked(lib: &Lib, f: &File) -> bool {
+    f.private && !lib.unlocked.load(Ordering::Relaxed)
+}
+
+/// The same for what waits in the vault's bin.
+fn seen_bin(lib: &Lib) -> &'static str {
+    if lib.unlocked.load(Ordering::Relaxed) {
+        ""
+    } else {
+        " and file_id not in (select f.id from files f join folders d on d.id=f.folder_id join roots r on r.id=d.root_id where r.private=1)"
+    }
+}
+
+fn hidden(lib: &Lib, root: i64) -> Res<()> {
+    let private: bool = lib.db().query_row("select private from roots where id=?1", [root], |r| r.get(0)).map_err(err)?;
+    if private && !lib.unlocked.load(Ordering::Relaxed) { Err("Unlock your private folders first.".into()) } else { Ok(()) }
+}
+
+/// How a long job tells what it's doing, and hears whether to stop.
+pub struct Go<'a> {
+    /// What, files done, files in all, bytes done, bytes in all.
+    pub say: &'a (dyn Fn(&str, [u64; 4]) + Sync),
+    pub stop: &'a (dyn Fn() -> bool + Sync),
+}
+
+/// What a job did, for a sentence at the end.
+#[derive(Default, Serialize, Debug, PartialEq, Clone)]
+pub struct Sum {
+    pub done: usize,
+    pub bytes: u64,
+    /// Not done, with why, for the first few.
+    pub failed: usize,
+    pub why: Vec<String>,
+    /// Encrypted files that were damaged and came back from the backup.
+    pub repaired: usize,
+    /// And the other way around: copies in the backup that had gone bad.
+    pub renewed: usize,
+    pub stopped: bool,
+    /// There was no more room.
+    pub full: bool,
+    /// Other files in the folders, which aren't Hizou's.
+    pub others: usize,
+}
+
+impl Sum {
+    fn sorry(&mut self, e: String) {
+        self.failed += 1;
+        if self.why.len() < 20 {
+            self.why.push(e);
+        }
+    }
+}
+
+fn ms(t: std::io::Result<std::time::SystemTime>) -> i64 {
+    t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64)
+}
+
+/// Is the file on disk still the one the library knows?
+fn unchanged(f: &File) -> bool {
+    f.path.metadata().is_ok_and(|m| m.is_file() && m.len() as i64 == f.size && (ms(m.modified()) - f.mtime).abs() < 1000)
+}
+
+/// Encrypts every file in the protected folders that isn't yet. Ordinary files aren't touched.
+pub fn encrypt(lib: &Lib, go: &Go) -> Res<Sum> {
+    let keys = lib.keys().ok_or("Encryption isn't on.")?;
+    sure_keys(lib)?;
+    tidy(lib, &|w, a, b| (go.say)(w, [a, b, 0, 0]), go.stop)?;
+    let (vault_id, dir) = vault_dir(lib)?;
+    clear_partial(&dir);
+    let mut sum = Sum::default();
+    let mut tried: HashSet<i64> = HashSet::new();
+    loop {
+        // Asked again each round: covers get finished and files come in while this runs.
+        let todo: Vec<File> = files(lib, &to_do(lib, true), [])?.into_iter().filter(|f| !tried.contains(&f.id)).collect();
+        if todo.is_empty() {
+            if files(lib, &to_do(lib, false), [])?.is_empty() || !lib.busy.load(Ordering::Relaxed) || (go.stop)() {
+                break;
+            }
+            (go.say)("Waiting for covers to be made", [sum.done as u64, sum.done as u64, 0, 0]);
+            std::thread::sleep(Duration::from_millis(500));
+            continue;
+        }
+        let total = [todo.len() as u64 + sum.done as u64, sum.bytes + todo.iter().map(|f| f.size.max(0) as u64).sum::<u64>()];
+        for f in todo {
+            if (go.stop)() {
+                sum.stopped = true;
+                return Ok(sum);
+            }
+            if locked(lib, &f) {
+                continue;
+            }
+            tried.insert(f.id);
+            if !unchanged(&f) {
+                sum.sorry(format!("{} has changed or isn't there. Check for changes first.", f.path.display()));
+                continue;
+            }
+            if free(&dir).is_some_and(|n| n < f.size as u64 + SPARE) {
+                sum.full = true;
+                return Ok(sum);
+            }
+            let before = (sum.done as u64, sum.bytes);
+            let mut tell = |part: u64| {
+                (go.say)("Encrypting", [before.0, total[0], before.1 + part, total[1]]);
+                !(go.stop)()
+            };
+            match encrypt_one(lib, &keys, vault_id, &dir, &f, &mut tell) {
+                Ok(()) => {
+                    if sum.done == 0 {
+                        lib.set_meta("vault_newer", Some("1"))?; // than the backup
+                    }
+                    sum.done += 1;
+                    sum.bytes += f.size as u64;
+                }
+                Err(e) if e == STOPPED => {
+                    sum.stopped = true;
+                    return Ok(sum);
+                }
+                // The drive has gone: the rest would all fail the same way.
+                Err(e) if !dir.is_dir() => return Err(e),
+                Err(e) => sum.sorry(e),
+            }
+        }
+    }
+    Ok(sum)
+}
+
+fn encrypt_one(lib: &Lib, keys: &Keys, vault_id: i64, dir: &Path, f: &File, go: &mut dyn FnMut(u64) -> bool) -> Res<()> {
+    let (name, meta) = vault::seal_file(keys, &f.path, &f.root, dir, &mut |n| go(n / 2))?;
+    let at = vault::place(dir, &name);
+    let half = meta.size / 2;
+    let proven = vault::check(keys, &at, &mut |n| go(half + n / 2)).and_then(|m| if m == meta && unchanged(f) { Ok(()) } else { Err(format!("{} changed while it was being encrypted.", f.path.display())) });
+    let db = lib.db();
+    let blob = format!("{vault_id}/{name}");
+    let saved = proven.and_then(|_| {
+        // Looking through the folders just now, Hizou may have come across it already (adopt).
+        if db.query_row("select exists(select 1 from files where id=?1 and blob=?2)", params![f.id, blob], |r| r.get(0)).map_err(err)? {
+            return Ok(());
+        }
+        // Only if the library still says the same about it: it may have been deleted or changed meanwhile.
+        let n = db
+            .execute("update files set blob=?2,original=1 where id=?1 and blob is null and missing=0 and size=?3 and mtime=?4", params![f.id, blob, f.size, f.mtime])
+            .map_err(err)?;
+        if n == 1 { Ok(()) } else { Err(format!("{} changed while it was being encrypted.", f.path.display())) }
+    });
+    // Made just now: only if nothing knows of it.
+    if saved.is_err() && !db.query_row("select exists(select 1 from files where blob=?1) or exists(select 1 from vault_trash where blob=?1)", [&blob], |r| r.get(0)).unwrap_or(true) {
+        let _ = std::fs::remove_file(at);
+    }
+    drop(db);
+    saved
+}
+
+/// Half-written files from a time Hizou was cut off.
+fn clear_partial(dir: &Path) {
+    for d in std::fs::read_dir(dir.join("files")).into_iter().flatten().flatten() {
+        for e in std::fs::read_dir(d.path()).into_iter().flatten().flatten() {
+            if e.path().extension().is_some_and(|x| x == "partial") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
+/// The size and date, to tell whether someone saved it again.
+fn stamp(p: &Path) -> Option<(u64, i64)> {
+    p.metadata().ok().map(|m| (m.len(), ms(m.modified())))
+}
+
+/// Removes the originals in folders that are only to be kept encrypted. Each one is compared with its
+/// encrypted copy once more, from the disk, and only goes if they're the same to the last byte.
+pub fn remove_originals(lib: &Lib, owner: isize, for_good: bool, go: &Go) -> Res<Sum> {
+    let keys = lib.keys().ok_or("Encryption isn't on.")?;
+    let todo = files(lib, &format!("r.guard=2 and f.blob is not null and f.original=1 and f.missing=0{} order by d.path,f.name", seen(lib)), [])?;
+    let total = [todo.len() as u64, todo.iter().map(|f| f.size as u64).sum::<u64>()];
+    let mut sum = Sum::default();
+    type Waiting<'a> = Vec<(&'a File, Option<(u64, i64)>)>;
+    let mut bin: Waiting = Vec::new();
+    let roots: HashSet<&str> = todo.iter().map(|f| f.root.as_str()).collect();
+    let gone = |f: &File| lib.db().execute("update files set original=0 where id=?1 and blob=?2", params![f.id, f.blob]).map_err(err);
+    // Comparing takes a while. Right before a file goes, with nothing else touching the folders: is it
+    // still the one that was compared, and is that still its encrypted copy?
+    let still = |f: &File, was: Option<(u64, i64)>| -> Res<bool> {
+        let now = files(lib, "f.id=?1 and f.blob is not null and f.original=1 and f.missing=0 and r.guard=2", [f.id])?.pop();
+        Ok(was.is_some() && stamp(&f.path) == was && now.is_some_and(|n| n.path == f.path && n.blob == f.blob))
+    };
+    let turn = || lib.files.lock().unwrap_or_else(|e| e.into_inner());
+    const CHANGED: &str = "changed just now, so it was kept.";
+    // Windows takes a while for each go at the Recycle Bin, so they go a few at a time.
+    let empty = |bin: &mut Waiting, sum: &mut Sum| -> Res<()> {
+        let _turn = turn();
+        let mut go = Vec::new();
+        for (f, was) in bin.drain(..).filter(|b| !locked(lib, b.0)) {
+            if still(f, was)? { go.push(f) } else { sum.sorry(format!("{} {CHANGED}", f.path.display())) }
+        }
+        let paths: Vec<PathBuf> = go.iter().map(|f| f.path.clone()).collect();
+        crate::files::to_bin(owner, &paths);
+        for f in go {
+            if f.path.exists() {
+                sum.sorry(format!("Windows didn't delete {}", f.path.display()));
+            } else {
+                gone(f)?;
+                (sum.done, sum.bytes) = (sum.done + 1, sum.bytes + f.size as u64);
+            }
+        }
+        Ok(())
+    };
+    let mut seen = [0u64; 2];
+    for f in &todo {
+        if (go.stop)() {
+            sum.stopped = true;
+            break;
+        }
+        let before = seen;
+        seen = [seen[0] + 1, seen[1] + f.size as u64];
+        if locked(lib, f) {
+            continue;
+        }
+        if !f.path.exists() {
+            // Gone already. Only believed if its folder's drive is there.
+            if f.path.ancestors().last().is_some_and(|d| d.is_dir()) {
+                gone(f)?;
+            }
+            continue;
+        }
+        let mut tell = |part: u64| {
+            (go.say)("Comparing and removing originals", [before[0], total[0], before[1] + part / 2, total[1]]);
+            !(go.stop)()
+        };
+        let was = stamp(&f.path);
+        match identical(lib, &keys, f, &mut tell) {
+            Ok(()) if for_good => {
+                let _turn = turn();
+                if !still(f, was)? {
+                    sum.sorry(format!("{} {CHANGED}", f.path.display()));
+                    continue;
+                }
+                match std::fs::remove_file(&f.path) {
+                    Ok(()) => {
+                        gone(f)?;
+                        (sum.done, sum.bytes) = (sum.done + 1, sum.bytes + f.size as u64);
+                    }
+                    Err(e) => sum.sorry(format!("Couldn't delete {}: {e}", f.path.display())),
+                }
+            }
+            Ok(()) => {
+                bin.push((f, was));
+                if bin.len() >= 50 || bin.iter().map(|(f, _)| f.size).sum::<i64>() > 2 << 30 {
+                    empty(&mut bin, &mut sum)?;
+                }
+            }
+            Err(e) if e == STOPPED => {
+                sum.stopped = true;
+                break;
+            }
+            Err(e) => sum.sorry(e),
+        }
+    }
+    empty(&mut bin, &mut sum)?;
+    for r in roots {
+        remove_empty(Path::new(r));
+        sum.others += count_files(Path::new(r));
+    }
+    Ok(sum)
+}
+
+/// Is the encrypted copy whole, and exactly what the original is right now?
+fn identical(lib: &Lib, keys: &Keys, f: &File, go: &mut dyn FnMut(u64) -> bool) -> Res<()> {
+    let at = blob_path(&lib.db(), &f.blob).ok_or_else(|| format!("The encrypted copy of {} is missing.", f.path.display()))?;
+    let meta = vault::check(keys, &at, go)?;
+    let mut held = vault::open_held(&f.path).map_err(|e| format!("Couldn't read {}: {e}", f.path.display()))?;
+    let size = meta.size;
+    let now = vault::sha256(&mut held, &mut |n| go(size + n))?;
+    if now != meta.sha256 {
+        return Err(format!("{} isn't the same as its encrypted copy, so it was kept.", f.path.display()));
+    }
+    Ok(())
+}
+
+/// Takes away folders with nothing in them, from the inside out. Windows refuses any that isn't empty.
+fn remove_empty(dir: &Path) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            remove_empty(&e.path());
+        }
+    }
+    let _ = std::fs::remove_dir(dir);
+}
+
+fn count_files(dir: &Path) -> usize {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| if e.file_type().is_ok_and(|t| t.is_dir()) { count_files(&e.path()) } else { 1 }).sum()
+}
+
+/// Makes a folder ordinary again: every file back where it was, and the encrypted copies gone.
+pub fn put_back(lib: &Lib, root: i64, go: &Go) -> Res<Sum> {
+    let keys = lib.keys().ok_or("Encryption isn't on.")?;
+    let todo = files(lib, "r.id=?1 and f.blob is not null order by d.path,f.name", [root])?;
+    let total = [todo.len() as u64, todo.iter().map(|f| f.size as u64).sum::<u64>()];
+    if let Some(d) = todo.first().and_then(|f| Path::new(&f.root).ancestors().last()).filter(|d| !d.is_dir()) {
+        return Err(format!("The drive {} isn't there. Connect it, or select the files and use \"Save a copy\" to put them somewhere else.", d.display()));
+    }
+    // Ordinary copies that were never finished, from a time Hizou was cut off.
+    for d in todo.iter().filter_map(|f| f.path.parent()).collect::<HashSet<_>>() {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n.starts_with(vault::UNFINISHED) && n.ends_with(".partial") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    let mut sum = Sum::default();
+    let mut seen = [0u64; 2];
+    for f in &todo {
+        if (go.stop)() || locked(lib, f) {
+            sum.stopped = true;
+            return Ok(sum);
+        }
+        let before = seen;
+        seen = [seen[0] + 1, seen[1] + f.size as u64];
+        let mut tell = |part: u64| {
+            (go.say)("Putting files back", [before[0], total[0], before[1] + part.min(f.size as u64), total[1]]);
+            !(go.stop)()
+        };
+        match put_back_one(lib, &keys, f, &mut tell) {
+            Ok(true) => (sum.done, sum.bytes) = (sum.done + 1, sum.bytes + f.size as u64),
+            Ok(false) => {
+                sum.full = true;
+                return Ok(sum);
+            }
+            Err(e) if e == STOPPED => {
+                sum.stopped = true;
+                return Ok(sum);
+            }
+            Err(e) => sum.sorry(named(&f.path.to_string_lossy(), e)),
+        }
+    }
+    if sum.failed == 0 {
+        lib.db().execute("update roots set guard=0 where id=?1", [root]).map_err(err)?;
+    }
+    Ok(sum)
+}
+
+/// An encrypted file's own name says nothing. This says which one it is.
+fn named(path: &str, e: String) -> String {
+    if path.is_empty() || e.contains(path) { e } else { format!("{path}: {e}") }
+}
+
+fn name_of(lib: &Lib, blob: &str) -> String {
+    let sql = "select d.path||'\\'||f.name from files f join folders d on d.id=f.folder_id where f.blob=?1 or f.id=(select file_id from vault_trash where blob=?1) limit 1";
+    lib.db().query_row(sql, [blob], |r| r.get(0)).unwrap_or_default()
+}
+
+/// False if there's no room.
+fn put_back_one(lib: &Lib, keys: &Keys, f: &File, go: &mut dyn FnMut(u64) -> bool) -> Res<bool> {
+    let at = blob_path(&lib.db(), &f.blob).ok_or_else(|| format!("The encrypted copy of {} is missing.", f.path.display()))?;
+    let was = stamp(&f.path);
+    let there = was.is_some() && identical(lib, keys, f, go).is_ok();
+    // The encrypted copy is no good, but the original never left.
+    if !there {
+        if let Err(e) = vault::check(keys, &at, go) {
+            if e == STOPPED {
+                return Err(e);
+            }
+            if drop_bad(lib, keys, f, &at)? {
+                return Ok(true);
+            }
+        }
+    }
+    // Made whole under a name of its own first. Only the last step has to have the folders to itself.
+    let (ready, meta) = if there {
+        (None, vault::Sealed::open(keys, &at)?.meta)
+    } else {
+        if free(&f.path).is_some_and(|n| n < f.size as u64 + SPARE) {
+            return Ok(false);
+        }
+        let tmp = vault::unfinished(&f.path)?;
+        let meta = vault::unseal_file(keys, &at, &tmp, go)?;
+        (Some(tmp), meta)
+    };
+    let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
+    let clear = |why: String| -> Res<bool> {
+        ready.iter().for_each(|p| drop(std::fs::remove_file(p)));
+        Err(why)
+    };
+    let now = files(lib, "f.id=?1 and f.blob is not null", [f.id])?.pop();
+    if now.is_none_or(|n| n.path != f.path || n.blob != f.blob) || (there && stamp(&f.path) != was) {
+        return clear(format!("{} changed just now. Try it again.", f.path.display()));
+    }
+    let (mut to, mut name) = (f.path.clone(), None);
+    if let Some(tmp) = &ready {
+        // Something else has its name now. Nothing is ever overwritten.
+        if to.exists() {
+            let (dir, was) = (to.parent().unwrap_or(&to).to_string_lossy().into_owned(), to.file_name().unwrap_or_default().to_string_lossy().into_owned());
+            let db = lib.db();
+            let folder: i64 = db.query_row("select folder_id from files where id=?1", [f.id], |r| r.get(0)).map_err(err)?;
+            let new = crate::scan::another_name(&db, folder, &dir, &was)?;
+            to = f.path.with_file_name(&new);
+            name = Some(new);
+        }
+        if let Err(e) = vault::move_new(tmp, &to) {
+            return clear(format!("Couldn't write {}: {e}", to.display()));
+        }
+    }
+    let seen = to.metadata().map_err(|e| format!("Couldn't read {}: {e}", to.display()))?;
+    {
+        let mut db = lib.db();
+        let tx = db.transaction().map_err(err)?;
+        // The encrypted one goes right after this, or else the next time (empty_trash).
+        tx.execute("insert or ignore into vault_trash values(?1,?2,0,1)", params![f.blob, f.id]).map_err(err)?;
+        tx.execute(
+            "update files set blob=null,original=1,missing=0,size=?2,mtime=?3,btime=?4,name=coalesce(?5,name) where id=?1",
+            params![f.id, meta.size as i64, ms(seen.modified()), ms(seen.created()), name],
+        )
+        .map_err(err)?;
+        tx.commit().map_err(err)?;
+    }
+    // (empty_trash takes it off the list if another entry still needs it.)
+    let db = lib.db();
+    if !in_use(&db, &f.blob)? && std::fs::remove_file(at).is_ok() {
+        db.execute("delete from vault_trash where blob=?1", [&f.blob]).map_err(err)?;
+    }
+    Ok(true)
+}
+
+/// Lets go of an encrypted copy that's damaged or gone, if the original is there and good. It's an
+/// ordinary file again then. False if nothing was done.
+fn drop_bad(lib: &Lib, keys: &Keys, f: &File, at: &Path) -> Res<bool> {
+    if !unchanged(f) || !at.ancestors().nth(3).is_some_and(|d| d.is_dir()) {
+        return Ok(false);
+    }
+    let was = stamp(&f.path);
+    let Ok(sha) = vault::open_held(&f.path).map_err(|e| e.to_string()).and_then(|mut o| vault::sha256(&mut o, &mut |_| true)) else { return Ok(false) };
+    // What the original was can often still be read: then it has to be exactly that.
+    if vault::Sealed::open(keys, at).is_ok_and(|s| s.meta.sha256 != sha) {
+        return Ok(false);
+    }
+    let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
+    let mut db = lib.db();
+    let tx = db.transaction().map_err(err)?;
+    if stamp(&f.path) != was || tx.execute("update files set blob=null where id=?1 and blob=?2 and original=1 and missing=0", params![f.id, f.blob]).map_err(err)? == 0 {
+        return Ok(false);
+    }
+    // Goes at the next chance, and doesn't count any more until then.
+    tx.execute("insert or ignore into vault_trash values(?1,?2,0,1)", params![f.blob, f.id]).map_err(err)?;
+    tx.commit().map_err(err)?;
+    Ok(true)
+}
+
+/// Does the library have a file with this encrypted copy, whatever address its vault folder has there?
+fn in_use(db: &Connection, blob: &str) -> Res<bool> {
+    db.query_row("select exists(select 1 from files where substr(blob,instr(blob,'/')+1)=substr(?1,instr(?1,'/')+1) collate nocase)", [blob], |r| r.get(0)).map_err(err)
+}
+
+/// Writes ordinary copies of some files to a folder. The encrypted ones stay.
+pub fn export(lib: &Lib, ids: &[i64], to: &Path, go: &Go) -> Res<Sum> {
+    if !to.is_dir() {
+        return Err("That folder can't be opened.".into());
+    }
+    let mut sum = Sum::default();
+    for (n, id) in ids.iter().enumerate() {
+        if (go.stop)() {
+            sum.stopped = true;
+            break;
+        }
+        let Some(f) = files(lib, &format!("f.id=?1{}", self::seen(lib)), [id])?.pop() else { continue };
+        let name = f.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let (stem, ext) = name.rsplit_once('.').map_or((name.as_str(), String::new()), |(s, e)| (s, format!(".{e}")));
+        let free_name = (1..10_000).map(|n| to.join(if n == 1 { name.clone() } else { format!("{stem} ({n}){ext}") })).find(|p| !p.exists());
+        let Some(target) = free_name else { continue };
+        if free(to).is_some_and(|n| n < f.size as u64 + SPARE) {
+            sum.full = true;
+            break;
+        }
+        (go.say)("Saving copies", [n as u64, ids.len() as u64, 0, 0]);
+        let blob = blob_path(&lib.db(), &f.blob);
+        let made = match (blob, lib.keys()) {
+            (Some(b), Some(k)) => vault::unseal_file(&k, &b, &target, &mut |_| !(go.stop)()).map(|_| ()),
+            _ => std::fs::copy(&f.path, &target).map(|_| ()).map_err(|e| format!("Couldn't copy {}: {e}", f.path.display())),
+        };
+        match made {
+            Ok(()) => (sum.done, sum.bytes) = (sum.done + 1, sum.bytes + f.size as u64),
+            Err(e) if e == STOPPED => sum.stopped = true,
+            Err(e) => sum.sorry(e),
+        }
+    }
+    Ok(sum)
+}
+
+/* ---------- looking after it ---------- */
+
+/// Every encrypted file the library knows, and how big each is.
+fn known(lib: &Lib) -> Res<Vec<(String, PathBuf, u64)>> {
+    let db = lib.db();
+    let dirs: HashMap<i64, PathBuf> = vault_dirs(&db).into_iter().collect();
+    let mut st = db.prepare("select blob,size from files where blob is not null union select t.blob,f.size from vault_trash t join files f on f.id=t.file_id where t.at>0").map_err(err)?;
+    let rows: Vec<(String, i64)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(b, n)| {
+            let (id, name) = b.split_once('/')?;
+            let at = vault::place(dirs.get(&id.parse().ok()?)?, name);
+            Some((b, at, n.max(0) as u64))
+        })
+        .collect())
+}
+
+/// Reads every encrypted file from the disk and makes sure it's whole. One that's damaged or missing
+/// is put back from the backup, if there's a good one there.
+pub fn check_all(lib: &Lib, go: &Go) -> Res<Sum> {
+    let keys = lib.keys().ok_or("Encryption isn't on.")?;
+    let all = known(lib)?;
+    let spare = lib.meta("vault_backup").map(PathBuf::from);
+    let both = spare.as_ref().filter(|s| s.join("files").is_dir());
+    let total = [all.len() as u64, all.iter().map(|a| a.2).sum::<u64>() * if both.is_some() { 2 } else { 1 }];
+    let mut sum = Sum::default();
+    let mut seen = 0;
+    for (n, (blob, at, size)) in all.iter().enumerate() {
+        let before = seen;
+        seen += if both.is_some() { size * 2 } else { *size };
+        let first = std::cell::Cell::new(0);
+        let mut tell = |part: u64| {
+            (go.say)("Checking encrypted files", [n as u64, total[0], before + first.get() + part, total[1]]);
+            !(go.stop)()
+        };
+        match vault::check(&keys, at, &mut tell) {
+            Ok(_) => (sum.done, sum.bytes) = (sum.done + 1, sum.bytes + size),
+            Err(e) if e == STOPPED => {
+                sum.stopped = true;
+                return Ok(sum);
+            }
+            Err(e) => match spare.as_ref().filter(|_| at.ancestors().nth(3).is_some_and(|d| d.is_dir())).and_then(|s| repair(&keys, at, s)) {
+                Some(()) => sum.repaired += 1,
+                None => {
+                    let e = named(&name_of(lib, blob), e);
+                    // The original is still there: it only has to be encrypted again.
+                    let f = files(lib, "f.blob=?1 and f.original=1 and f.missing=0", [blob])?.pop();
+                    if f.map_or(Ok(false), |f| drop_bad(lib, &keys, &f, at))? {
+                        sum.sorry(format!("{e} The original is still there, so encrypt it again."));
+                    } else {
+                        sum.sorry(e);
+                    }
+                    continue;
+                }
+            },
+        }
+        // A backup that has gone bad is no use on the day it's needed.
+        first.set(*size);
+        if let Some(copy) = both.map(|s| vault::place(s, &at.file_name().unwrap_or_default().to_string_lossy())).filter(|p| p.exists()) {
+            match vault::check(&keys, &copy, &mut tell) {
+                Ok(_) => {}
+                Err(e) if e == STOPPED => {
+                    sum.stopped = true;
+                    return Ok(sum);
+                }
+                Err(e) => match copy_proven(&keys, at, &copy, &mut |_| true) {
+                    Ok(()) => sum.renewed += 1,
+                    Err(_) => sum.sorry(format!("In the backup: {e}")),
+                },
+            }
+        }
+    }
+    lib.set_meta("vault_checked", Some(&now().to_string()))?;
+    Ok(sum)
+}
+
+/// Copies a file and makes sure the copy is whole before it takes its place.
+fn copy_proven(keys: &Keys, from: &Path, to: &Path, go: &mut dyn FnMut(u64) -> bool) -> Res<()> {
+    let tmp = to.with_extension("partial"); // keeps its own name in front, which check looks at
+    let made = (|| {
+        let io = |e: std::io::Error| format!("Couldn't write {}: {e}", to.display());
+        std::fs::create_dir_all(to.parent().unwrap_or(to)).map_err(io)?;
+        if free(to).zip(from.metadata().ok()).is_some_and(|(n, m)| n < m.len() + SPARE) {
+            return Err(format!("There isn't enough room for {}.", to.display()));
+        }
+        std::fs::copy(from, &tmp).map_err(io)?;
+        std::fs::OpenOptions::new().write(true).open(&tmp).and_then(|f| f.sync_all()).map_err(io)?;
+        vault::check(keys, &tmp, go)?;
+        vault::rename_flushed(&tmp, to).map_err(io)
+    })();
+    if made.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    made
+}
+
+fn repair(keys: &Keys, at: &Path, spare: &Path) -> Option<()> {
+    let from = vault::place(spare, at.file_name()?.to_str()?);
+    vault::check(keys, &from, &mut |_| true).ok()?;
+    // The damaged one is kept until the good one is there.
+    copy_proven(keys, &from, at, &mut |_| true).ok()
+}
+
+/// A second copy of everything, still encrypted, in another place. Only what's new is copied.
+pub fn back_up(lib: &Lib, to: &Path, go: &Go) -> Res<Sum> {
+    let keys = lib.keys().ok_or("Encryption isn't on.")?;
+    let vfs = vfs::register(&keys)?;
+    let dirs = vault_dirs(&lib.db());
+    if dirs.iter().any(|d| db::within(&to.to_string_lossy(), &d.1.to_string_lossy()) || db::within(&d.1.to_string_lossy(), &to.to_string_lossy())) {
+        return Err("Choose a folder outside the vault, best on another drive.".into());
+    }
+    let io = |e: std::io::Error| format!("Couldn't write to {}: {e}", to.display());
+    let mine = sure_keys(lib)?;
+    key_fits(&mine, &to.join(KEY_FILE), lib.meta("vault_backup").is_some_and(|b| Path::new(&b) == to))?;
+    std::fs::create_dir_all(to.join("library/media")).map_err(io)?;
+    place_key(lib, &to.join(KEY_FILE), true)?;
+    place_key(lib, &to.join("library").join(KEY_FILE), true)?;
+    vault::write_whole(&to.join("Read me.txt"), README.as_bytes())?;
+    leave_rescue(to);
+    (go.say)("Backing up the library", [0, 0, 0, 0]);
+    {
+        let own = db::connect(&lib.dir.join("library.vdb"), Some(&vfs))?;
+        own.execute_batch("pragma busy_timeout=5000;").map_err(err)?;
+        db::copy_db(&own, &to.join("library/library.vdb"))?;
+    }
+    for kind in ["cover", "art", "preview", "sprite", "marker"] {
+        let (from, out) = (lib.dir.join("media").join(kind), to.join("library/media").join(kind));
+        std::fs::create_dir_all(&out).map_err(io)?;
+        for e in std::fs::read_dir(from).into_iter().flatten().flatten() {
+            let (p, o) = (e.path(), out.join(e.file_name()));
+            let same = |a: &Path, b: &Path| a.metadata().ok().zip(b.metadata().ok()).is_some_and(|(a, b)| a.len() == b.len() && ms(a.modified()) <= ms(b.modified()));
+            if p.extension().is_some_and(|x| x == db::PICTURE) && !same(&p, &o) {
+                std::fs::copy(&p, &o).map_err(io)?;
+            }
+            if (go.stop)() {
+                return Ok(Sum { stopped: true, ..Default::default() });
+            }
+        }
+    }
+    let all = known(lib)?;
+    let total = [all.len() as u64, all.iter().map(|a| a.2).sum::<u64>()];
+    let mut sum = Sum::default();
+    let mut seen = 0;
+    for (n, (_, at, size)) in all.iter().enumerate() {
+        let before = seen;
+        seen += size;
+        if (go.stop)() {
+            sum.stopped = true;
+            return Ok(sum);
+        }
+        let out = vault::place(to, &at.file_name().unwrap_or_default().to_string_lossy());
+        if out.metadata().ok().zip(at.metadata().ok()).is_some_and(|(a, b)| a.len() == b.len()) && vault::same_front(at, &out) {
+            continue; // an encrypted file never changes
+        }
+        if free(to).is_some_and(|n| n < size + SPARE) {
+            sum.full = true;
+            return Ok(sum);
+        }
+        (go.say)("Backing up encrypted files", [n as u64, total[0], before, total[1]]);
+        match copy_proven(&keys, at, &out, &mut |_| !(go.stop)()) {
+            Ok(()) => (sum.done, sum.bytes) = (sum.done + 1, sum.bytes + size),
+            Err(e) if e == STOPPED => {
+                sum.stopped = true;
+                return Ok(sum);
+            }
+            Err(e) => sum.sorry(e),
+        }
+    }
+    lib.set_meta("vault_backup", Some(&to.to_string_lossy()))?;
+    if sum.failed == 0 {
+        lib.set_meta("vault_backup_at", Some(&now().to_string()))?;
+        lib.set_meta("vault_newer", None)?;
+    }
+    Ok(sum)
+}
+
+/// Files in the vault that the library doesn't know: it came from an older backup, or is new. Each
+/// says itself what it is, so they're filled in again. Returns how many.
+pub fn adopt(lib: &Lib) -> Res<usize> {
+    let Some(keys) = lib.keys() else { return Ok(0) };
+    let dirs = vault_dirs(&lib.db());
+    // By the file's own name, which is never used twice: one vault folder can have several addresses.
+    let mut known: HashMap<String, String> = {
+        let db = lib.db();
+        let mut st = db.prepare("select blob from vault_trash union all select blob from files where blob is not null").map_err(err)?;
+        let rows: Vec<String> = st.query_map([], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+        rows.into_iter().filter_map(|b| Some((b.split_once('/')?.1.to_lowercase(), b))).collect()
+    };
+    let mut new = 0;
+    for (id, dir) in dirs {
+        let mut all = Vec::new();
+        vault::find_sealed(&dir.join("files"), &mut all);
+        for p in all {
+            let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let blob = format!("{id}/{name}");
+            if let Some(old) = known.get(&name.to_lowercase()) {
+                // The same file, where the vault folder is now.
+                if *old != blob {
+                    let db = lib.db();
+                    if blob_path(&db, old).is_none_or(|p| !p.exists()) && vault::Sealed::open(&keys, &p).is_ok() {
+                        db.execute("update files set blob=?2 where blob=?1", [old, &blob]).map_err(err)?;
+                        db.execute("update or ignore vault_trash set blob=?2 where blob=?1", [old, &blob]).map_err(err)?;
+                        new += 1;
+                    }
+                }
+                continue;
+            }
+            let Ok(meta) = vault::Sealed::open(&keys, &p).map(|s| s.meta) else { continue };
+            let mut db = lib.db();
+            // It may have been in the middle of something just now.
+            if p.is_file() && take_in(&mut db, &blob, &meta)? {
+                show_roots(&db)?;
+                new += 1;
+                known.insert(name.to_lowercase(), blob);
+            }
+        }
+    }
+    // An old address that leads nowhere, with nothing left that needs it.
+    let db = lib.db();
+    for (id, _) in vault_dirs(&db).into_iter().filter(|d| !d.1.is_dir()) {
+        db.execute(
+            "delete from vaults where id=?1 and not exists(select 1 from files where blob like ?1||'/%') and not exists(select 1 from vault_trash where blob like ?1||'/%')
+             and not exists(select 1 from meta where key='vault_dir' and value=?1||'')",
+            [id],
+        )
+        .map_err(err)?;
+    }
+    Ok(new)
+}
+
+fn take_in(db: &mut Connection, blob: &str, m: &Meta) -> Res<bool> {
+    let path = Path::new(&m.path);
+    let (Some(dir), Some(name)) = (path.parent().map(|d| d.to_string_lossy().into_owned()), path.file_name().map(|n| n.to_string_lossy().into_owned())) else { return Ok(false) };
+    let Some(kind) = crate::scan::kind_of(&name) else { return Ok(false) };
+    let tx = db.transaction().map_err(err)?;
+    // Encrypted only just now, while the folder was being looked through.
+    if in_use(&tx, blob)? || tx.query_row("select exists(select 1 from vault_trash where substr(blob,instr(blob,'/')+1)=substr(?1,instr(?1,'/')+1))", [blob], |r| r.get(0)).map_err(err)? {
+        return Ok(false);
+    }
+    let there = path.is_file();
+    // The library still has the file, from before it was encrypted.
+    let row: Option<(i64, Option<String>, bool)> = tx
+        .query_row("select f.id,f.blob,f.size=?3 and abs(f.mtime-?4)<1000 from files f join folders d on d.id=f.folder_id where d.path=?1 collate nocase and f.name=?2 collate nocase", params![dir, name, m.size as i64, m.mtime], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .optional()
+        .map_err(err)?;
+    let mut taken = false;
+    if let Some((id, has, same)) = row {
+        if has.is_none() && same {
+            tx.execute("update files set blob=?2,missing=0,original=?3 where id=?1", params![id, blob, there]).map_err(err)?;
+            tx.execute("update roots set guard=max(guard,?2) where id=(select d.root_id from files f join folders d on d.id=f.folder_id where f.id=?1)", params![id, if there { COPY } else { ONLY }]).map_err(err)?;
+            tx.commit().map_err(err)?;
+            return Ok(true);
+        }
+        // Its encrypted copy is gone, and this one came after: the library is from an older backup.
+        if has.is_some_and(|b| gone(&tx, &b)) && !there {
+            tx.execute("update files set blob=?2,missing=0,original=0,size=?3,mtime=?4,btime=?5,oshash=null,md5=null,phash=null where id=?1", params![id, blob, m.size as i64, m.mtime, m.btime]).map_err(err)?;
+            tx.commit().map_err(err)?;
+            return Ok(true);
+        }
+        // Another version of it, or another file that had the same name once. Never thrown away: it
+        // comes in under a name of its own.
+        taken = true;
+    }
+    let root = if m.root.is_empty() { dir.clone() } else { m.root.clone() };
+    let found: Option<(i64, String)> = {
+        let mut st = tx.prepare("select id,path from roots").map_err(err)?;
+        let rows: Vec<(i64, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?.flatten().collect();
+        rows.into_iter().find(|r| db::within(&dir, &r.1))
+    };
+    let (root_id, root) = match found {
+        Some(r) => r,
+        None => {
+            // Nobody can say any more whether it was a private one.
+            tx.execute("insert into roots(path,guard,private) values(?1,?2,exists(select 1 from meta where key='pin'))", params![root, ONLY]).map_err(err)?;
+            (tx.last_insert_rowid(), root)
+        }
+    };
+    let folder = db::ensure_folder(&tx, root_id, &root, &dir).map_err(err)?;
+    let name = if taken { crate::scan::another_name(&tx, folder, &dir, &name)? } else { name };
+    tx.execute("insert into items(kind,added) values(?1,?2)", [kind, now()]).map_err(err)?;
+    tx.execute(
+        "insert into files(item_id,folder_id,name,size,mtime,btime,added,blob,original) values(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![tx.last_insert_rowid(), folder, name, m.size as i64, m.mtime, m.btime, now(), blob, there && !taken],
+    )
+    .map_err(err)?;
+    tx.commit().map_err(err)?;
+    Ok(true)
+}
+
+/// A deleted or replaced file's encrypted copy waits here, in case.
+pub fn retire(db: &Connection, file: i64, replaced: bool) -> Res<()> {
+    db.execute("insert or ignore into vault_trash select blob,id,?2,?3 from files where id=?1 and blob is not null", params![file, now(), replaced]).map_err(err)?;
+    db.execute("update files set blob=null where id=?1", [file]).map(|_| ()).map_err(err)
+}
+
+/// Deletes what has waited long enough, or everything that waits.
+pub fn empty_trash(lib: &Lib, all: bool) -> Res<usize> {
+    let db = lib.db();
+    // Whatever it says here, a file the library still has is never deleted.
+    db.execute_batch("delete from vault_trash where substr(blob,instr(blob,'/')+1) in (select substr(blob,instr(blob,'/')+1) from files where blob is not null);").map_err(err)?;
+    let limit = if all { i64::MAX } else { now() - KEPT };
+    let old: Vec<String> = db.prepare(&format!("select blob from vault_trash where at<?1{}", if all { seen_bin(lib) } else { "" })).map_err(err)?.query_map([limit], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+    let mut n = 0;
+    for b in old {
+        let Some(p) = blob_path(&db, &b) else { continue };
+        // Not while its drive is away: it would come back as a file nobody knows.
+        if std::fs::remove_file(&p).is_ok() || (!p.exists() && p.ancestors().nth(3).is_some_and(|d| d.is_dir())) {
+            db.execute("delete from vault_trash where blob=?1", [&b]).map_err(err)?;
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+/// Counts the times the library was opened, in it and beside it. One that's behind was put back from
+/// somewhere: what it says was deleted long ago may have been brought back since, so the time starts anew.
+fn count_run(lib: &Lib) -> Res<()> {
+    let beside = lib.dir.join("vault.run");
+    let here = lib.meta("vault_run").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    let there = std::fs::read_to_string(&beside).ok().and_then(|v| v.trim().parse::<u64>().ok());
+    if there.is_none_or(|n| n > here) {
+        lib.db().execute("update vault_trash set at=?1 where at>0", [now()]).map_err(err)?;
+    }
+    let next = here.max(there.unwrap_or(0)) + 1;
+    lib.set_meta("vault_run", Some(&next.to_string()))?;
+    vault::write_whole(&beside, next.to_string().as_bytes())
+}
+
+/// Brings deleted files back into the library.
+fn undelete(lib: &Lib) -> Res<usize> {
+    count_run(lib)?; // a backup from before this mustn't count as the same
+    let mut db = lib.db();
+    let tx = db.transaction().map_err(err)?;
+    let all: Vec<(String, i64)> = tx.prepare(&format!("select blob,file_id from vault_trash where replaced=0{} order by at desc", seen_bin(lib))).map_err(err)?.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+    let mut n = 0;
+    for (blob, id) in all {
+        if tx.execute("update files set blob=?2,missing=0,original=0 where id=?1 and blob is null and missing=1", params![id, blob]).map_err(err)? == 1 {
+            tx.execute("delete from vault_trash where blob=?1", [&blob]).map_err(err)?;
+            n += 1;
+        }
+    }
+    crate::scan::use_copies(&tx, &[])?;
+    tx.commit().map_err(err)?;
+    // Older versions come back beside the newer one, under another name. So does a file whose place was
+    // taken since.
+    let older: Vec<String> = db.prepare(&format!("select blob from vault_trash where at>0{}", seen_bin(lib))).map_err(err)?.query_map([], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+    let keys = lib.keys().ok_or("Encryption isn't on.")?;
+    for blob in older {
+        let Some(meta) = blob_path(&db, &blob).and_then(|p| vault::Sealed::open(&keys, &p).ok()).map(|s| s.meta) else { continue };
+        db.execute("delete from vault_trash where blob=?1", [&blob]).map_err(err)?;
+        if take_in(&mut db, &blob, &meta)? {
+            n += 1;
+        } else if !in_use(&db, &blob)? {
+            db.execute("insert or ignore into vault_trash values(?1,0,?2,1)", params![blob, now()]).map_err(err)?;
+        }
+    }
+    show_roots(&db)?;
+    Ok(n)
+}
+
+/// A folder that was taken out of Hizou is in it again once it has encrypted files. They're nowhere else.
+fn show_roots(db: &Connection) -> Res<()> {
+    db.execute_batch(&format!(
+        "update roots set videos=1,images=1,guard=max(guard,{ONLY}) where videos=0 and images=0
+         and exists(select 1 from files f join folders d on d.id=f.folder_id where d.root_id=roots.id and f.blob is not null and f.missing=0);"
+    ))
+    .map_err(err)
+}
+
+/// The vault folder is somewhere else now: its drive got another letter, or it was moved.
+fn repoint(lib: &Lib, id: i64, to: &Path) -> Res<()> {
+    let mine = gate::key_file(lib)?;
+    let there = KeyFile::read(&to.join(KEY_FILE)).map_err(|_| "That isn't a vault folder. It should have a file called vault.key in it.")?;
+    if !there.same_vault(&mine) {
+        return Err("That folder holds another vault's files.".into());
+    }
+    let mut db = lib.db();
+    let tx = db.transaction().map_err(err)?;
+    // That folder may be in the list already: then the two become one.
+    let same: Option<i64> = tx.query_row("select id from vaults where path=?1 and id<>?2", params![to.to_string_lossy(), id], |r| r.get(0)).optional().map_err(err)?;
+    if let Some(other) = same {
+        for t in ["files", "vault_trash"] {
+            tx.execute(&format!("update or ignore {t} set blob=?1||substr(blob,instr(blob,'/')) where blob like ?2||'/%'"), [other, id]).map_err(err)?;
+        }
+        tx.execute("update meta set value=?1||'' where key='vault_dir' and value=?2||''", [other, id]).map_err(err)?;
+        tx.execute("delete from vaults where id=?1", [id]).map_err(err)?;
+    } else {
+        tx.execute("update vaults set path=?2 where id=?1", params![id, to.to_string_lossy()]).map_err(err)?;
+    }
+    tx.commit().map_err(err)
+}
+
+/* ---------- what the page asks for ---------- */
+
+static RUNNING: AtomicBool = AtomicBool::new(false);
+static STOP: AtomicBool = AtomicBool::new(false);
+static NOW: Mutex<Option<Value>> = Mutex::new(None);
+/// Made, and waiting for the recovery key to be typed back.
+static PENDING: Mutex<Option<(KeyFile, Arc<Keys>, String)>> = Mutex::new(None);
+
+fn held<T>(m: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn running() -> bool {
+    RUNNING.load(Ordering::SeqCst)
+}
+
+/// Runs a long job in the background, one at a time. The page hears how it's going ("vault"), and
+/// what came of it ("vault-done").
+fn start(app: &AppHandle, what: &'static str, work: impl FnOnce(&Lib, &Go) -> Res<Sum> + Send + 'static) -> Res<()> {
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return Err("Hizou is still busy with your encrypted files. Wait until that's done, or stop it.".into());
+    }
+    STOP.store(false, Ordering::SeqCst);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let lib = app.state::<Lib>();
+        let last = Mutex::new((String::new(), Instant::now() - Duration::from_secs(1)));
+        let say = |w: &str, n: [u64; 4]| {
+            let mut l = last.lock().unwrap_or_else(|e| e.into_inner());
+            if l.0 != w || l.1.elapsed() > Duration::from_millis(200) {
+                *l = (w.to_string(), Instant::now());
+                let v = json!({ "what": w, "done": n[0], "total": n[1], "bytes": n[2], "all": n[3] });
+                *held(&NOW) = Some(v.clone());
+                if !lib.gate_shut() {
+                    let _ = app.emit("vault", v);
+                }
+            }
+        };
+        let go = Go { say: &say, stop: &|| STOP.load(Ordering::SeqCst) || media::STOP.load(Ordering::Relaxed) };
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&lib, &go))).unwrap_or_else(|_| Err("Something went wrong in Hizou. Nothing was deleted by that.".into()));
+        *held(&NOW) = None;
+        RUNNING.store(false, Ordering::SeqCst);
+        let out = match out {
+            Ok(s) => json!({ "what": what, "sum": quiet(&lib, s) }),
+            Err(e) => json!({ "what": what, "error": e }),
+        };
+        if lib.gate_shut() {
+            *held(&LAST) = Some(out);
+        } else {
+            let _ = app.emit("vault-done", out);
+        }
+    });
+    Ok(())
+}
+/// While private folders are locked, no names.
+fn quiet(lib: &Lib, mut s: Sum) -> Sum {
+    if !s.why.is_empty() && !lib.unlocked.load(Ordering::Relaxed) {
+        s.why = vec!["Unlock your private folders and try again to see which.".into()];
+    }
+    s
+}
+
+/// What a job that ended behind shut gates has to say.
+static LAST: Mutex<Option<Value>> = Mutex::new(None);
+
+#[tauri::command(async)]
+pub fn vault_status(lib: State<Lib>) -> Res<Value> {
+    // False if someone or something changed the key file: the recovery key may not work any more.
+    let sure = lib.keys().is_none_or(|k| lib.key_file.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(|f| f.proven(&k)));
+    let on = lib.sealed.load(Ordering::SeqCst);
+    let here = lib.meta("vault_dir").and_then(|v| v.parse::<i64>().ok());
+    let open = lib.unlocked.load(Ordering::Relaxed);
+    let int = |k: &str| lib.meta(k).and_then(|v| v.parse::<i64>().ok());
+    let backed_up = lib.meta("vault_backup_at").is_some() && lib.meta("vault_newer").is_none();
+    let (checked, backup, backup_at) = (int("vault_checked"), lib.meta("vault_backup"), int("vault_backup_at"));
+    let db = lib.db();
+    let dirs: Vec<Value> = vault_dirs(&db).into_iter().map(|(id, p)| json!({ "id": id, "path": p.to_string_lossy(), "here": p.is_dir(), "now": Some(id) == here, "free": free(&p) })).collect();
+    let ready = to_do(&lib, false).replace(" order by i.kind, f.added, f.id", "");
+    let roots = crate::library::list(
+        &db,
+        "select r.id,r.path,r.guard,count(f.id),coalesce(sum(f.size),0),count(f.blob),coalesce(sum(case when f.blob is not null then f.size end),0),coalesce(sum(f.blob is not null and f.original),0)
+         from roots r left join folders d on d.root_id=r.id left join files f on f.folder_id=d.id and f.missing=0 where (r.videos or r.images) and (?1 or r.private=0) group by r.id order by r.path",
+        [open],
+        |r| {
+            Ok(json!({ "id": r.get::<_, i64>(0)?, "path": r.get::<_, String>(1)?, "guard": r.get::<_, i64>(2)?, "files": r.get::<_, i64>(3)?, "bytes": r.get::<_, i64>(4)?,
+                "sealed": r.get::<_, i64>(5)?, "sealedBytes": r.get::<_, i64>(6)?, "originals": r.get::<_, i64>(7)? }))
+        },
+    )?;
+    let one = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0)).map_err(err);
+    let untagged = "select count(*) from items i join files f on f.item_id=i.id and f.main=1 join folders d on d.id=f.folder_id join roots r on r.id=d.root_id
+        where r.guard>0 and f.missing=0 and f.blob is null and (i.kind=1 or f.dur>0) and not exists(select 1 from auto.found a where a.item_id=i.id) and exists(select 1 from meta where key='tagger' and value='on')";
+    Ok(json!({
+        "on": on, "dirs": dirs, "roots": roots, "checked": checked, "backup": backup, "backupAt": backup_at, "backedUp": backed_up, "keysSure": sure,
+        "waiting": one(&format!("select count(*) from files f join items i on i.id=f.item_id join folders d on d.id=f.folder_id join roots r on r.id=d.root_id where {ready}"))?,
+        "untagged": one(untagged)?,
+        "deleted": one(&format!("select count(*) from vault_trash where replaced=0{}", seen_bin(&lib)))?, "replaced": one(&format!("select count(*) from vault_trash where replaced=1{}", seen_bin(&lib)))?,
+        "running": running().then(|| held(&NOW).clone().unwrap_or(json!({ "what": "Starting", "done": 0, "total": 0, "bytes": 0, "all": 0 }))),
+        "last": held(&LAST).take(),
+    }))
+}
+
+/// The first step: makes the keys and shows the recovery key. Nothing has happened yet.
+#[tauri::command(async)]
+pub fn vault_begin(lib: State<Lib>, password: String) -> Res<String> {
+    if lib.sealed.load(Ordering::SeqCst) {
+        return Err("Encryption is on already.".into());
+    }
+    if !lib.has_gate.load(Ordering::SeqCst) {
+        return Err("Set a password on the gates first.".into());
+    }
+    gate::check(&lib, &password)?;
+    if !gate::fits(&lib, "gate", &password) {
+        return Err("That's your recovery key. Type your password here.".into());
+    }
+    if password.chars().count() < vault::SHORTEST {
+        return Err(format!("Your password is too short to protect files. Change it to at least {} characters first.", vault::SHORTEST));
+    }
+    let recovery = vault::new_recovery_key()?;
+    let (file, keys) = KeyFile::create(&password, &recovery)?;
+    // Both ways in are tried before anything depends on them.
+    if file.unlock(&password)?.is_none() || file.unlock(&recovery)?.is_none() {
+        return Err("The keys couldn't be made properly. Try again.".into());
+    }
+    *held(&PENDING) = Some((file, Arc::new(keys), recovery.clone()));
+    Ok(recovery)
+}
+
+/// The second: the recovery key typed back proves it was written down. Then the library is encrypted.
+#[tauri::command(async)]
+pub fn vault_confirm(app: AppHandle, lib: State<Lib>, recovery: String) -> Res<()> {
+    let pending = held(&PENDING).as_ref().filter(|p| vault::plain(&p.2) == vault::plain(&recovery)).map(|p| (p.0.clone(), p.1.clone(), p.2.clone()));
+    let Some((file, keys, key)) = pending else { return Err("That isn't the recovery key you were shown. Check it letter by letter.".into()) };
+    if lib.busy.swap(true, Ordering::SeqCst) {
+        return Err("Hizou is still busy with your library. Try again when it's done.".into());
+    }
+    let done = (|| {
+        let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
+        encrypt_library(&lib, &file, keys)?;
+        gate::remember(&lib, None, Some(&key))
+    })();
+    lib.busy.store(false, Ordering::SeqCst);
+    done?;
+    *held(&PENDING) = None;
+    if let Some(w) = app.get_webview_window("main") {
+        crate::folderhost::forget_pictures(&w);
+    }
+    let _ = Lib::daily_backup(&lib.dir, lib.keys());
+    start(&app, "tidy", |lib, go| tidy(lib, &|w, a, b| (go.say)(w, [a, b, 0, 0]), go.stop).map(|_| Sum::default()))
+}
+
+/// The folder itself if it's empty or has a vault in it already. Otherwise one of its own inside, so
+/// nothing gets mixed up.
+fn own_folder(dir: &Path, name: &str) -> PathBuf {
+    let empty = std::fs::read_dir(dir).is_ok_and(|mut d| d.next().is_none());
+    if empty || dir.join(KEY_FILE).exists() { dir.to_path_buf() } else { dir.join(name) }
+}
+
+#[tauri::command(async)]
+pub fn vault_folder(lib: State<Lib>, path: String, id: Option<i64>) -> Res<()> {
+    if running() {
+        return Err("Hizou is still busy with your encrypted files. Wait until that's done, or stop it.".into());
+    }
+    match id {
+        Some(id) => repoint(&lib, id, Path::new(&path)),
+        None => use_dir(&lib, &own_folder(Path::new(&path), "Hizou Vault")),
+    }
+}
+
+/// How a folder is kept. Going back to ordinary files is `vault_put_back`.
+#[tauri::command(async)]
+pub fn vault_guard(lib: State<Lib>, root: i64, guard: i64) -> Res<()> {
+    hidden(&lib, root)?;
+    let db = lib.db();
+    if guard == 0 {
+        let any: bool = db.query_row("select exists(select 1 from files f join folders d on d.id=f.folder_id where d.root_id=?1 and f.blob is not null)", [root], |r| r.get(0)).map_err(err)?;
+        if any {
+            return Err("This folder has encrypted files. Put it back first.".into());
+        }
+    } else if !lib.sealed.load(Ordering::SeqCst) || !(COPY..=ONLY).contains(&guard) {
+        return Err("Turn on encryption first.".into());
+    }
+    if guard == COPY {
+        let only: bool = db.query_row("select exists(select 1 from files f join folders d on d.id=f.folder_id where d.root_id=?1 and f.blob is not null and f.original=0)", [root], |r| r.get(0)).map_err(err)?;
+        if only {
+            return Err("The originals in this folder are gone already. Put the folder back to have them again.".into());
+        }
+    }
+    db.execute("update roots set guard=?2 where id=?1", [root, guard]).map(|_| ()).map_err(err)
+}
+
+#[tauri::command(async)]
+pub fn vault_encrypt(app: AppHandle) -> Res<()> {
+    start(&app, "encrypt", encrypt)
+}
+
+/// Asks for the password once more: this is the one step that takes something away.
+#[tauri::command(async)]
+pub fn vault_remove_originals(app: AppHandle, window: WebviewWindow, lib: State<Lib>, password: String, for_good: bool) -> Res<()> {
+    gate::check(&lib, &password)?;
+    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    start(&app, "remove", move |lib, go| remove_originals(lib, owner, for_good, go))
+}
+
+#[tauri::command(async)]
+pub fn vault_put_back(app: AppHandle, lib: State<Lib>, root: i64) -> Res<()> {
+    hidden(&lib, root)?;
+    start(&app, "back", move |lib, go| put_back(lib, root, go))
+}
+
+#[tauri::command(async)]
+pub fn vault_check(app: AppHandle) -> Res<()> {
+    start(&app, "check", check_all)
+}
+
+#[tauri::command(async)]
+pub fn vault_backup(app: AppHandle, to: String) -> Res<()> {
+    start(&app, "backup", move |lib, go| back_up(lib, &own_folder(Path::new(&to), "Hizou Vault backup"), go))
+}
+
+#[tauri::command(async)]
+pub fn vault_export(app: AppHandle, files: Vec<i64>, to: String) -> Res<()> {
+    start(&app, "export", move |lib, go| export(lib, &files, Path::new(&to), go))
+}
+
+#[tauri::command(async)]
+pub fn vault_deleted(lib: State<Lib>, back: bool) -> Res<usize> {
+    if running() {
+        return Err("Hizou is still busy with your encrypted files. Wait until that's done, or stop it.".into());
+    }
+    let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
+    if back { undelete(&lib) } else { empty_trash(&lib, true) }
+}
+
+#[tauri::command(async)]
+pub fn vault_off(app: AppHandle, lib: State<Lib>, password: String) -> Res<()> {
+    gate::check(&lib, &password)?;
+    if lib.busy.swap(true, Ordering::SeqCst) {
+        return Err("Hizou is still busy with your library. Try again when it's done.".into());
+    }
+    let window = app.get_webview_window("main");
+    let begun = start(&app, "off", move |lib, go| {
+        struct Done<'a>(&'a Lib);
+        impl Drop for Done<'_> {
+            fn drop(&mut self) {
+                self.0.busy.store(false, Ordering::SeqCst);
+            }
+        }
+        let _done = Done(lib);
+        let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
+        turn_off(lib, &|w, a, b| (go.say)(w, [a, b, 0, 0]))?;
+        // Pictures come from their folders again, which the page has to be loaded for.
+        if let Some(w) = window {
+            crate::folderhost::start(&w);
+        }
+        Ok(Sum::default())
+    });
+    if begun.is_err() {
+        lib.busy.store(false, Ordering::SeqCst);
+    }
+    begun
+}
+
+#[tauri::command]
+pub fn vault_stop() {
+    STOP.store(true, Ordering::SeqCst);
+}
+
+/// After the password, in the background: finishes what was cut off, and clears out old deleted files.
+pub fn wake(app: &AppHandle) {
+    let lib = app.state::<Lib>();
+    if count_run(&lib).is_ok() {
+        let _ = empty_trash(&lib, false);
+    }
+    let _ = start(app, "tidy", |lib, go| {
+        spread_keys(lib);
+        tidy(lib, &|w, a, b| (go.say)(w, [a, b, 0, 0]), go.stop).map(|_| Sum::default())
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const QUIET: Go = Go { say: &|_, _| {}, stop: &|| false };
+    const REC: &str = "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01";
+
+    struct Set {
+        base: PathBuf,
+        lib: Lib,
+        pics: PathBuf,
+    }
+
+    /// A library with two videos and a picture, and a vault beside it.
+    fn set(name: &str) -> Set {
+        let base = std::env::temp_dir().join(format!("hizou-secure-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let pics = base.join("pics");
+        std::fs::create_dir_all(pics.join("deep")).unwrap();
+        std::fs::write(pics.join("one.mp4"), vec![1u8; 200_000]).unwrap();
+        std::fs::write(pics.join(r"deep\two.mp4"), vec![2u8; 70_000]).unwrap();
+        std::fs::write(pics.join(r"deep\three.png"), b"a picture").unwrap();
+        std::fs::write(pics.join(r"deep\notes.txt"), b"mine").unwrap();
+        let lib = Lib::open(&base.join("data")).unwrap();
+        lib.db().execute("insert into roots(path) values(?1)", [pics.to_string_lossy()]).unwrap();
+        scan(&lib);
+        lib.db().execute_batch(&format!("update items set media={TRIED}|1; insert into plays(item_id,at) values(1,5); insert into auto.words(name,kind) values('SECRETWORD',0);")).unwrap();
+        for i in 1..=3 {
+            std::fs::write(lib.media(&format!("cover/{i}.jpg")), format!("cover {i}")).unwrap();
+        }
+        std::fs::write(lib.dir.join("archive/stash x.sqlite"), b"SECRETWORD stash").unwrap();
+        Lib::daily_backup(&lib.dir, None).unwrap();
+        Set { base, lib, pics }
+    }
+    fn scan(lib: &Lib) -> crate::scan::Summary {
+        crate::scan::run(lib, &|_, _, _| {}).unwrap()
+    }
+    fn on(s: &Set, guard: i64) -> Arc<Keys> {
+        let (file, keys) = KeyFile::create("a good password", REC).unwrap();
+        let keys = Arc::new(keys);
+        encrypt_library(&s.lib, &file, keys.clone()).unwrap();
+        tidy(&s.lib, &|_, _, _| {}, &|| false).unwrap();
+        use_dir(&s.lib, &s.base.join("vault")).unwrap();
+        s.lib.db().execute("update roots set guard=?1", [guard]).unwrap();
+        keys
+    }
+    fn n(lib: &Lib, sql: &str) -> i64 {
+        lib.db().query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+    fn everything(dir: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            if e.path().is_dir() { everything(&e.path(), out) } else { out.push(e.path()) }
+        }
+    }
+    fn has(b: &[u8], w: &[u8]) -> bool {
+        b.windows(w.len()).any(|x| x == w)
+    }
+    fn done(s: Set) {
+        drop(s.lib);
+        let _ = std::fs::remove_dir_all(s.base);
+    }
+
+    #[test]
+    fn there_and_back_again() {
+        let s = set("round");
+        let keys = on(&s, ONLY);
+        assert_eq!(n(&s.lib, "select count(*) from plays"), 1);
+        assert_eq!(s.lib.picture("cover/2.jpg").unwrap(), b"cover 2");
+        let sum = encrypt(&s.lib, &QUIET).unwrap();
+        assert_eq!((sum.done, sum.failed, sum.bytes), (3, 0, 270_009), "{:?}", sum.why);
+        assert!(s.pics.join("one.mp4").exists(), "encrypting removes nothing");
+        assert_eq!(scan(&s.lib), Default::default());
+        // Nothing readable is left in Hizou's folder or the vault.
+        s.lib.db().execute_batch("pragma wal_checkpoint(truncate);").unwrap();
+        let mut all = vec![];
+        everything(&s.lib.dir, &mut all);
+        everything(&s.base.join("vault"), &mut all);
+        for p in all {
+            let b = std::fs::read(&p).unwrap();
+            for w in [&b"one.mp4"[..], b"deep", b"SECRETWORD", b"cover 1", b"a picture"] {
+                assert!(!has(&b, w), "{} in {}", String::from_utf8_lossy(w), p.display());
+            }
+        }
+        // The originals go, what isn't Hizou's stays.
+        let sum = remove_originals(&s.lib, 0, true, &QUIET).unwrap();
+        assert_eq!((sum.done, sum.failed, sum.others), (3, 0, 1), "{:?}", sum.why);
+        assert!(!s.pics.join("one.mp4").exists() && s.pics.join(r"deep\notes.txt").exists());
+        assert_eq!(scan(&s.lib), Default::default());
+        assert_eq!(n(&s.lib, "select count(*) from files where missing=0 and original=0"), 3);
+        std::fs::remove_dir_all(&s.pics).unwrap();
+        assert_eq!(scan(&s.lib), Default::default(), "a folder that's only in the vault isn't missing");
+        assert_eq!(check_all(&s.lib, &QUIET).unwrap().done, 3);
+        // Closed and opened again
+        let dir = s.lib.dir.clone();
+        drop(s.lib);
+        let lib = Lib::open(&dir).unwrap();
+        assert!(lib.waiting() && lib.gate_shut() && n(&lib, "select count(*) from files") == 0);
+        assert!(gate::check(&lib, "wrong password").is_err());
+        lib.enter(gate::check(&lib, "a good password").unwrap().unwrap(), false).unwrap();
+        assert_eq!((n(&lib, "select count(*) from files"), n(&lib, "select count(*) from plays")), (3, 1));
+        // And everything back
+        let sum = put_back(&lib, 1, &QUIET).unwrap();
+        assert_eq!((sum.done, sum.failed), (3, 0), "{:?}", sum.why);
+        assert_eq!(std::fs::read(s.pics.join("one.mp4")).unwrap(), vec![1u8; 200_000]);
+        assert_eq!(std::fs::read(s.pics.join(r"deep\three.png")).unwrap(), b"a picture");
+        assert_eq!(scan(&lib), Default::default());
+        decrypt_library(&lib, &|_, _, _| {}).unwrap();
+        assert!(!db::is_sealed(&dir) && !s.base.join("vault").exists());
+        assert_eq!(lib.picture("cover/2.jpg").unwrap(), b"cover 2");
+        assert_eq!(std::fs::read(dir.join("archive/stash x.sqlite")).unwrap(), b"SECRETWORD stash");
+        drop(lib);
+        let lib = Lib::open(&dir).unwrap();
+        assert_eq!((n(&lib, "select count(*) from files where blob is null"), n(&lib, "select count(*) from plays"), n(&lib, "select count(*) from auto.words")), (3, 1, 1));
+        assert!(db::newest_backup(&dir, false).is_some());
+        drop((lib, keys));
+        let _ = std::fs::remove_dir_all(s.base);
+    }
+
+    #[test]
+    fn an_original_that_differs_is_never_removed() {
+        let s = set("differs");
+        on(&s, ONLY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        // Same size and date, other content
+        let p = s.pics.join("one.mp4");
+        let when = p.metadata().unwrap().modified().unwrap();
+        std::fs::write(&p, vec![9u8; 200_000]).unwrap();
+        std::fs::OpenOptions::new().write(true).open(&p).unwrap().set_modified(when).unwrap();
+        // And an encrypted copy that has gone bad
+        let blob: String = s.lib.db().query_row("select blob from files where name='two.mp4'", [], |r| r.get(0)).unwrap();
+        let at = blob_path(&s.lib.db(), &blob).unwrap();
+        let mut b = std::fs::read(&at).unwrap();
+        let last = b.len() - 1;
+        b[last] ^= 1;
+        std::fs::write(&at, b).unwrap();
+        for good in [false, true] {
+            let sum = remove_originals(&s.lib, 0, good, &QUIET).unwrap();
+            assert_eq!(sum.failed, 2, "{:?}", sum.why);
+            assert!(p.exists() && s.pics.join(r"deep\two.mp4").exists());
+        }
+        assert!(!s.pics.join(r"deep\three.png").exists());
+        assert_eq!(check_all(&s.lib, &QUIET).unwrap().failed, 1);
+        done(s);
+    }
+
+    #[test]
+    fn a_backup_repairs_what_is_damaged() {
+        let s = set("repair");
+        let keys = on(&s, COPY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        let spare = s.base.join("spare");
+        assert!(back_up(&s.lib, &s.base.join(r"vault\inside"), &QUIET).is_err());
+        assert_eq!(back_up(&s.lib, &spare, &QUIET).unwrap().done, 3);
+        assert_eq!(back_up(&s.lib, &spare, &QUIET).unwrap().done, 0, "only what's new");
+        let all = known(&s.lib).unwrap();
+        std::fs::write(&all[0].1, b"ruined").unwrap();
+        std::fs::remove_file(&all[1].1).unwrap();
+        let sum = check_all(&s.lib, &QUIET).unwrap();
+        assert_eq!((sum.done, sum.repaired, sum.failed), (1, 2, 0), "{:?}", sum.why);
+        assert_eq!(check_all(&s.lib, &QUIET).unwrap().done, 3);
+        // The backup by itself is a whole library.
+        let lib = Lib::open(&spare.join("library")).unwrap();
+        lib.enter(keys, false).unwrap();
+        assert_eq!(n(&lib, "select count(*) from files where blob is not null"), 3);
+        assert_eq!(lib.picture("cover/1.jpg").unwrap(), b"cover 1");
+        drop(lib);
+        done(s);
+    }
+
+    #[test]
+    fn the_vault_can_fill_in_a_lost_library() {
+        let s = set("adopt");
+        let keys = on(&s, ONLY);
+        // A backup from before the files were encrypted
+        std::fs::copy(db::newest_backup(&s.lib.dir, true).unwrap(), s.base.join("old.vdb")).unwrap();
+        encrypt(&s.lib, &QUIET).unwrap();
+        remove_originals(&s.lib, 0, true, &QUIET).unwrap();
+        let dir = s.lib.dir.clone();
+        drop(s.lib);
+        let fresh = |f: &dyn Fn()| {
+            for e in ["", "-wal", "-shm"] {
+                let _ = std::fs::remove_file(dir.join(format!("library.vdb{e}")));
+            }
+            f();
+            let lib = Lib::open(&dir).unwrap();
+            assert_eq!(lib.enter(keys.clone(), false).is_err(), !dir.join("library.vdb").exists());
+            lib.enter(keys.clone(), true).unwrap();
+            use_dir(&lib, &s.base.join("vault")).unwrap();
+            let sum = scan(&lib);
+            assert_eq!(n(&lib, "select count(*) from files where blob is not null and missing=0 and original=0"), 3);
+            assert_eq!(n(&lib, "select count(*) from files"), 3);
+            assert_eq!(scan(&lib), Default::default());
+            assert_eq!(check_all(&lib, &QUIET).unwrap().done, 3);
+            (n(&lib, "select count(*) from plays"), sum)
+        };
+        assert_eq!(fresh(&|| assert!(std::fs::copy(s.base.join("old.vdb"), dir.join("library.vdb")).unwrap() > 0)).0, 1, "the history in it stays");
+        assert_eq!(fresh(&|| {}).0, 0, "even with nothing but the vault");
+        let _ = std::fs::remove_dir_all(s.base);
+    }
+
+    #[test]
+    fn it_can_be_cut_off_anywhere() {
+        let s = set("cut");
+        let (file, keys) = KeyFile::create("a good password", REC).unwrap();
+        // While the library is being copied: it's still the ordinary one.
+        std::fs::write(s.lib.dir.join("library.vdb.partial"), b"half").unwrap();
+        assert!(!db::is_sealed(&s.lib.dir));
+        encrypt_library(&s.lib, &file, Arc::new(keys)).unwrap();
+        // Before anything was tidied up: the old one is still there, and goes the next time.
+        assert!(db::ordinary(&s.lib.dir));
+        let dir = s.lib.dir.clone();
+        drop(s.lib);
+        let lib = Lib::open(&dir).unwrap();
+        lib.enter(gate::check(&lib, REC).unwrap().unwrap(), false).unwrap();
+        tidy(&lib, &|_, _, _| {}, &|| false).unwrap();
+        assert!(!db::ordinary(&dir) && dir.join("library.db").exists());
+        assert!(!dir.join("auto.db").exists() && !lib.media("cover/1.jpg").exists());
+        // Stopped after every possible step, then on to the end.
+        use_dir(&lib, &s.base.join("vault")).unwrap();
+        lib.db().execute("update roots set guard=2", []).unwrap();
+        for limit in 0..40 {
+            let left = std::sync::atomic::AtomicI64::new(limit);
+            let stop = || left.fetch_sub(1, Ordering::SeqCst) <= 0;
+            let go = Go { say: &|_, _| {}, stop: &stop };
+            let _ = encrypt(&lib, &go);
+            let left = std::sync::atomic::AtomicI64::new(limit);
+            let stop = || left.fetch_sub(1, Ordering::SeqCst) <= 0;
+            let _ = remove_originals(&lib, 0, true, &Go { say: &|_, _| {}, stop: &stop });
+            // Each file is in at least one place, whole.
+            for f in files(&lib, "1", []).unwrap() {
+                let sealed = blob_path(&lib.db(), &f.blob).is_some_and(|p| vault::check(&lib.keys().unwrap(), &p, &mut |_| true).is_ok());
+                assert!(sealed || f.path.exists(), "{limit}");
+            }
+        }
+        assert_eq!(n(&lib, "select count(*) from files where blob is not null and original=0"), 3);
+        drop(lib);
+        let _ = std::fs::remove_dir_all(s.base);
+    }
+
+    #[test]
+    fn turning_it_off_can_be_cut_off_too() {
+        let s = set("off");
+        let keys = on(&s, COPY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        assert!(decrypt_library(&s.lib, &|_, _, _| {}).is_err(), "not while files are in it");
+        put_back(&s.lib, 1, &QUIET).unwrap();
+        let dir = s.lib.dir.clone();
+        let there = |f: &str| dir.join(f);
+        // What's on the disk right before the encrypted library goes
+        let before = s.base.join("before");
+        std::fs::create_dir_all(before.join("backups")).unwrap();
+        s.lib.db().execute_batch("pragma wal_checkpoint(truncate);").unwrap();
+        for f in ["library.vdb", "auto.vdb", "vault.key", "backups/vault.key"] {
+            std::fs::copy(there(f), before.join(f)).unwrap();
+        }
+        decrypt_library(&s.lib, &|_, _, _| {}).unwrap();
+        s.lib.db().execute_batch("pragma wal_checkpoint(truncate);").unwrap();
+        drop(s.lib);
+        // Everything of both kinds is there: it's still the encrypted one, and it opens.
+        for f in ["library.vdb", "auto.vdb", "vault.key", "backups/vault.key"] {
+            std::fs::copy(before.join(f), there(f)).unwrap();
+        }
+        assert!(db::is_sealed(&dir));
+        // One step on, it's the ordinary one, with the key file still there.
+        std::fs::remove_file(there("library.vdb")).unwrap();
+        assert!(!db::is_sealed(&dir));
+        let lib = Lib::open(&dir).unwrap();
+        assert_eq!((n(&lib, "select count(*) from files where blob is null"), n(&lib, "select count(*) from plays")), (3, 1));
+        // A new vault doesn't get mixed up with what's left of the old one.
+        let (file, new) = KeyFile::create("another password", REC).unwrap();
+        encrypt_library(&lib, &file, Arc::new(new)).unwrap();
+        drop(lib);
+        let lib = Lib::open(&dir).unwrap();
+        assert!(gate::check(&lib, "a good password").is_err());
+        lib.enter(gate::check(&lib, "another password").unwrap().unwrap(), false).unwrap();
+        assert_eq!(n(&lib, "select count(*) from files"), 3);
+        drop((lib, keys));
+        let _ = std::fs::remove_dir_all(s.base);
+    }
+
+    #[test]
+    fn originals_can_be_moved_and_brought_back_by_hand() {
+        let s = set("hand");
+        on(&s, COPY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        // Moved in Explorer: the same entry, with its encrypted copy.
+        std::fs::rename(s.pics.join("one.mp4"), s.pics.join(r"deep\uno.mp4")).unwrap();
+        assert_eq!(scan(&s.lib), crate::scan::Summary { moved: 1, ..Default::default() });
+        assert_eq!(n(&s.lib, "select count(*) from files where blob is not null and original=1"), 3);
+        assert_eq!(scan(&s.lib), Default::default());
+        // Deleted in Explorer: it's still in the vault, and can still be read.
+        let was = std::fs::read(s.pics.join(r"deep\uno.mp4")).unwrap();
+        std::fs::remove_file(s.pics.join(r"deep\uno.mp4")).unwrap();
+        assert_eq!(scan(&s.lib), Default::default());
+        let id = n(&s.lib, "select id from files where name='uno.mp4' and original=0 and missing=0");
+        assert_eq!(open(&s.lib, id).unwrap().all().unwrap(), was);
+        assert!(crate::library::on_disk(&s.lib, id).is_err());
+        // Out of the Recycle Bin again
+        std::fs::write(s.pics.join(r"deep\uno.mp4"), &was).unwrap();
+        assert_eq!(scan(&s.lib).changed, 1);
+        assert_eq!(n(&s.lib, "select count(*) from files where blob is not null and original=1"), 3);
+        assert_eq!(remove_originals(&s.lib, 0, true, &QUIET).unwrap().done, 0, "only in folders that are to be only in the vault");
+        done(s);
+    }
+
+    fn blobs(lib: &Lib) -> Vec<PathBuf> {
+        let mut all: Vec<PathBuf> = files(lib, "f.blob is not null order by f.id", []).unwrap().iter().filter_map(|f| blob_path(&lib.db(), &f.blob)).collect();
+        all.sort();
+        all
+    }
+
+    /// The vault's drive got another letter, and instead of saying where it is now, someone chose it
+    /// as a new folder. Nothing may end up in the bin for that.
+    #[test]
+    fn a_vault_that_moved_can_be_chosen_again() {
+        let s = set("again");
+        on(&s, ONLY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        remove_originals(&s.lib, 0, true, &QUIET).unwrap();
+        let (old, new) = (s.base.join("vault"), s.base.join("elsewhere"));
+        std::fs::rename(&old, &new).unwrap();
+        use_dir(&s.lib, &new).unwrap();
+        scan(&s.lib);
+        assert_eq!((n(&s.lib, "select count(*) from vault_trash"), n(&s.lib, "select count(*) from files"), n(&s.lib, "select count(*) from vaults")), (0, 3, 1));
+        assert_eq!(empty_trash(&s.lib, true).unwrap(), 0);
+        assert_eq!(check_all(&s.lib, &QUIET).unwrap().done, 3);
+        // The same folder under two addresses, with both of them there
+        let twice = s.base.join("x").join("..").join("elsewhere");
+        std::fs::create_dir_all(s.base.join("x")).unwrap();
+        use_dir(&s.lib, &twice).unwrap();
+        scan(&s.lib);
+        assert_eq!((n(&s.lib, "select count(*) from vault_trash"), n(&s.lib, "select count(*) from files"), n(&s.lib, "select count(*) from vaults")), (0, 3, 2));
+        // And one said to be where the other is
+        let id = n(&s.lib, "select min(id) from vaults");
+        repoint(&s.lib, id, &twice).unwrap();
+        assert_eq!(n(&s.lib, "select count(*) from vaults"), 1);
+        assert_eq!(check_all(&s.lib, &QUIET).unwrap().done, 3);
+        done(s);
+    }
+
+    #[test]
+    fn the_bin_never_takes_a_file_that_is_in_use() {
+        let s = set("bin");
+        on(&s, ONLY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        remove_originals(&s.lib, 0, true, &QUIET).unwrap();
+        s.lib.db().execute_batch("insert into vaults(path) values('Z:/not there'); insert into vault_trash select blob,id,1,1 from files; insert into vault_trash select replace(blob,'1/','2/'),id,1,1 from files;").unwrap();
+        assert_eq!(empty_trash(&s.lib, true).unwrap(), 0);
+        assert_eq!((check_all(&s.lib, &QUIET).unwrap().done, n(&s.lib, "select count(*) from vault_trash")), (3, 0));
+        done(s);
+    }
+
+    /// Looking through the folders again and again while files are encrypted, removed and put back.
+    #[test]
+    fn everything_at_once() {
+        let s = set("busy");
+        for i in 0..47 {
+            std::fs::write(s.pics.join(format!("small {i}.png")), format!("picture {i}")).unwrap();
+        }
+        scan(&s.lib);
+        s.lib.db().execute("update items set media=media|?1", [TRIED]).unwrap();
+        on(&s, ONLY);
+        let over = AtomicBool::new(false);
+        struct End<'a>(&'a AtomicBool);
+        impl Drop for End<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        std::thread::scope(|t| {
+            let _end = End(&over);
+            t.spawn(|| {
+                while !over.load(Ordering::SeqCst) {
+                    scan(&s.lib);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
+            for _ in 0..3 {
+                let sum = encrypt(&s.lib, &QUIET).unwrap();
+                assert_eq!(sum.failed, 0, "{:?}", sum.why);
+                let sum = remove_originals(&s.lib, 0, true, &QUIET).unwrap();
+                assert_eq!((sum.done, sum.failed), (50, 0), "{:?}", sum.why);
+                assert_eq!((n(&s.lib, "select count(*) from files"), n(&s.lib, "select count(*) from vault_trash")), (50, 0));
+                assert_eq!(check_all(&s.lib, &QUIET).unwrap().done, 50);
+                let sum = put_back(&s.lib, 1, &QUIET).unwrap();
+                assert_eq!((sum.done, sum.failed), (50, 0), "{:?}", sum.why);
+                s.lib.db().execute("update roots set guard=2", []).unwrap();
+            }
+        });
+        scan(&s.lib);
+        assert_eq!((n(&s.lib, "select count(*) from files where missing=0 and name not like '% (2)%'"), n(&s.lib, "select count(*) from files")), (50, 50));
+        assert_eq!(std::fs::read(s.pics.join("small 7.png")).unwrap(), b"picture 7");
+        assert!(blobs(&s.lib).is_empty() && n(&s.lib, "select count(*) from vault_trash") == 0);
+        done(s);
+    }
+
+    #[test]
+    fn an_older_library_throws_no_newer_version_away() {
+        let s = set("older");
+        let keys = on(&s, ONLY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        s.lib.backup_to(&s.base.join("old.db")).unwrap();
+        // Saved again, encrypted again, removed
+        let p = s.pics.join(r"deep\three.png");
+        std::fs::write(&p, b"a better picture").unwrap();
+        scan(&s.lib);
+        s.lib.db().execute("update items set media=media|?1", [TRIED]).unwrap();
+        encrypt(&s.lib, &QUIET).unwrap();
+        remove_originals(&s.lib, 0, true, &QUIET).unwrap();
+        let back = |name: &str, purge: bool| {
+            if purge {
+                assert_eq!(empty_trash(&s.lib, true).unwrap(), 1);
+            }
+            let dir = s.base.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            for f in [KEY_FILE, "library.db"] {
+                std::fs::copy(s.lib.dir.join(f), dir.join(f)).unwrap();
+            }
+            std::fs::copy(s.base.join("old.vdb"), dir.join("library.vdb")).unwrap();
+            let lib = Lib::open(&dir).unwrap();
+            lib.enter(keys.clone(), false).unwrap();
+            scan(&lib);
+            scan(&lib);
+            assert_eq!(n(&lib, "select count(*) from vault_trash"), 0);
+            let mut all: Vec<Vec<u8>> = files(&lib, "i.kind=1 and f.missing=0", []).unwrap().iter().map(|f| open(&lib, f.id).unwrap().all().unwrap()).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(back("both", false), [&b"a better picture"[..], b"a picture"], "both versions are there");
+        assert_eq!(back("one", true), [&b"a better picture"[..]], "the older one was thrown away since");
+        done(s);
+    }
+
+    #[test]
+    fn the_longest_names_come_back_out() {
+        let s = set("long");
+        let name = format!("{}.png", "n".repeat(251));
+        std::fs::write(s.pics.join(&name), b"long").unwrap();
+        std::fs::write(s.pics.join("one.mp4.partial"), b"somebody else's").unwrap();
+        scan(&s.lib);
+        s.lib.db().execute("update items set media=media|?1", [TRIED]).unwrap();
+        on(&s, ONLY);
+        assert_eq!(encrypt(&s.lib, &QUIET).unwrap().done, 4);
+        assert_eq!(remove_originals(&s.lib, 0, true, &QUIET).unwrap().done, 4);
+        let sum = put_back(&s.lib, 1, &QUIET).unwrap();
+        assert_eq!((sum.done, sum.failed), (4, 0), "{:?}", sum.why);
+        assert_eq!(std::fs::read(s.pics.join(&name)).unwrap(), b"long");
+        assert_eq!(std::fs::read(s.pics.join("one.mp4.partial")).unwrap(), b"somebody else's");
+        done(s);
+    }
+
+    #[test]
+    fn swapped_files_and_bad_backups_are_noticed() {
+        let s = set("swap");
+        on(&s, COPY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        let spare = s.base.join("spare");
+        back_up(&s.lib, &spare, &QUIET).unwrap();
+        let all = blobs(&s.lib);
+        // One in another's place, and one in the backup that went bad
+        std::fs::copy(&all[0], &all[1]).unwrap();
+        let third = vault::place(&spare, &all[2].file_name().unwrap().to_string_lossy());
+        let mut b = std::fs::read(&third).unwrap();
+        *b.last_mut().unwrap() ^= 1;
+        std::fs::write(&third, b).unwrap();
+        let sum = check_all(&s.lib, &QUIET).unwrap();
+        assert_eq!((sum.done, sum.repaired, sum.renewed, sum.failed), (2, 1, 1, 0), "{:?}", sum.why);
+        let sum = check_all(&s.lib, &QUIET).unwrap();
+        assert_eq!((sum.done, sum.repaired, sum.renewed, sum.failed), (3, 0, 0, 0), "{:?}", sum.why);
+        done(s);
+    }
+
+    #[test]
+    fn someone_elses_key_file_opens_nothing() {
+        let s = set("planted");
+        on(&s, COPY);
+        s.lib.inside.store(false, Ordering::SeqCst);
+        // While Hizou runs, with the gates shut: a key file with a password they know, as new as can be.
+        let (mut theirs, _) = KeyFile::create("their password", "AAAA").unwrap();
+        let k = theirs.unlock("their password").unwrap().unwrap();
+        for _ in 0..5 {
+            theirs = theirs.with_password(&k, "their password").unwrap();
+        }
+        let good = std::fs::read(s.lib.dir.join(KEY_FILE)).unwrap();
+        for p in gate::key_files(&s.lib) {
+            theirs.write(&p).unwrap();
+        }
+        assert!(gate::check(&s.lib, "their password").is_err());
+        assert!(gate::check(&s.lib, "a good password").is_ok(), "and the real one still works");
+        // The same without the one it remembers
+        *s.lib.key_file.lock().unwrap() = None;
+        assert!(gate::check(&s.lib, "their password").is_err());
+        // Hizou starts with one good copy beside a planted one.
+        std::fs::write(s.lib.dir.join(KEY_FILE), &good).unwrap();
+        let dir = s.lib.dir.clone();
+        drop(s.lib);
+        let lib = Lib::open(&dir).unwrap();
+        lib.enter(gate::check(&lib, "a good password").unwrap().unwrap(), false).unwrap();
+        // A recovery part that was tampered with is told apart.
+        let text = String::from_utf8(good).unwrap();
+        let at = text.rfind("\"sealed\": \"").unwrap() + 12;
+        let mut bad = text.clone().into_bytes();
+        bad[at] = if bad[at] == b'0' { b'1' } else { b'0' };
+        std::fs::write(dir.join("x.key"), bad).unwrap();
+        let (f, k) = KeyFile::unlock_any(&[dir.join("x.key")], "a good password").unwrap().unwrap();
+        assert!(!f.proven(&k));
+        std::fs::write(dir.join("y.key"), text).unwrap();
+        let (f, k) = KeyFile::unlock_any(&[dir.join("x.key"), dir.join("y.key")], "a good password").unwrap().unwrap();
+        assert!(f.proven(&k), "the good copy is taken");
+        // And every place gets the good one again, but never in another vault's place.
+        std::fs::remove_file(s.base.join("vault").join(KEY_FILE)).unwrap();
+        spread_keys(&lib);
+        assert!(KeyFile::read(&s.base.join("vault").join(KEY_FILE)).unwrap().proven(&k));
+        drop(lib);
+        let _ = std::fs::remove_dir_all(s.base);
+    }
+
+    #[test]
+    fn a_restored_library_doesnt_empty_the_bin() {
+        let s = set("rebin");
+        let keys = on(&s, ONLY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        remove_originals(&s.lib, 0, true, &QUIET).unwrap();
+        count_run(&s.lib).unwrap();
+        // Deleted long ago, backed up, and brought back
+        {
+            let db = s.lib.db();
+            retire(&db, 1, false).unwrap();
+            db.execute_batch("update files set missing=1 where id=1; update vault_trash set at=5;").unwrap();
+        }
+        Lib::daily_backup(&s.lib.dir, s.lib.keys()).unwrap();
+        s.lib.backup_to(&s.base.join("old.db")).unwrap();
+        assert_eq!(undelete(&s.lib).unwrap(), 1);
+        let (dir, all) = (s.lib.dir.clone(), blobs(&s.lib));
+        assert_eq!(all.len(), 3);
+        drop(s.lib);
+        // The backup comes back, by hand
+        for e in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(dir.join(format!("library.vdb{e}")));
+        }
+        std::fs::copy(s.base.join("old.vdb"), dir.join("library.vdb")).unwrap();
+        let lib = Lib::open(&dir).unwrap();
+        lib.enter(keys.clone(), false).unwrap();
+        count_run(&lib).unwrap();
+        assert_eq!(empty_trash(&lib, false).unwrap(), 0);
+        assert!(all.iter().all(|p| p.exists()));
+        // Or Hizou puts it back
+        lib.db().execute("update vault_trash set at=5", []).unwrap();
+        std::fs::remove_file(db::newest_backup(&dir, true).unwrap()).unwrap(); // from before
+        Lib::daily_backup(&dir, lib.keys()).unwrap();
+        drop(lib);
+        let lib = Lib::open(&dir).unwrap();
+        lib.enter_restored(keys).unwrap();
+        assert_eq!(empty_trash(&lib, false).unwrap(), 0);
+        assert!(all.iter().all(|p| p.exists()));
+        // An ordinary start still empties it.
+        count_run(&lib).unwrap();
+        lib.db().execute("update vault_trash set at=5", []).unwrap();
+        count_run(&lib).unwrap();
+        assert_eq!(empty_trash(&lib, false).unwrap(), 1);
+        drop(lib);
+        let _ = std::fs::remove_dir_all(s.base);
+    }
+
+    #[test]
+    fn a_changed_key_file_is_mended_or_refused() {
+        let s = set("mend");
+        on(&s, COPY);
+        let (vault, dir) = (s.base.join("vault"), s.lib.dir.clone());
+        let old = std::fs::read(vault.join(KEY_FILE)).unwrap();
+        gate::set(&s.lib, "a good password", "a newer password").unwrap();
+        drop(s.lib);
+        let spoil = |p: &Path| {
+            let text = std::fs::read_to_string(p).unwrap();
+            let at = text.rfind("\"sealed\": \"").unwrap() + 11;
+            let mut b = text.into_bytes();
+            b[at] = if b[at] == b'0' { b'1' } else { b'0' };
+            std::fs::write(p, b).unwrap();
+        };
+        spoil(&dir.join(KEY_FILE));
+        spoil(&dir.join("backups").join(KEY_FILE));
+        let away = s.base.join("away");
+        std::fs::rename(&vault, &away).unwrap();
+        // No good copy to be found: nothing new is built on it.
+        let lib = Lib::open(&dir).unwrap();
+        lib.enter(gate::check(&lib, "a newer password").unwrap().unwrap(), false).unwrap();
+        mend_keys(&lib, "a newer password").unwrap();
+        assert!(sure_keys(&lib).is_err() && encrypt(&lib, &QUIET).is_err() && use_dir(&lib, &s.base.join("v2")).is_err());
+        assert!(gate::set(&lib, "a newer password", "yet another password").is_err());
+        // The vault folder is back, with the key file from before the password changed.
+        std::fs::rename(&away, &vault).unwrap();
+        std::fs::write(vault.join(KEY_FILE), old).unwrap();
+        mend_keys(&lib, "a newer password").unwrap();
+        sure_keys(&lib).unwrap();
+        encrypt(&lib, &QUIET).unwrap();
+        for p in gate::key_files(&lib).into_iter().chain([vault.join(KEY_FILE)]) {
+            let f = KeyFile::read(&p).unwrap();
+            assert!(f.unlock(REC).unwrap().is_some() && f.unlock("a newer password").unwrap().is_some() && f.unlock("a good password").unwrap().is_none());
+        }
+        // Files made from now on can be opened with the recovery key alone.
+        let k = vault::keys_from_file(&blobs(&lib)[0], REC).unwrap().unwrap();
+        assert!(vault::check(&k, &blobs(&lib)[0], &mut |_| true).is_ok());
+        drop(lib);
+        let _ = std::fs::remove_dir_all(s.base);
+    }
+
+    #[test]
+    fn one_vault_under_two_addresses_counts_once() {
+        let s = set("twice");
+        on(&s, ONLY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        remove_originals(&s.lib, 0, true, &QUIET).unwrap();
+        std::fs::create_dir_all(s.base.join("x")).unwrap();
+        use_dir(&s.lib, &s.base.join("x").join("..").join("vault")).unwrap();
+        s.lib.db().execute_batch("delete from files;").unwrap();
+        assert_eq!(adopt(&s.lib).unwrap(), 3);
+        assert_eq!(n(&s.lib, "select count(*) from files"), 3);
+        // Even if two entries did share one, putting one back leaves the other's alone.
+        s.lib.db().execute_batch("insert into files(item_id,folder_id,name,size,mtime,added,blob,original) select item_id,folder_id,'other.mp4',size,mtime,added,'9'||substr(blob,instr(blob,'/')),0 from files where name='one.mp4'; insert or ignore into vaults(id,path) values(9,'Z:/no');").unwrap();
+        let f = files(&s.lib, "f.name='one.mp4'", []).unwrap().pop().unwrap();
+        let at = blob_path(&s.lib.db(), &f.blob).unwrap();
+        assert!(put_back_one(&s.lib, &s.lib.keys().unwrap(), &f, &mut |_| true).unwrap());
+        assert!(at.exists() && s.pics.join("one.mp4").exists());
+        done(s);
+    }
+
+    #[test]
+    fn everything_in_the_bin_comes_back() {
+        let s = set("allback");
+        on(&s, ONLY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        remove_originals(&s.lib, 0, true, &QUIET).unwrap();
+        let id = n(&s.lib, "select id from files where name='one.mp4'");
+        {
+            let db = s.lib.db();
+            retire(&db, id, false).unwrap();
+            db.execute("update files set missing=1 where id=?1", [id]).unwrap();
+        }
+        // Another file takes its name meanwhile.
+        std::fs::create_dir_all(&s.pics).unwrap();
+        std::fs::write(s.pics.join("one.mp4"), vec![7u8; 200_000]).unwrap();
+        scan(&s.lib);
+        undelete(&s.lib).unwrap();
+        assert_eq!(n(&s.lib, "select count(*) from vault_trash"), 0);
+        let all: Vec<Vec<u8>> = files(&s.lib, "f.blob is not null", []).unwrap().iter().map(|f| open(&s.lib, f.id).unwrap().all().unwrap()).collect();
+        assert!(all.iter().any(|b| b.len() == 200_000 && b[0] == 1), "the deleted one is there again");
+        assert_eq!(std::fs::read(s.pics.join("one.mp4")).unwrap()[0], 7, "and the new one wasn't touched");
+        done(s);
+    }
+
+    #[test]
+    fn a_bad_copy_beside_a_good_original() {
+        let s = set("badcopy");
+        on(&s, COPY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        let spoil = |name: &str| {
+            let f = files(&s.lib, "f.name=?1", [name]).unwrap().pop().unwrap();
+            let p = blob_path(&s.lib.db(), &f.blob).unwrap();
+            let mut b = std::fs::read(&p).unwrap();
+            *b.last_mut().unwrap() ^= 1;
+            std::fs::write(&p, b).unwrap();
+        };
+        // Found by the check: encrypting makes it again.
+        spoil("one.mp4");
+        assert_eq!(check_all(&s.lib, &QUIET).unwrap().failed, 1);
+        assert_eq!(encrypt(&s.lib, &QUIET).unwrap().done, 1);
+        assert_eq!(check_all(&s.lib, &QUIET).unwrap().done, 3);
+        // Found while putting back: the original is all that's needed.
+        spoil("two.mp4");
+        let sum = put_back(&s.lib, 1, &QUIET).unwrap();
+        assert_eq!((sum.done, sum.failed), (3, 0), "{:?}", sum.why);
+        assert_eq!(std::fs::read(s.pics.join(r"deep\two.mp4")).unwrap(), vec![2u8; 70_000]);
+        // A vault folder that isn't there isn't built anew from the backup.
+        s.lib.db().execute("update roots set guard=1", []).unwrap();
+        encrypt(&s.lib, &QUIET).unwrap();
+        back_up(&s.lib, &s.base.join("spare"), &QUIET).unwrap();
+        std::fs::rename(s.base.join("vault"), s.base.join("away")).unwrap();
+        assert_eq!(check_all(&s.lib, &QUIET).unwrap().failed, 3);
+        assert!(!s.base.join("vault").exists());
+        assert_eq!(n(&s.lib, "select count(*) from files where blob is not null"), 3);
+        done(s);
+    }
+
+    #[test]
+    fn another_picture_never_gets_someones_copy() {
+        let s = set("twin");
+        on(&s, COPY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        let (old, new) = (s.pics.join(r"deep\three.png"), s.pics.join("four.png"));
+        let when = old.metadata().unwrap().modified().unwrap();
+        std::fs::remove_file(&old).unwrap();
+        std::fs::write(&new, b"another!!").unwrap();
+        std::fs::OpenOptions::new().write(true).open(&new).unwrap().set_modified(when).unwrap();
+        scan(&s.lib);
+        assert_eq!(n(&s.lib, "select count(*) from files where name='three.png' and blob is not null and original=0"), 1);
+        assert_eq!(n(&s.lib, "select count(*) from files where name='four.png' and blob is null"), 1);
+        done(s);
+    }
+
+    #[test]
+    fn nothing_is_ever_overwritten() {
+        let s = set("over");
+        let (a, b) = (s.base.join("a.txt"), s.base.join(format!("{}.txt", "b".repeat(200))));
+        std::fs::write(&a, b"a").unwrap();
+        std::fs::write(&b, b"b").unwrap();
+        assert!(vault::move_new(&a, &b).is_err());
+        assert_eq!((std::fs::read(&a).unwrap(), std::fs::read(&b).unwrap()), (b"a".to_vec(), b"b".to_vec()));
+        std::fs::remove_file(&b).unwrap();
+        vault::move_new(&a, &b).unwrap();
+        assert_eq!(std::fs::read(&b).unwrap(), b"a");
+        done(s);
+    }
+
+    #[test]
+    fn the_wrong_keys_leave_the_library_alone() {
+        let s = set("wrongkeys");
+        on(&s, COPY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        let dir = s.lib.dir.clone();
+        // As after a crash: the last changes are only in the log.
+        s.lib.db().execute_batch("pragma wal_autocheckpoint=0; pragma wal_checkpoint(truncate); insert into plays(item_id,at) values(1,77);").unwrap();
+        let after = s.base.join("after");
+        std::fs::create_dir_all(after.join("backups")).unwrap();
+        for f in ["library.db", "library.vdb", "library.vdb-wal", "auto.vdb", KEY_FILE, "backups/vault.key"] {
+            std::fs::copy(dir.join(f), after.join(f)).unwrap();
+        }
+        assert!(after.join("library.vdb-wal").metadata().unwrap().len() > 0);
+        // Another vault's key file in its place, newer, and with the same password
+        let (mut theirs, k) = KeyFile::create("a good password", "AAAA").unwrap();
+        for _ in 0..3 {
+            theirs = theirs.with_password(&k, "a good password").unwrap();
+        }
+        theirs.write(&after.join(KEY_FILE)).unwrap();
+        let lib = Lib::open(&after).unwrap();
+        assert!(!lib.opens(&k) && lib.enter(Arc::new(k), false).is_err());
+        drop(lib);
+        assert!(after.join("library.vdb-wal").metadata().unwrap().len() > 0, "the log is still there");
+        // The good copy beside the backups is found.
+        let lib = Lib::open(&after).unwrap();
+        lib.enter(gate::check(&lib, "a good password").unwrap().unwrap(), false).unwrap();
+        assert_eq!(n(&lib, "select count(*) from plays where at=77"), 1);
+        spread_keys(&lib);
+        assert!(KeyFile::read(&after.join(KEY_FILE)).unwrap().proven(&lib.keys().unwrap()));
+        let kept = std::fs::read_dir(&after).unwrap().flatten().find(|e| e.file_name().to_string_lossy().starts_with("vault.key old")).unwrap();
+        assert!(KeyFile::read(&kept.path()).unwrap() == theirs, "theirs isn't lost either");
+        drop(lib);
+        done(s);
+    }
+
+    #[test]
+    fn another_vault_at_the_same_address_is_left_alone() {
+        let s = set("letter");
+        on(&s, COPY);
+        let (theirs, _) = KeyFile::create("their password", "AAAA").unwrap();
+        theirs.write(&s.base.join("vault").join(KEY_FILE)).unwrap();
+        assert!(encrypt(&s.lib, &QUIET).is_err());
+        gate::set(&s.lib, "a good password", "a newer password").unwrap();
+        spread_keys(&s.lib);
+        assert!(KeyFile::read(&s.base.join("vault").join(KEY_FILE)).unwrap() == theirs);
+        assert!(gate::check(&s.lib, "a newer password").is_ok());
+        done(s);
+    }
+
+    #[test]
+    fn a_removed_folder_comes_back_with_its_files() {
+        let s = set("removed");
+        on(&s, ONLY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        remove_originals(&s.lib, 0, true, &QUIET).unwrap();
+        {
+            let db = s.lib.db();
+            for id in 1..=3 {
+                retire(&db, id, false).unwrap();
+            }
+            db.execute_batch("update files set missing=1; update roots set videos=0,images=0,guard=0;").unwrap();
+        }
+        assert_eq!(undelete(&s.lib).unwrap(), 3);
+        assert_eq!(n(&s.lib, "select count(*) from roots where videos and images and guard=2"), 1);
+        assert_eq!(put_back(&s.lib, 1, &QUIET).unwrap().done, 3);
+        done(s);
+    }
+
+    #[test]
+    fn a_damaged_file_is_called_by_its_name() {
+        let s = set("named");
+        on(&s, ONLY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        remove_originals(&s.lib, 0, true, &QUIET).unwrap();
+        let f = files(&s.lib, "f.name='one.mp4'", []).unwrap().pop().unwrap();
+        std::fs::write(blob_path(&s.lib.db(), &f.blob).unwrap(), b"ruined").unwrap();
+        for sum in [check_all(&s.lib, &QUIET).unwrap(), put_back(&s.lib, 1, &QUIET).unwrap()] {
+            assert!(sum.failed == 1 && sum.why[0].contains("one.mp4"), "{:?}", sum.why);
+        }
+        done(s);
+    }
+
+    #[test]
+    fn turning_it_off_in_vain_leaves_nothing_readable() {
+        let s = set("vain");
+        on(&s, COPY);
+        // Something stands where the ordinary library should go.
+        std::fs::create_dir_all(s.lib.dir.join("auto.db").join("x")).unwrap();
+        assert!(turn_off(&s.lib, &|_, _, _| {}).is_err());
+        assert!(s.lib.keys().is_some() && !s.lib.media("cover/1.jpg").exists());
+        assert_eq!(s.lib.picture("cover/1.jpg").unwrap(), b"cover 1");
+        assert!(std::fs::read_dir(s.lib.dir.join("backups")).unwrap().flatten().all(|e| e.path().extension().is_none_or(|x| x != "db")));
+        done(s);
+    }
+
+    #[test]
+    fn hidden_folders_are_left_alone() {
+        let s = set("hidden");
+        on(&s, ONLY);
+        s.lib.db().execute("update roots set private=1", []).unwrap();
+        s.lib.unlocked.store(false, Ordering::SeqCst);
+        assert_eq!(encrypt(&s.lib, &QUIET).unwrap(), Sum::default());
+        s.lib.unlocked.store(true, Ordering::SeqCst);
+        assert_eq!(encrypt(&s.lib, &QUIET).unwrap().done, 3);
+        s.lib.unlocked.store(false, Ordering::SeqCst);
+        assert_eq!(remove_originals(&s.lib, 0, true, &QUIET).unwrap(), Sum::default());
+        assert_eq!(export(&s.lib, &[1], &s.base, &QUIET).unwrap(), Sum::default());
+        assert!(hidden(&s.lib, 1).is_err() && s.pics.join("one.mp4").exists());
+        // Locked in the middle of a job: it leaves the rest alone, and says no names.
+        s.lib.unlocked.store(true, Ordering::SeqCst);
+        let calls = std::sync::atomic::AtomicI64::new(0);
+        let lock = |_: &str, _: [u64; 4]| {
+            if calls.fetch_add(1, Ordering::SeqCst) == 3 {
+                s.lib.unlocked.store(false, Ordering::SeqCst);
+            }
+        };
+        let sum = remove_originals(&s.lib, 0, true, &Go { say: &lock, stop: &|| false }).unwrap();
+        assert!(sum.done < 3 && sum.failed == 0, "{sum:?}");
+        assert_eq!(quiet(&s.lib, Sum { failed: 1, why: vec![r"C:\secret.png".into()], ..Default::default() }).why.concat().find("secret"), None);
+        // Nor is its bin emptied.
+        retire(&s.lib.db(), 1, false).unwrap();
+        assert_eq!(empty_trash(&s.lib, true).unwrap(), 0);
+        s.lib.unlocked.store(true, Ordering::SeqCst);
+        assert_eq!(empty_trash(&s.lib, true).unwrap(), 1);
+        done(s);
+    }
+
+    #[test]
+    fn it_stays_on_while_files_are_in_the_vault() {
+        let s = set("stays");
+        on(&s, ONLY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        remove_originals(&s.lib, 0, true, &QUIET).unwrap();
+        // The library knows nothing of them, as after starting over
+        s.lib.db().execute_batch("delete from files;").unwrap();
+        assert!(decrypt_library(&s.lib, &|_, _, _| {}).is_err());
+        assert_eq!(n(&s.lib, "select count(*) from files"), 3, "and now it does");
+        std::fs::rename(s.base.join("vault"), s.base.join("away")).unwrap();
+        s.lib.db().execute_batch("delete from files;").unwrap();
+        assert!(decrypt_library(&s.lib, &|_, _, _| {}).unwrap_err().contains("reached"));
+        done(s);
+    }
+
+    #[test]
+    fn the_page_only_gets_what_it_may_see() {
+        let s = set("page");
+        on(&s, ONLY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        remove_originals(&s.lib, 0, true, &QUIET).unwrap();
+        let pic = n(&s.lib, "select id from files where name='three.png'");
+        let ask = |path: &str, range: Option<&str>| {
+            let mut r = tauri::http::Request::builder().uri(format!("http://vault.localhost{path}"));
+            if let Some(x) = range {
+                r = r.header("Range", x);
+            }
+            let a = answer(&s.lib, &r.body(Vec::new()).unwrap());
+            (a.status().as_u16(), a.into_body())
+        };
+        let file = format!("/file/{pic}");
+        assert_eq!(ask(&file, None).0, 404, "the gates are shut");
+        s.lib.inside.store(true, Ordering::SeqCst);
+        assert_eq!(ask(&file, None), (200, b"a picture".to_vec()));
+        assert_eq!(ask("/media/cover/2.jpg", None), (200, b"cover 2".to_vec()));
+        assert_eq!(ask(&file, Some("bytes=2-4")), (206, b"pic".to_vec()));
+        assert_eq!(ask(&file, Some("bytes=2-")), (206, b"picture".to_vec()));
+        assert_eq!(ask(&file, Some("bytes=50-")).0, 200);
+        for p in ["/media/cover/../../vault.key", "/media/../1", "/media/backups/1.jpg", "/media/cover/%2e%2e", "/file/abc", "/file/1/2", "/", "/file/99"] {
+            assert_eq!(ask(p, None).0, 404, "{p}");
+        }
+        let video = n(&s.lib, "select id from files where name='one.mp4'");
+        assert_eq!(ask(&format!("/file/{video}"), None).0, 404, "videos go to the player");
+        s.lib.db().execute_batch("update roots set private=1").unwrap();
+        s.lib.unlocked.store(false, Ordering::SeqCst);
+        assert_eq!((ask(&file, None).0, ask("/media/cover/2.jpg", None).0), (404, 404), "private folders are locked");
+        done(s);
+    }
+
+    #[test]
+    fn deleted_and_replaced_files_wait() {
+        let s = set("trash");
+        on(&s, ONLY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        remove_originals(&s.lib, 0, true, &QUIET).unwrap();
+        let id = n(&s.lib, "select id from files where name='two.mp4'");
+        assert_eq!(crate::files::delete(&s.lib, 0, &[id]).unwrap().done, 1);
+        assert_eq!(n(&s.lib, "select missing from files where name='two.mp4'"), 1);
+        assert_eq!(scan(&s.lib), Default::default(), "it isn't taken in again");
+        assert_eq!(empty_trash(&s.lib, false).unwrap(), 0);
+        assert_eq!(undelete(&s.lib).unwrap(), 1);
+        assert_eq!(n(&s.lib, "select count(*) from files where blob is not null and missing=0"), 3);
+        // Another file where one was: both are kept.
+        std::fs::create_dir_all(&s.pics).unwrap();
+        std::fs::write(s.pics.join("one.mp4"), vec![7u8; 5000]).unwrap();
+        scan(&s.lib);
+        assert_eq!(n(&s.lib, "select count(*) from files where missing=0"), 4);
+        assert_eq!(n(&s.lib, "select count(*) from files where blob is not null and missing=0"), 3);
+        assert_eq!(n(&s.lib, "select size from files where name='one.mp4'"), 5000);
+        // An original that was edited while both were there: the old one waits.
+        done(s);
+        let s = set("edited");
+        on(&s, COPY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        std::fs::write(s.pics.join("one.mp4"), vec![7u8; 5000]).unwrap();
+        scan(&s.lib);
+        assert_eq!((n(&s.lib, "select count(*) from vault_trash where replaced=1"), n(&s.lib, "select count(*) from files where blob is null and size=5000")), (1, 1));
+        s.lib.db().execute_batch(&format!("update items set media={TRIED}|1")).unwrap();
+        assert_eq!(encrypt(&s.lib, &QUIET).unwrap().done, 1);
+        assert_eq!(empty_trash(&s.lib, true).unwrap(), 1);
+        assert_eq!(check_all(&s.lib, &QUIET).unwrap().done, 3);
+        done(s);
+    }
+}

@@ -36,6 +36,16 @@ button.hz-job:hover { color: var(--ink); }
 .hz-job i { display: block; height: 2px; margin-top: 6px; background: var(--accent); border-radius: 2px; }
 
 .hz-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.hz-tabs { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px 0 8px; flex: none; background: var(--surface); border-bottom: 1px solid var(--line); }
+.hz-tabs-row { flex: 1; min-width: 0; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.hz-tab { flex: 0 1 220px; min-width: 110px; height: 32px; display: flex; align-items: center; border-radius: var(--radius-md); color: var(--ink-muted); }
+.hz-tab:hover, .hz-tab.on { background: var(--surface-raised); color: var(--ink); }
+.hz-tab.on { box-shadow: inset 0 -2px var(--accent); }
+.hz-tab-main { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 6px; border: 0; background: none; text-align: left; font-size: 13px; cursor: pointer; }
+.hz-tab-main img { width: 32px; height: 20px; flex: none; object-fit: cover; border-radius: 3px; }
+.hz-tab-main span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.hz-tab .gz-iconbtn { width: 24px; height: 24px; padding: 0; margin-right: 4px; flex: none; opacity: 0; }
+.hz-tab:hover .gz-iconbtn, .hz-tab.on .gz-iconbtn, .hz-tab .gz-iconbtn:focus-visible { opacity: 1; }
 .hz-bar { display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 16px 0 8px; flex: none; }
 .hz-trail { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; font-size: 15px; white-space: nowrap; overflow: hidden; }
 .hz-trail b { font-weight: 600; padding: 0 6px; }
@@ -258,6 +268,16 @@ dt { color: var(--ink-muted); } dd { margin: 0; }
 .hz-any { background: conic-gradient(#ff7a59, #ecc46a, #4fdcd8, #8f6bff, #ff3d9a, #ff7a59) !important; }
 .hz-settings h3 { margin: 12px 0 8px; font-size: 13px; font-weight: 500; color: var(--ink-muted); }
 @media (prefers-reduced-motion: reduce) { .hz-viewer, .hz-ticker span { animation: none; } }
+
+/* ---------- Maximum security (Vault.tsx) ---------- */
+.hz-vault td { white-space: nowrap; } .hz-vault td:first-child { white-space: normal; }
+.hz-vault select { height: 32px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); color: var(--ink); font: inherit; }
+.hz-vault-run { position: relative; display: flex; align-items: center; gap: 12px; padding: 10px 12px 12px; background: var(--surface-raised); border-radius: var(--radius-md); overflow: hidden; }
+.hz-vault-run span { flex: 1; font-variant-numeric: tabular-nums; }
+.hz-vault-run i { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); transition: width 200ms linear; }
+.hz-trouble { max-height: 40vh; overflow-y: auto; margin: 12px 0; display: flex; flex-direction: column; gap: 8px; user-select: text; }
+.hz-recovery ~ .hz-row { margin-top: 16px; }
+.hz-dialog:has(.hz-recovery, .hz-trouble) { width: min(440px, 90vw); }
 
 /* ---------- duplicates (Duplicates.tsx) ---------- */
 .hz-dupes > :not(.hz-cover) { max-width: 1400px; }

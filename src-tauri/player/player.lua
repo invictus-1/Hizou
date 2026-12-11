@@ -6,9 +6,9 @@ local overlay = mp.create_osd_overlay('ass-events')
 
 local C = { ink = 'e9efee', muted = 'a3b3b5', line = '45585d', accent = '3fd6b0', back = '0a1012', raised = '1a2629' }
 local ICON = { back = '\u{E72B}', play = '\u{E768}', pause = '\u{E769}', next = '\u{E893}', prev = '\u{E892}', vol = '\u{E767}', mute = '\u{E74F}',
-  full = '\u{E740}', window = '\u{E73F}', subs = '\u{ED1E}', audio = '\u{E8D6}', open = '\u{E8A7}' }
+  full = '\u{E740}', window = '\u{E73F}', subs = '\u{ED1E}', audio = '\u{E8D6}', open = '\u{E8A7}', cross = '\u{E711}' }
 
-local info = { title = '', plays = 0, o = 0, index = 1, total = 1, marks = {} }
+local info = { title = '', plays = 0, o = 0, index = 1, total = 1, marks = {}, tabs = {}, tab = 1 }
 local st = { w = 0, h = 0, s = 1, x = -1, y = -1, shown = false, drag = nil, toast = nil }
 local zones, out = {}, {}
 local thumbs = { map = {}, shown = nil, asked = nil, path = nil }
@@ -95,6 +95,37 @@ mp.register_script_message('hz-thumb-ready', function(path, key, addr, w, h)
   render()
 end)
 
+---------------------------------------------------------------- the open tabs
+-- Only with more than one. Returns how far down the rest starts.
+local function draw_tabs()
+  local n, s = #info.tabs, st.s
+  if n < 2 then return 0 end
+  local high, pad = 36 * s, 8 * s
+  box(0, 0, st.w, high, C.back, 0x18)
+  zone('bar', 0, 0, st.w, high)
+  local room = st.w - 2 * pad
+  -- Too many to read: the ones around the one in front.
+  local fit = math.max(1, math.min(n, math.floor(room / (110 * s))))
+  local wide = math.min(230 * s, room / fit)
+  local first = math.max(1, math.min(n - fit + 1, info.tab - math.floor(fit / 2)))
+  for i = first, first + fit - 1 do
+    local t, x = info.tabs[i], pad + (i - first) * wide
+    local z = { x = x, y = 0, w = wide, h = high }
+    local over, on = inside(z), i == info.tab
+    zone('tab:' .. t.id, z.x, z.y, z.w, z.h)
+    if on or over then box(x, 4 * s, wide - 4 * s, high - 4 * s, C.raised, on and 0 or 0x50) end
+    if on then box(x, high - 2 * s, wide - 4 * s, 2 * s, C.accent) end
+    text(x + 12 * s, high / 2 + 1 * s, t.name, 15 * s, on and C.ink or C.muted, 4, nil, x + wide - 34 * s)
+    if on or over then
+      local c = { x = x + wide - 32 * s, y = 6 * s, w = 24 * s, h = 24 * s }
+      zone('tabx:' .. t.id, c.x, c.y, c.w, c.h)
+      if inside(c) then box(c.x, c.y, c.w, c.h, C.line) end
+      text(c.x + c.w / 2, c.y + c.h / 2, ICON.cross, 11 * s, C.ink, 5, 'Segoe MDL2 Assets')
+    end
+  end
+  return high
+end
+
 ---------------------------------------------------------------- the controls
 local function seek_time()
   local pad, dur = 20 * st.s, num('duration', 0)
@@ -105,11 +136,12 @@ local function draw_controls()
   local s, w, h = st.s, st.w, st.h
   local pos, dur, paused = num('time-pos', 0), num('duration', 0), mp.get_property_bool('pause')
 
-  box(0, 0, w, 52 * s, C.back, 0x38)
-  zone('bar', 0, 0, w, 52 * s)
-  button('close', 8 * s, 8 * s, 40 * s, ICON.back, true)
-  text(60 * s, 26 * s, info.title, 17 * s, C.ink, 4, nil, w - 110 * s)
-  if info.total > 1 then text(w - 20 * s, 26 * s, info.index .. ' / ' .. info.total, 15 * s, C.muted, 6) end
+  local down = draw_tabs()
+  box(0, down, w, 52 * s, C.back, 0x38)
+  zone('bar', 0, down, w, 52 * s)
+  button('close', 8 * s, down + 8 * s, 40 * s, ICON.back, true)
+  text(60 * s, down + 26 * s, info.title, 17 * s, C.ink, 4, nil, w - 110 * s)
+  if info.total > 1 then text(w - 20 * s, down + 26 * s, info.index .. ' / ' .. info.total, 15 * s, C.muted, 6) end
 
   local top = h - 84 * s
   box(0, top, w, 84 * s, C.back, 0x38)
@@ -161,6 +193,7 @@ local function draw_controls()
   end
   if subs > 0 then right('subs', 40, ICON.subs, true) end
   if audio > 1 then right('audio', 40, ICON.audio, true) end
+  if info.total > 1 or #info.tabs > 1 then right('autoplay', 84, 'Autoplay', false, info.autoplay and C.accent or C.muted) end
   right('speed', 56, string.format('%g×', num('speed', 1)))
   right('o', 64, 'O  ' .. info.o, false, C.accent)
   x = x - 12 * s
@@ -173,8 +206,9 @@ render = function()
   if st.shown and mp.get_property('path') then draw_controls() else drop_thumb() end
   if st.toast then
     local w = (#st.toast * 8.5 + 32) * st.s
-    box(st.w / 2 - w / 2, 70 * st.s, w, 36 * st.s, C.back, 0x30)
-    text(st.w / 2, 88 * st.s, st.toast, 16 * st.s, C.ink, 5)
+    local y = (#info.tabs > 1 and 106 or 70) * st.s
+    box(st.w / 2 - w / 2, y, w, 36 * st.s, C.back, 0x30)
+    text(st.w / 2, y + 18 * st.s, st.toast, 16 * st.s, C.ink, 5)
   end
   overlay.res_x, overlay.res_y = st.w, st.h
   overlay.data = table.concat(out, '\n')
@@ -232,6 +266,10 @@ local act = {
   full = function() host('hz-fullscreen') end,
   doga = function() host('hz-doga') end,
   play = play_pause,
+  autoplay = function()
+    host('hz-autoplay')
+    toast(info.autoplay and 'Autoplay off' or #info.tabs > 1 and 'Autoplay on: the next tab plays when this one ends' or 'Autoplay on: the next video plays when this one ends')
+  end,
   mute = function() mp.commandv('cycle', 'mute'); render() end,
   subs = function() cycle('sid', 'sub') end,
   audio = function() cycle('aid', 'audio') end,
@@ -253,6 +291,7 @@ mp.add_forced_key_binding('MBTN_LEFT', 'hz-left', function(e)
     if id == 'seek' then st.drag = 'seek'
     elseif id == 'volume' then st.drag = 'volume'; drag_volume()
     elseif act[id] then act[id]()
+    elseif id and id:match('^tabx?:') then host(id:match('^tabx') and 'hz-tab-close' or 'hz-tab', id:match('%d+'))
     elseif not id then
       -- wait a moment, so a double-click doesn't also pause
       if click_timer then click_timer:kill() end
@@ -274,6 +313,14 @@ bind('MBTN_LEFT_DBL', function()
   if click_timer then click_timer:kill(); click_timer = nil end
   act.full()
 end)
+bind('MBTN_MID', function()
+  local id = st.shown and hit()
+  if id and id:match('^tabx?:') then host('hz-tab-close', id:match('%d+')) end
+end)
+bind('Ctrl+TAB', function() host('hz-tab-next') end)
+bind('Ctrl+Shift+TAB', function() host('hz-tab-prev') end)
+bind('Ctrl+w', function() host('hz-tab-close') end)
+bind('a', act.autoplay)
 bind({ 'MBTN_BACK', 'BS' }, act.close)
 bind('ESC', function() if st.full then act.full() else act.close() end end)
 bind({ 'SPACE', 'k', 'PLAYPAUSE' }, play_pause)
@@ -321,12 +368,16 @@ end)
 for _, p in ipairs({ 'pause', 'duration', 'speed', 'mute', 'volume', 'track-list' }) do
   mp.observe_property(p, 'native', function() if st.shown then render() end end)
 end
+mp.observe_property('eof-reached', 'bool', function(_, v)
+  -- Not while the bar is held at the very end.
+  if v and not st.drag then host('hz-ended', mp.get_property('path') or '') end
+end)
 mp.add_periodic_timer(0.25, function() if st.shown and mp.get_property('path') then render() end end)
 
 mp.register_script_message('hz-info', function(json)
   local v = utils.parse_json(json)
   if not v then return end
-  local fresh = v.title ~= info.title or v.index ~= info.index
+  local fresh = v.title ~= info.title or v.index ~= info.index or v.tab ~= info.tab or #v.tabs ~= #info.tabs
   info = v
   if v.resumed then toast('Picked up where you left off. Home starts over.') end
   if fresh then wake() else render() end

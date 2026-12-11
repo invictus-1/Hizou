@@ -8,6 +8,8 @@ export type Row = {
   plays: number; played: number; o: number; fav: boolean; resume: number; watched: number; media: number;
   /** Drawn or real, once tagged. */
   real: boolean | null;
+  /** 1: there's an encrypted copy too. 2: that's all there is. */
+  sealed: number;
   /** Place in the whole library sorted by name. */
   ord: number;
   /** What search looks through; filled in when first needed. */
@@ -17,7 +19,7 @@ export type Row = {
 export const rowOf = (r: any[]): Row => ({
   id: r[0], item: r[1], video: r[2] === 0, main: !!r[3], folder: r[4], name: r[5], title: r[6], size: r[7], modified: r[8], created: r[9],
   added: r[10], missing: !!r[11], w: r[12] ?? 0, h: r[13] ?? 0, dur: r[14] ?? 0, plays: r[15], played: r[16] ?? 0, o: r[17], fav: !!r[18],
-  resume: r[19], watched: r[20], media: r[21], real: r[22] == null ? null : !!r[22], ord: r[23] ?? 0,
+  resume: r[19], watched: r[20], media: r[21], real: r[22] == null ? null : !!r[22], sealed: r[23] ?? 0, ord: r[24] ?? 0,
 });
 
 export type Folder = {
@@ -32,7 +34,7 @@ export type Named = { id: number; name: string };
 export type Rule = { view: View; filter: Filter; search: string; deep: boolean };
 export type Smart = Named & { rule: Rule };
 export type Library = {
-  locked: boolean; hasPin: boolean; stashDir: string | null; roots: Root[]; rows: Row[]; folders: Map<number, Folder>; top: Folder[];
+  locked: boolean; hasPin: boolean; hasGate: boolean; sealed: boolean; stashDir: string | null; roots: Root[]; rows: Row[]; folders: Map<number, Folder>; top: Folder[];
   collections: Named[]; smart: Smart[]; inCollection: Map<number, number[]>;
 } & Tags;
 
@@ -75,6 +77,7 @@ export const label = (r: Row) => r.title || r.name.replace(/\.[^.]+$/, '');
 
 export async function loadLibrary(): Promise<Library> {
   const v = await invoke<any>('library');
+  sealed = v.sealed;
   const folders = new Map<number, Folder>();
   for (const [id, root, parent, name, path] of v.folders) {
     folders.set(id, { id, root, parent, name, path, kids: [], videos: 0, images: 0, size: 0, modified: 0, created: 0, added: 0, played: 0, plays: 0, o: 0, dur: 0, cover: null });
@@ -123,11 +126,14 @@ export function patch(lib: Library, raw: any[][]): Library {
 // The images on screen now, by item. Covers being made are noted right on the rows: nothing has to be
 // sorted or drawn again, cards just use them from the next time they come into view.
 let images = new Map<number, Row>();
+/** True if one turned out to have another shape than was thought. */
 export function newCovers(made: number[][]) {
+  let other = false;
   for (const [item, media, w, h] of made) {
     const r = images.get(item);
-    if (r) { r.media = media; if (w) { r.w = w; r.h = h; } }
+    if (r) { r.media = media; if (w) { other ||= r.w !== w || r.h !== h; r.w = w; r.h = h; } }
   }
+  return other;
 }
 
 /* ---------- Sorting ---------- */
@@ -249,9 +255,13 @@ export function inPageOrder(lib: Library, rows: Row[]) {
 
 /* ---------- Addresses and formatting ---------- */
 /** The size and date are in the address so a cover that's made again isn't taken from the cache. */
-export const coverUrl = (lib: Library, r: Row) => (r.media & 1 ? `https://media.hizou.example/cover/${r.item}.jpg?${r.w}x${r.h}-${r.modified}` : r.video ? null : fileUrl(lib, r));
-export const mediaUrl = (path: string) => `https://media.hizou.example/${path}`;
+export const coverUrl = (lib: Library, r: Row) => (r.media & 1 ? `${sealed ? VAULT + '/media' : 'https://media.hizou.example'}/cover/${r.item}.jpg?${r.w}x${r.h}-${r.modified}` : r.video ? null : fileUrl(lib, r));
+export const mediaUrl = (path: string) => `${sealed ? VAULT + '/media' : 'https://media.hizou.example'}/${path}`;
+/** With encryption on, every picture comes from secure.rs. */
+const VAULT = 'http://vault.localhost';
+let sealed = false;
 export function fileUrl(lib: Library, r: Row) {
+  if (sealed) return `${VAULT}/file/${r.id}?${r.modified}`;
   const f = lib.folders.get(r.folder), root = f && lib.roots.find((x) => x.id === f.root);
   if (!root) return ''; // its folder has just gone
   const rest = `${f.path}\\${r.name}`.slice(root.path.replace(/\\$/, '').length);

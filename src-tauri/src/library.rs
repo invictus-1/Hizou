@@ -14,7 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 pub type Res<T> = Result<T, String>;
 
 const ROW: &str = "select f.id,f.item_id,i.kind,f.main,f.folder_id,f.name,i.title,f.size,f.mtime,coalesce(f.btime,f.mtime),f.added,f.missing,f.w,f.h,f.dur,
-  coalesce(p.n,0),p.last,coalesce(o.n,0),i.favorite,i.resume,i.watched,i.media,a.real
+  coalesce(p.n,0),p.last,coalesce(o.n,0),i.favorite,i.resume,i.watched,i.media,a.real,case when f.blob is null then 0 when f.original=1 then 1 else 2 end
   from files f join items i on i.id=f.item_id join folders d on d.id=f.folder_id join roots r on r.id=d.root_id
   left join (select item_id,count(*) n,max(at) last from plays group by item_id) p on p.item_id=i.id
   left join (select item_id,count(*) n from os group by item_id) o on o.item_id=i.id
@@ -25,7 +25,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     let int = |i| r.get::<_, Option<i64>>(i);
     Ok(json!([
         int(0)?, int(1)?, int(2)?, int(3)?, int(4)?, r.get::<_, String>(5)?, r.get::<_, Option<String>>(6)?, int(7)?, int(8)?, int(9)?, int(10)?, int(11)?,
-        int(12)?, int(13)?, r.get::<_, Option<f64>>(14)?, int(15)?, int(16)?, int(17)?, int(18)?, r.get::<_, f64>(19)?, r.get::<_, f64>(20)?, int(21)?, int(22)?
+        int(12)?, int(13)?, r.get::<_, Option<f64>>(14)?, int(15)?, int(16)?, int(17)?, int(18)?, r.get::<_, f64>(19)?, r.get::<_, f64>(20)?, int(21)?, int(22)?, int(23)?
     ]))
 }
 
@@ -93,6 +93,8 @@ fn everything(lib: &Lib, all: bool) -> Res<Value> {
     Ok(json!({
         "locked": !all,
         "hasPin": lib.has_pin.load(Ordering::Relaxed),
+        "hasGate": lib.has_gate.load(Ordering::Relaxed),
+        "sealed": lib.sealed.load(Ordering::Relaxed),
         "stashDir": stash,
         "roots": list(&db, "select id,path,private,videos,images from roots where (?1 or private=0) and (videos or images) order by path", [all], |r| {
             Ok(json!({ "id": r.get::<_, i64>(0)?, "path": r.get::<_, String>(1)?, "private": r.get::<_, bool>(2)?, "videos": r.get::<_, bool>(3)?, "images": r.get::<_, bool>(4)? }))
@@ -116,6 +118,9 @@ fn everything(lib: &Lib, all: bool) -> Res<Value> {
 /// Tells the UI that an item's plays, O-count, resume point or favourite changed.
 pub fn changed(app: &AppHandle, item: i64) {
     let lib = app.state::<Lib>();
+    if lib.gate_shut() {
+        return;
+    }
     let rows = list(&lib.db(), &format!("{ROW} where f.item_id=?1 and f.item_id in {}", visible(open(&lib))), [item], row);
     if let Ok(rows) = rows {
         let _ = app.emit("rows", rows);
@@ -128,6 +133,27 @@ pub fn file_path(lib: &Lib, file: i64) -> Res<(i64, PathBuf)> {
             Ok((r.get(0)?, Path::new(&r.get::<_, String>(1)?).join(r.get::<_, String>(2)?)))
         })
         .map_err(err)
+}
+
+/// What can't be done with a file that has no original any more.
+pub const SEALED: &str = "This is only in Hizou's vault, so other programs can't open it. Use \"Save a copy\" to take it out.";
+
+/// The file's path, and where its encrypted copy is if that's all there is.
+pub fn reach(lib: &Lib, file: i64) -> Res<(PathBuf, Option<PathBuf>)> {
+    let path = file_path(lib, file)?.1;
+    let db = lib.db();
+    let (blob, original): (Option<String>, bool) = db.query_row("select blob,original from files where id=?1", [file], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+    // The original, while it's there: it's the quicker one.
+    let sealed = blob.filter(|_| !original || !path.is_file()).and_then(|b| crate::secure::blob_path(&db, &b));
+    Ok((path, sealed))
+}
+
+/// For handing a file to Windows or another program.
+pub fn on_disk(lib: &Lib, file: i64) -> Res<PathBuf> {
+    match reach(lib, file)? {
+        (_, Some(_)) => Err(SEALED.into()),
+        (p, None) => Ok(p),
+    }
 }
 
 #[tauri::command(async)]
@@ -233,7 +259,7 @@ fn moved_from(lib: &Lib, path: &str) -> Option<(i64, String)> {
         }
         let some: Vec<(String, String, i64)> = lib
             .db()
-            .prepare("select d.path,f.name,f.size from files f join folders d on d.id=f.folder_id where d.root_id=?1 and f.missing=0 order by random() limit 50")
+            .prepare("select d.path,f.name,f.size from files f join folders d on d.id=f.folder_id where d.root_id=?1 and f.missing=0 and f.original=1 order by random() limit 50")
             .and_then(|mut st| st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect())
             .unwrap_or_default();
         let here = |(dir, name, size): &&(String, String, i64)| rebase(dir, root, path).and_then(|d| std::fs::metadata(Path::new(&d).join(name)).ok()).is_some_and(|m| m.len() as i64 == *size);
@@ -273,16 +299,16 @@ fn add(db: &mut Connection, path: &str, open: bool) -> Res<()> {
         return Err("That folder can't be opened.".into());
     }
     let tx = db.transaction().map_err(err)?;
-    let others: Vec<(i64, String, bool, bool)> = {
-        let mut st = tx.prepare("select id,path,private,videos or images from roots").map_err(err)?;
-        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(err)?;
+    let others: Vec<(i64, String, bool, bool, bool)> = {
+        let mut st = tx.prepare("select id,path,private,videos or images,guard>0 from roots").map_err(err)?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).map_err(err)?;
         rows.collect::<Result<_, _>>().map_err(err)?
     };
     // Which private folders there are isn't said while they're locked.
     if !open && others.iter().any(|o| o.2 && (within(path, &o.1) || within(&o.1, path))) {
         return Err("Unlock your private folders first, then add this one.".into());
     }
-    if let Some((id, p, _, on)) = others.iter().find(|o| within(path, &o.1)) {
+    if let Some((id, p, _, on, _)) = others.iter().find(|o| within(path, &o.1)) {
         if *on {
             return Err(format!("{path} is already in your library."));
         }
@@ -295,6 +321,9 @@ fn add(db: &mut Connection, path: &str, open: bool) -> Res<()> {
     let inside: Vec<_> = others.iter().filter(|o| within(&o.1, path)).collect();
     if let Some(o) = inside.iter().find(|o| o.2) {
         return Err(format!("It holds a private folder, {}. Untick Private for that one first.", o.1));
+    }
+    if let Some(o) = inside.iter().find(|o| o.4) {
+        return Err(format!("It holds an encrypted folder, {}. Put that one back first.", o.1));
     }
     take_over(&tx, path, inside.into_iter().map(|o| (o.0, o.1.as_str()))).map_err(err)?;
     tx.commit().map_err(err)
@@ -337,7 +366,11 @@ pub fn add_root(lib: State<Lib>, path: String) -> Res<Option<String>> {
 #[tauri::command(async)]
 pub fn remove_root(lib: State<Lib>, id: i64) -> Res<()> {
     let db = lib.db();
-    db.execute("update roots set videos=0,images=0 where id=?1", [id]).map_err(err)?;
+    let sealed: bool = db.query_row("select exists(select 1 from files f join folders d on d.id=f.folder_id where d.root_id=?1 and f.blob is not null)", [id], |r| r.get(0)).map_err(err)?;
+    if sealed {
+        return Err("This folder has encrypted files. Put it back first, under Maximum security.".into());
+    }
+    db.execute("update roots set videos=0,images=0,guard=0 where id=?1", [id]).map_err(err)?;
     crate::scan::use_copies(&db, &[])
 }
 
@@ -393,7 +426,7 @@ pub fn unlock(lib: State<Lib>, pin: String) -> Res<()> {
 #[tauri::command(async)]
 pub fn show_in_folder(lib: State<Lib>, file: i64) -> Res<()> {
     use std::os::windows::process::CommandExt;
-    let (_, path) = file_path(&lib, file)?;
+    let path = on_disk(&lib, file)?;
     if !path.exists() {
         return Err("This file isn't there any more.".into());
     }
@@ -403,7 +436,7 @@ pub fn show_in_folder(lib: State<Lib>, file: i64) -> Res<()> {
 
 #[tauri::command(async)]
 pub fn open_doga(lib: State<Lib>, file: i64) -> Res<()> {
-    crate::player::open_in_doga(&file_path(&lib, file)?.1)
+    crate::player::open_in_doga(&on_disk(&lib, file)?)
 }
 
 /// Where Stash probably is: where it was last time, or a usual place.

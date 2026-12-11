@@ -24,7 +24,9 @@ Free · No account · Nothing leaves your PC
 - 🏷️ **It tags everything for you.** Art, anime, photos and videos, on your own graphics card.
 - 👯 **It finds duplicates,** even in another size, quality or format, and picks the best one to keep.
 - 🎬 **It plays your videos,** with resume, hover previews and tags that jump to the right moment.
-- 🔒 **It's private.** Put folders behind a PIN, or press F9 to hide everything at once.
+- 🗂️ **Open several at once.** Middle-click videos and each waits in its own tab. Autoplay goes on to the next when one ends.
+- 🔒 **It's private.** Put a password on the gates, or folders behind a PIN. F9 hides everything at once.
+- 🔐 **Encrypt it, if you want.** 256-bit AES with your password, for the library and for each folder you choose.
 
 ## See it
 
@@ -37,6 +39,10 @@ Free · No account · Nothing leaves your PC
 **Nine animated worlds to open into.** Pick a favorite, or get a different one every time.
 
 <img src="docs/worlds.webp" alt="The nine worlds: storehouse, shrine at night, night train, deep sea, moon castle, snowed-in inn, neon city, clockwork and crimson manor">
+
+**Lock the whole app.** Set a password, and every world gets a lock of its own.
+
+<img src="docs/gates.webp" alt="Four closed gates with a password field: a brass padlock, a wooden shrine plaque, a train ticket and a submarine hatch">
 
 **Also in there:** smart collections that fill themselves, More like this, side-by-side compare, slideshows, Surprise me, and dragging files straight into other apps.
 
@@ -67,8 +73,12 @@ Made for Windows 11. It should also run on 64-bit Windows 10. Automatic tagging 
 ## Good to know
 
 - **Is it really private?** Yes. Hizou only goes online to check GitHub for updates, which you can turn off, and to download the tagger if you use it. Nothing about your library is sent.
-- **Can it lose my files?** Files only move, or go to the Recycle Bin, when you ask.
-- **Does the PIN encrypt my files?** No. It hides them inside Hizou, but they're still normal files on your PC.
+- **Can it lose my files?** Files only move, or get deleted, when you ask.
+- **Does the password or the PIN encrypt my files?** Not by themselves. They keep people out of Hizou, but your files are still normal files on your PC. For more, turn on **Maximum security** in the settings.
+- **What does Maximum security do?** It encrypts your library. Then you choose for each folder: leave it as it is, add an encrypted copy, or keep it only in Hizou and remove the originals. An original only goes after its encrypted copy was read back and matched to the last byte. You can put everything back any time.
+- **What if I forget the password?** The recovery key you got when you set it opens Hizou too. If you encrypted your files and lose both, nobody can open them, and neither can we.
+- **What if Hizou breaks or an update goes wrong?** Every vault folder has a small program in it, Hizou Rescue, that gets your files out with your password or recovery key, without Hizou. How the files are stored is [written down](docs/vault-format.md) too. A vault is still only one copy, so back it up to another drive. There's a button for that.
+- **What doesn't it protect from?** A virus that watches your PC while Hizou is open. Files you deleted before can sometimes be recovered for a while, and Windows keeps small previews of pictures it has shown.
 - **Does it run in the background?** No. When you close it, it's closed.
 
 ## Part of the 生活 Suite

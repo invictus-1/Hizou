@@ -7,7 +7,8 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { bytes, clock, coverUrl, dateTime, fileUrl, label, many, mediaUrl, quality, type Library, type Row, type Tag } from './model';
 import { grow, settle } from './motion';
 import { TagBox } from './Tags';
-import { Button, cx, Icon, IconButton, Pick, Ticker, useSaved } from './ui';
+import { Vault, type VaultJob } from './Vault';
+import { Button, cx, Dialog, Icon, IconButton, Pick, Ticker, useSaved } from './ui';
 import { SURPRISE, WORLDS } from './worlds';
 
 export type Say = (text: unknown) => void;
@@ -79,6 +80,7 @@ export function Details({ lib, row, onClose, play, tagItems, favorite, like, go,
   const src = coverUrl(lib, row);
   const facts: Array<[string, React.ReactNode]> = [
     ['Modified', dateTime(row.modified)], ['Created', dateTime(row.created)], ['Added', dateTime(row.added)], ['Size', bytes(row.size)],
+    ...(row.sealed ? [['Kept as', row.sealed === 2 ? 'Only in Hizou, encrypted' : 'A file and an encrypted copy'] as [string, string]] : []),
     ...(row.w ? [['Picture', `${row.w} × ${row.h}${quality(row) && ` (${quality(row)})`}`] as [string, string]] : []),
     ...(row.video ? [['Length', clock(row.dur)], ['Format', [d?.info.vcodec, d?.info.acodec, d?.info.fps && `${Math.round(d.info.fps * 100) / 100} fps`].filter(Boolean).join(', ')], ['Watched', clock(row.watched)]] as Array<[string, string]> : []),
   ];
@@ -93,8 +95,8 @@ export function Details({ lib, row, onClose, play, tagItems, favorite, like, go,
           <Button variant="primary" icon="play" onClick={() => play()}>{!row.video ? 'Open' : row.resume > 5 ? `Resume ${clock(row.resume)}` : 'Play'}</Button>
           <IconButton icon={row.fav ? 'heart-on' : 'heart'} label={row.fav ? 'Remove from favorites' : 'Add to favorites'} active={row.fav} onClick={() => favorite(row)} />
           <IconButton icon="spark" label="More like this" onClick={() => like(row)} />
-          {row.video && <IconButton icon="external" label="Open in Dōga (plays there aren't counted)" onClick={() => invoke('open_doga', { file: row.id }).catch(say)} />}
-          <IconButton icon="folder" label="Show in File Explorer" onClick={() => invoke('show_in_folder', { file: row.id }).catch(say)} />
+          {row.video && row.sealed < 2 && <IconButton icon="external" label="Open in Dōga (plays there aren't counted)" onClick={() => invoke('open_doga', { file: row.id }).catch(say)} />}
+          {row.sealed < 2 && <IconButton icon="folder" label="Show in File Explorer" onClick={() => invoke('show_in_folder', { file: row.id }).catch(say)} />}
         </div>
         <div className="hz-counts">
           <div><Ticker key={row.id} n={row.plays} /><span>{row.plays === 1 ? 'play' : 'plays'}</span></div>
@@ -288,8 +290,8 @@ export function Welcome({ busy, after, addFolder, say }: { busy: boolean; after:
 /* ---------- Settings ---------- */
 /** Colours only, with the storehouse's doors. */
 export const THEMES: Record<string, string> = { light: 'Light', midnight: 'Midnight', oled: 'True black', forest: 'Forest', plum: 'Plum', nightshade: 'Nightshade', paper: 'Paper', rose: 'Rose' };
-const KEYS: Array<[string, string]> = [['1 to 6', 'On the home page, go through that door'], ['R', 'Surprise me: open something at random'], ['Right-click', 'Anywhere: go to Settings or any other page'], ['Ctrl+F', 'Search'], ['Arrows, Enter', 'Move around and open'], ['I', 'Details'], ['Alt+←, mouse back', 'Go back'], ['Ctrl or Shift+click', 'Select files to tag (Ctrl+A for all)'], ['Ctrl+C, or drag', 'Copy files into another app'], ['Delete', 'To the Recycle Bin'], ['-tag', 'In search, leaves a tag out'], ['F9', 'Hide: close the video, lock and minimize'],
-  ['Space', 'Play or pause'], ['← →', '5 seconds (Ctrl: 1 minute)'], [', .', 'One frame'], ['Page Up / Down', 'Previous or next video'], ['O / Shift+O', 'Count, or take one back'], ['F, double-click', 'Fullscreen'], ['V / B', 'Subtitles / audio track'], ['[ ]', 'Speed'], ['P', 'Image viewer: slideshow'], ['S', 'Image viewer: scroll all pages. Comparing: slider'], ['Ctrl+wheel', 'Image viewer: zoom, then drag to move']];
+const KEYS: Array<[string, string]> = [['1 to 6', 'On the home page, go through that door'], ['R', 'Surprise me: open something at random'], ['Right-click', 'Anywhere: go to Settings or any other page'], ['Ctrl+F', 'Search'], ['Arrows, Enter', 'Move around and open'], ['I', 'Details'], ['Alt+←, mouse back', 'Go back'], ['Ctrl or Shift+click', 'Select files to tag (Ctrl+A for all)'], ['Ctrl+C, or drag', 'Copy files into another app'], ['Middle-click', 'Open a video in a tab, for later'], ['Delete', 'To the Recycle Bin, or the vault\'s own for encrypted files'], ['-tag', 'In search, leaves a tag out'], ['F9', 'Hide: close every video, lock, shut the gates and minimize'],
+  ['Space', 'Play or pause'], ['← →', '5 seconds (Ctrl: 1 minute)'], [', .', 'One frame'], ['Page Up / Down', 'Previous or next video'], ['Ctrl+Tab', 'Next tab (Shift: the one before)'], ['Ctrl+W', 'Close this tab'], ['A', 'Autoplay: the next video plays when one ends'], ['Esc', 'Back to the library. Your tabs stay open'], ['O / Shift+O', 'Count, or take one back'], ['F, double-click', 'Fullscreen'], ['V / B', 'Subtitles / audio track'], ['[ ]', 'Speed'], ['P', 'Image viewer: slideshow'], ['S', 'Image viewer: scroll all pages. Comparing: slider'], ['Ctrl+wheel', 'Image viewer: zoom, then drag to move']];
 
 export type Update = { current: string; ready: string | null; checked: number | null; auto: boolean };
 
@@ -313,12 +315,38 @@ function Updates({ update, setUpdate, say }: { update: Update; setUpdate: (u: Up
   );
 }
 
+/** The password on the main gates (gate.rs), and the key for when it's forgotten. */
+function GatePassword({ has, vault, say, done }: { has: boolean; vault: boolean; say: Say; done: () => void }) {
+  const [old, setOld] = useState(''), [now, setNow] = useState(''), [again, setAgain] = useState(''), [key, setKey] = useState(''), [busy, setBusy] = useState(false);
+  const save = (value: string) => {
+    setBusy(true);
+    invoke<string | null>('gate_set', { old, new: value }).then((k) => { setOld(''); setNow(''); setAgain(''); if (k) setKey(k); else say(value ? 'Password changed. Your recovery key is still the same.' : 'Password removed. The gates open by themselves again.'); done(); }, say).finally(() => setBusy(false));
+  };
+  const least = vault ? 10 : 6;
+  const ready = !busy && now.length >= least && now === again && (!has || !!old);
+  return (
+    <section><h2>Password on the gates</h2>
+      <p>Hizou opens to shut gates, and nothing gets past them without the password. F9 shuts them again. {vault ? 'It also opens your encrypted files, so make it a long one.' : "This keeps people out of Hizou. The files themselves aren't encrypted and can still be opened in File Explorer. Maximum security below changes that."}</p>
+      <form className="hz-row" onSubmit={(e) => { e.preventDefault(); if (ready) save(now); }}>
+        {has && <input className="hz-input" type="password" autoComplete="off" placeholder="Current password" aria-label="Current password or recovery key" value={old} onChange={(e) => setOld(e.target.value)} />}
+        <input className="hz-input" type="password" autoComplete="off" placeholder={has ? 'New password' : 'Choose a password'} aria-label="New password" value={now} onChange={(e) => setNow(e.target.value)} />
+        <input className="hz-input" type="password" autoComplete="off" placeholder="And again" aria-label="New password again" value={again} onChange={(e) => setAgain(e.target.value)} />
+        <Button type="submit" disabled={!ready}>{has ? 'Change password' : 'Set password'}</Button>
+        {has && !vault && <Button variant="danger" disabled={!old || busy} onClick={() => save('')}>Remove password</Button>}</form>
+      {now && <p role="status">{now.length < least ? `Use at least ${least} characters.` : again && now !== again ? 'These two aren\'t the same.' : ''}</p>}
+      {key && <Dialog title="Your recovery key" onClose={() => {}}>
+        <p>If you ever forget the password, this opens the gates instead. Write it down or keep it in a password manager. Hizou can't show it again.</p>
+        <p className="hz-recovery">{key}</p>
+        <div className="hz-row"><Button variant="primary" onClick={() => setKey('')}>I've kept it safe</Button><Button icon="copy" onClick={() => invoke('copy_secret', { text: key }).then(() => say('Copied. It stays out of the clipboard history.'), say)}>Copy</Button></div></Dialog>}</section>
+  );
+}
+
 /** What one click does. */
 export type Taps = { image: 'details' | 'open'; video: 'details' | 'open' };
 const TAPS = { details: 'Shows its details', open: 'Opens it right away' };
 
-export function Settings({ lib, busy, theme, setTheme, addFolder, scan, reload, after, say, update, setUpdate, atHome, setAtHome, taps, setTaps }: {
-  atHome: boolean; setAtHome: (on: boolean) => void; taps: Taps; setTaps: (t: Taps) => void;
+export function Settings({ vault, lib, busy, theme, setTheme, addFolder, scan, reload, after, say, update, setUpdate, atHome, setAtHome, taps, setTaps }: {
+  vault: VaultJob; atHome: boolean; setAtHome: (on: boolean) => void; taps: Taps; setTaps: (t: Taps) => void;
   lib: Library; busy: boolean; theme: string; setTheme: (t: string) => void; addFolder: () => void; scan: () => void; reload: () => void; after: () => Promise<void>; say: Say; update: Update | null; setUpdate: (u: Update) => void;
 }) {
   const [old, setOld] = useState('');
@@ -335,8 +363,10 @@ export function Settings({ lib, busy, theme, setTheme, addFolder, scan, reload, 
         })}</tbody></table>
         <div className="hz-row"><Button icon="plus" onClick={addFolder}>Add a folder</Button><Button disabled={busy} onClick={scan}>Check for changes</Button></div>
         <p>Hizou shows these folders and everything inside them, right where they are, and checks them each time it starts. Files only move or go to the Recycle Bin when you say so.</p></section>
+      <GatePassword has={lib.hasGate} vault={lib.sealed} say={say} done={reload} />
+      <Vault lib={lib} job={vault} busy={busy} say={say} reload={reload} />
       <section><h2>Private folders</h2>
-        <p>Folders ticked Private stay out of sight, with their plays and stats, until you enter the PIN. This hides them inside Hizou. The files themselves aren't encrypted and can still be opened in File Explorer.</p>
+        <p>Folders ticked Private stay out of sight, with their plays and stats, until you enter the PIN. This hides them inside Hizou, and doesn't encrypt anything by itself.</p>
         <div className="hz-row">{lib.hasPin && <input className="hz-input" type="password" placeholder="Current PIN" aria-label="Current PIN" value={old} onChange={(e) => setOld(e.target.value)} />}
           <input className="hz-input" type="password" placeholder={lib.hasPin ? 'New PIN' : 'Choose a PIN'} aria-label="New PIN" value={pin} onChange={(e) => setPin(e.target.value)} />
           <Button disabled={!pin} onClick={() => savePin(pin)}>{lib.hasPin ? 'Change PIN' : 'Set PIN'}</Button>{lib.hasPin && <Button variant="danger" disabled={!old} onClick={() => savePin('')}>Remove PIN</Button>}</div></section>

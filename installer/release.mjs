@@ -30,7 +30,7 @@ function build() {
   // Without this, the programs would carry this PC's user name in their build paths.
   execFileSync('npm run setup', { stdio: 'inherit', shell: true, env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: `--remap-path-prefix=${homedir()}=.` } });
   const plain = (s) => s.split(sep).join('/').replaceAll('//', '/').toLowerCase();
-  for (const f of ['hizou.exe', 'hizou-setup.exe']) {
+  for (const f of ['hizou.exe', 'hizou-rescue.exe', 'hizou-setup.exe']) {
     const text = plain(readFileSync(`src-tauri/target/release/${f}`, 'latin1'));
     if (text.includes(plain(homedir()))) stop(`${f} still contains ${homedir()}.`);
   }

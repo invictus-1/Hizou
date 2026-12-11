@@ -5,7 +5,7 @@
 //! file keeps its history here, and gets it back if it's restored.
 
 use crate::db::{self, err, Lib, IMAGE, VIDEO};
-use crate::library::{file_path, Res};
+use crate::library::{file_path, on_disk, reach, Res, SEALED};
 use rusqlite::params;
 use serde::Serialize;
 use std::collections::HashSet;
@@ -40,7 +40,7 @@ fn wide(p: &Path) -> Vec<u16> {
 }
 
 fn there(lib: &Lib, files: &[i64]) -> Res<Vec<PathBuf>> {
-    let all: Vec<PathBuf> = files.iter().filter_map(|f| Some(file_path(lib, *f).ok()?.1)).filter(|p| p.is_file()).collect();
+    let all: Vec<PathBuf> = files.iter().map(|f| on_disk(lib, *f)).collect::<Res<Vec<_>>>()?.into_iter().filter(|p| p.is_file()).collect();
     if all.is_empty() { Err("These files aren't on disk any more.".into()) } else { Ok(all) }
 }
 
@@ -113,6 +113,15 @@ fn to_clipboard(window: &WebviewWindow, what: &[(u32, &[u8])]) -> Res<()> {
     Ok(())
 }
 
+/// For a recovery key: Windows doesn't put it in the clipboard history or send it to other PCs.
+#[tauri::command]
+pub fn copy_secret(window: WebviewWindow, text: String) -> Res<()> {
+    const CF_UNICODETEXT: u32 = 13;
+    let text: Vec<u8> = text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+    let no = 0u32.to_le_bytes();
+    to_clipboard(&window, &[(CF_UNICODETEXT, &text), (format("ExcludeClipboardContentFromMonitorProcessing"), &no), (format("CanIncludeInClipboardHistory"), &no), (format("CanUploadToCloudClipboard"), &no)])
+}
+
 fn format(name: &str) -> u32 {
     let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
     unsafe { RegisterClipboardFormatW(name.as_ptr()) }
@@ -132,8 +141,14 @@ pub fn copy_files(window: WebviewWindow, lib: State<Lib>, files: Vec<i64>) -> Re
 /// Copies what's in a picture, for paint programs that don't take files.
 #[tauri::command(async)]
 pub fn copy_picture(window: WebviewWindow, lib: State<Lib>, file: i64) -> Res<()> {
-    let path = there(&lib, &[file])?.remove(0);
-    let img = crate::media::load(&path).ok().or_else(|| crate::media::frame(&crate::media::tool("ffmpeg")?, &path, 0.0, 16384)).ok_or("Hizou can't read this picture.")?.to_rgba8();
+    let img = match reach(&lib, file)? {
+        (_, Some(_)) => crate::secure::open(&lib, file)?.all().ok().and_then(|b| crate::media::load_bytes(&b).ok()),
+        _ => {
+            let path = there(&lib, &[file])?.remove(0);
+            crate::media::load(&path).ok().or_else(|| crate::media::frame(&crate::media::tool("ffmpeg")?, &path, 0.0, 16384))
+        }
+    };
+    let img = img.ok_or("Hizou can't read this picture.")?.to_rgba8();
     let (w, h) = img.dimensions();
     let mut png = Vec::new();
     img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(|e| e.to_string())?;
@@ -187,23 +202,37 @@ pub struct Done {
     pub failed: usize,
 }
 
+/// Into the Recycle Bin. Windows still asks if there's none and it would be for good.
+pub fn to_bin(owner: isize, paths: &[PathBuf]) {
+    shell(owner, FO_DELETE, &paths.iter().filter(|p| fits(p)).cloned().collect::<Vec<_>>(), None, FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING);
+}
+
+/// An encrypted copy goes to the vault's own bin (secure.rs), which keeps it for a month.
 pub fn delete(lib: &Lib, owner: isize, files: &[i64]) -> Res<Done> {
     let _turn = turn(lib)?;
-    let paths: Vec<(i64, PathBuf)> = files.iter().filter_map(|f| Some((*f, file_path(lib, *f).ok()?.1))).filter(|f| f.1.is_file()).collect();
-    if paths.is_empty() {
+    let (mut paths, mut vault): (Vec<(i64, PathBuf)>, Vec<i64>) = Default::default();
+    for f in files {
+        match reach(lib, *f) {
+            Ok((_, Some(_))) => vault.push(*f),
+            Ok((p, None)) if p.is_file() => paths.push((*f, p)),
+            _ => {}
+        }
+    }
+    if paths.is_empty() && vault.is_empty() {
         return Err("These files aren't on disk any more.".into());
     }
-    // Hizou has asked already. Windows still asks if there's no Recycle Bin and it would be for good.
-    shell(owner, FO_DELETE, &paths.iter().map(|p| p.1.clone()).filter(|p| fits(p)).collect::<Vec<_>>(), None, FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING);
-    let gone: Vec<i64> = paths.iter().filter(|p| !p.1.exists()).map(|p| p.0).collect();
+    to_bin(owner, &paths.iter().map(|p| p.1.clone()).collect::<Vec<_>>());
+    let all = paths.len() + vault.len();
+    let gone: Vec<i64> = paths.iter().filter(|p| !p.1.exists()).map(|p| p.0).chain(vault).collect();
     let mut db = lib.db();
     let tx = db.transaction().map_err(err)?;
     for id in &gone {
+        crate::secure::retire(&tx, *id, false)?;
         tx.execute("update files set missing=1 where id=?1", [id]).map_err(err)?;
     }
     crate::scan::use_copies(&tx, &[])?;
     tx.commit().map_err(err)?;
-    Ok(Done { done: gone.len(), failed: paths.len() - gone.len() })
+    Ok(Done { done: gone.len(), failed: all - gone.len() })
 }
 
 /// "art.png", or "art (2).png" if that name is taken on disk, in the library or by this move.
@@ -237,6 +266,9 @@ fn move_to(lib: &Lib, owner: isize, files: &[i64], to: &str) -> Res<Done> {
     let mut todo: Vec<(i64, PathBuf, PathBuf)> = Vec::new();
     let mut taken = HashSet::new();
     for f in files {
+        if reach(lib, *f).is_ok_and(|r| r.1.is_some()) {
+            return Err(SEALED.into());
+        }
         let Ok((_, from)) = file_path(lib, *f) else { continue };
         let (Some(dir), Some(name)) = (from.parent(), from.file_name()) else { continue };
         if !from.is_file() || dir.to_string_lossy().trim_end_matches('\\').eq_ignore_ascii_case(to.trim_end_matches('\\')) {
@@ -267,6 +299,7 @@ fn move_to(lib: &Lib, owner: isize, files: &[i64], to: &str) -> Res<Done> {
             }
             // Out of the library. Its history stays, for when it comes back.
             _ => {
+                crate::secure::retire(&tx, *id, false)?;
                 tx.execute("update files set missing=1 where id=?1", [id]).map_err(err)?;
             }
         }

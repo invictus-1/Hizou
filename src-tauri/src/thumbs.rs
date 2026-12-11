@@ -104,6 +104,7 @@ pub(crate) fn start_engine(dll: &PathBuf) -> Option<Mpv> {
         m.opt(k, v);
     }
     m.initialize().ok()?;
+    m.serve(crate::secure::PROTOCOL, crate::secure::stream);
     Some(m)
 }
 
