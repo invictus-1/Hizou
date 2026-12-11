@@ -4,37 +4,10 @@ import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 import { useCallback, useEffect, useState } from 'react';
 import { bytes, dateTime, many, type Library, type Row } from './model';
 import { Button, Dialog } from './ui';
+import { vaultNews, vaultPart, vaultText, type VaultDone, type VaultJob, type VaultRoot as Root, type VaultStatus as Status } from './vaultText';
 
 type Say = (t: unknown) => void;
-export type VaultJob = { what: string; done: number; total: number; bytes: number; all: number } | null;
-type Sum = { done: number; bytes: number; failed: number; why: string[]; repaired: number; renewed: number; stopped: boolean; full: boolean; others: number };
-export type VaultDone = { what: string; sum?: Sum; error?: string };
-type Root = { id: number; path: string; guard: number; files: number; bytes: number; sealed: number; sealedBytes: number; originals: number };
-type Status = {
-  on: boolean; dirs: Array<{ id: number; path: string; here: boolean; now: boolean; free: number | null }>; roots: Root[]; checked: number | null; backup: string | null; backupAt: number | null; backedUp: boolean; keysSure: boolean;
-  waiting: number; untagged: number; deleted: number; replaced: number; running: VaultJob; last: VaultDone | null;
-};
-
 const KEPT = { 0: 'Ordinary files', 1: 'Encrypted copy, originals stay', 2: 'Only in Hizou' } as const;
-
-export const vaultText = (j: NonNullable<VaultJob>) => j.what + (j.total > 0 ? ` ${Math.min(j.done + 1, j.total).toLocaleString()} of ${j.total.toLocaleString()}` : '');
-export const vaultPart = (j: NonNullable<VaultJob>) => (j.all > 0 ? j.bytes / j.all : j.total > 0 ? j.done / j.total : 1) * 100;
-
-/** What a job did, in a sentence. Null if there's nothing to say. */
-export function vaultNews({ what, sum, error }: VaultDone): string | null {
-  if (error) return error;
-  if (!sum) return null;
-  const n = `${many(sum.done, 'file')} (${bytes(sum.bytes)})`;
-  const said = {
-    encrypt: sum.done ? `Encrypted ${n}. Every one was read back and checked.` : sum.failed ? '' : 'Everything is encrypted already.',
-    remove: `Removed ${many(sum.done, 'original')} (${bytes(sum.bytes)}).${sum.others ? ` ${many(sum.others, 'other file')} in those folders ${sum.others === 1 ? "isn't" : "aren't"} Hizou's, so ${sum.others === 1 ? 'it' : 'they'} stayed.` : ''}`,
-    back: `Put back ${n}.`, export: `Saved ${many(sum.done, 'copy', 'copies')}.`,
-    check: `Checked ${many(sum.done, 'file')}.${sum.failed || sum.repaired ? '' : ' They\'re all whole.'}${sum.repaired ? ` ${many(sum.repaired, 'file')} was damaged and came back from your backup. The rest are whole.`.replace(/files was/, 'files were') : ''}${sum.renewed ? ` ${many(sum.renewed, 'bad copy', 'bad copies')} in the backup ${sum.renewed === 1 ? 'was' : 'were'} made again.` : ''}`,
-    backup: sum.done ? `Backed up ${n}.` : sum.failed ? '' : 'The backup is up to date.', off: 'Encryption is off. Everything is ordinary again.', tidy: '',
-  }[what] ?? '';
-  const rest = [said, sum.full && 'There\'s no more room on that drive, so it stopped there. Make room and go on.', sum.stopped && 'Stopped. You can go on any time.', sum.failed && `${many(sum.failed, 'file')} couldn't be done.`].filter(Boolean).join(' ');
-  return rest || null;
-}
 
 const Secret = ({ label, value, set, auto }: { label: string; value: string; set: (v: string) => void; auto?: boolean }) => (
   <input className="hz-input" type="password" autoComplete="off" autoFocus={auto} placeholder={label} aria-label={label} value={value} onChange={(e) => set(e.target.value)} />

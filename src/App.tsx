@@ -12,7 +12,8 @@ import type { Mode } from './layout';
 import { hearts, slide, still } from './motion';
 import { lookFor, startLook, SURPRISE, worldOf, WORLDS } from './worlds';
 import { Details, Settings, Stats, Viewer, Welcome, type Taps, type Update } from './Panels';
-import { saveCopies, vaultNews, vaultPart, vaultText, VaultTrouble, type VaultDone, type VaultJob } from './Vault';
+import { saveCopies, VaultTrouble } from './Vault';
+import { vaultNews, vaultPart, vaultText, type VaultDone, type VaultJob } from './vaultText';
 import { Search, TagBox, TagsPage, taggerText, type TaggerNow } from './Tags';
 import { Button, cx, Dialog, Icon, IconButton, Menu, Pick, useSaved, type IconName, type MenuItem } from './ui';
 

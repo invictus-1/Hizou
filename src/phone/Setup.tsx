@@ -6,10 +6,10 @@ import { Button, cx, Icon, IconButton } from '../ui';
 import { useBack } from './back';
 import { AddFolders } from './Own';
 
-export type Start = { access: boolean; places: Array<{ path: string; name: string }>; patience: number; new: boolean; from: string | null; there: boolean; /** The phone has folders of its own in the library. */ own: boolean };
+export type Start = { access: boolean; places: Array<{ path: string; name: string; free: number | null }>; patience: number; new: boolean; from: string | null; there: boolean; /** The phone has folders of its own in the library. */ own: boolean; /** Encrypted files from before Hizou was uninstalled. */ left: string | null; /** Android keeps what's deleted for a while. */ bin: boolean };
 type Folders = { path: string; up: string | null; vault: boolean; folders: Array<{ name: string; path: string; vault: boolean }> };
 export const last = (path: string) => path.split('/').filter(Boolean).pop() ?? path;
-export type What = 'own' | 'pc';
+export type What = 'own' | 'pc' | 'left';
 
 /** Walking through the phone's folders. */
 export function useFolders(start: Start, found?: (f: Folders) => void) {
@@ -35,9 +35,11 @@ export function Setup({ start, want, again, done, cancel }: { start: Start; /** 
       <Button variant="primary" onClick={() => invoke('phone_allow').catch((e) => setNote(String(e)))}>Allow reading files</Button><Button onClick={again}>I've allowed it</Button><p role="alert" className="hz-wrong">{note}</p></div></div>
   );
   if (what === 'own') return <AddFolders start={start} cancel={back} done={() => done('own')} />;
+  if (what === 'left') return <Password path={start.left!} own back={back!} done={() => done('left')} />;
   if (what === 'pc') return <FromPC start={start} cancel={back} done={() => done('pc')} />;
   return (
     <div className="ph-setup"><div className="ph-setup-in"><i className="ph-sign" lang="ja">秘蔵</i><h1>What goes in first?</h1><p>You can add the other one later, in the settings.</p>
+      {start.left && <button type="button" className="ph-big" onClick={() => setWhat('left')}><Icon name="lock" /><span><b>Encrypted files from before</b>An earlier Hizou on this phone left them. Your password opens them again</span><Icon name="next" size={18} /></button>}
       <button type="button" className="ph-big" onClick={() => setWhat('own')}><Icon name="image" /><span><b>Photos and videos on this phone</b>Choose which folders to show</span><Icon name="next" size={18} /></button>
       <button type="button" className="ph-big" onClick={() => setWhat('pc')}><Icon name="gate" /><span><b>My library from the PC</b>An encrypted copy you put on this phone</span><Icon name="next" size={18} /></button></div></div>
   );
@@ -66,7 +68,7 @@ function FromPC({ start, done, cancel }: { start: Start; done: () => void; cance
   );
 }
 
-function Password({ path, back, done }: { path: string; back: () => void; done: () => void }) {
+function Password({ path, own, back, done }: { path: string; /** This phone's, not from a PC. */ own?: boolean; back: () => void; done: () => void }) {
   const [password, setPassword] = useState(''), [busy, setBusy] = useState(false), [note, setNote] = useState('');
   const open = (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,7 +79,7 @@ function Password({ path, back, done }: { path: string; back: () => void; done: 
   return (
     <div className="ph-setup"><form className="ph-setup-in" onSubmit={open}>
       <IconButton icon="back" label="Back" onClick={back} disabled={busy} /><i className="ph-sign" lang="ja">開</i><h1>Open {last(path)}</h1>
-      <p>Use the password from your PC, or the recovery key. From now on it opens the gates on this phone too.</p>
+      <p>{own ? 'Use the password you had here, or the recovery key.' : 'Use the password from your PC, or the recovery key. From now on it opens the gates on this phone too.'}</p>
       <input className="hz-input" type="password" autoComplete="off" aria-label="Password" placeholder="Password" value={password} onChange={(e) => { setPassword(e.target.value); setNote(''); }} />
       <Button variant="primary" type="submit" disabled={busy || !password}>{busy ? 'Opening…' : 'Open it'}</Button><p role="alert" className="hz-wrong">{note}</p></form></div>
   );

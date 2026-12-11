@@ -50,11 +50,23 @@ const player = (what: string, value: string | null) => {
 
 const TREE: Record<string, string[]> = { '/storage/emulated/0': ['DCIM', 'Download', 'Hizou backup', 'Movies', 'Pictures'], '/storage/emulated/0/Download': ['Old things'] };
 const own: any[] = ask.has('own') ? [{ id: 2 ** 40 + 1, path: '/storage/emulated/0/DCIM', there: true, guard: 0, files: 5210, bytes: 4.1e10, sealed: 0, originals: 0 }] : [];
+/* ---------- encrypting that only counts ---------- */
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms)), dirs: any[] = [];
+let password = ask.has('gate') || !ask.has('own') ? 'test' : '', sealed = !ask.has('own'), running: any = null, stop = false;
+function work(what: string, name: string, then: () => void) {
+  const total = 1240, all = 9.3e9; let done = 0; stop = false;
+  const t = setInterval(() => {
+    done = Math.min(total, done + 17);
+    if (done < total && !stop) return emit('vault', (running = { what, done, total, bytes: (all * done) / total, all }));
+    clearInterval(t); running = null; if (!stop) then(); emit('vault', null);
+    emit('vault-done', { what: name, sum: { done, bytes: (all * done) / total, failed: ask.has('bad') ? 2 : 0, why: ask.has('bad') ? ['/storage/emulated/0/DCIM/Camera/one.jpg changed while it was read', '/storage/emulated/0/DCIM/Camera/two.mp4 cannot be read'] : [], repaired: 0, renewed: 0, stopped: stop, full: false, others: 0 } });
+  }, 100);
+}
 const commands: Record<string, (a: any) => unknown> = {
   gate_shut: () => shut,
   gate_enter: ({ password }) => { if (password !== 'test') throw "That's not it."; shut = false; },
   gate_close: () => { shut = true; emit('locked', true); },
-  phone_start: () => ({ access, places: [{ path: '/storage/emulated/0', name: 'This phone' }, ...(ask.has('card') ? [{ path: '/storage/1234-ABCD', name: 'SD card' }] : [])], patience: 1, new: fresh, from: fresh || ask.has('own') ? null : '/storage/emulated/0/Hizou backup', there: true, own: own.length > 0 }),
+  phone_start: () => ({ access, places: [{ path: '/storage/emulated/0', name: 'This phone', free: 2.6e10 }, ...(ask.has('card') ? [{ path: '/storage/1234-ABCD', name: 'SD card', free: 1.1e11 }] : [])], patience: 1, new: fresh, from: fresh || ask.has('own') ? null : '/storage/emulated/0/Hizou backup', there: true, own: own.length > 0, left: ask.has('left') ? '/storage/emulated/0/Hizou Phone Vault' : null, bin: !ask.has('old') }),
   phone_allow: () => { access = true; },
   phone_folders: ({ path }) => ({ path, up: path.replace(/\/[^/]+$/, ''), vault: path.endsWith('backup'), folders: (TREE[path] ?? []).map((name) => ({ name, path: `${path}/${name}`, vault: name.endsWith('backup') })) }),
   phone_bring: async ({ password }) => { await new Promise((r) => setTimeout(r, 900)); if (password !== 'test') throw "That's not it."; fresh = false; },
@@ -62,8 +74,19 @@ const commands: Record<string, (a: any) => unknown> = {
   phone_add: async ({ paths }) => { await new Promise((r) => setTimeout(r, 400)); for (const path of paths) own.push({ id: 2 ** 40 + 1 + own.length, path, there: true, guard: 0, files: 1240, bytes: 9.3e9, sealed: 0, originals: 0 }); fresh = false; commands.phone_look({}); },
   phone_remove: ({ id }) => { own.splice(own.findIndex((o) => o.id === id), 1); },
   phone_look: () => { let n = 0; const t = setInterval(() => { n += 60; if (n < 900) emit('job', { what: 'Making covers and previews', done: n, total: 900 }); else { clearInterval(t); emit('job', null); } }, 250); },
+  phone_password: async ({ old, new: next }) => { await wait(500); if (password && old !== password) throw "That's not it."; password = next; return next && !old ? 'ABCD-EFGH-JKLM-NPQR-STUV-WXYZ' : null; },
+  phone_vault: () => { dirs.push({ id: 5, path: '/storage/emulated/0/Hizou Phone Vault', here: true, now: true, free: 2.6e10 }); },
+  vault_status: () => ({ on: sealed, dirs, roots: own.map((o) => ({ ...o, sealedBytes: 0 })), checked: null, backup: null, backupAt: null, backedUp: false, keysSure: !ask.has('keys'), waiting: 0, untagged: 0, deleted: ask.has('old') ? 3 : 0, replaced: 0, running, last: null }),
+  vault_begin: async () => { await wait(700); return 'ABCD-EFGH-JKLM-NPQR-STUV-WXYZ'; },
+  vault_confirm: async ({ recovery }) => { await wait(700); if (recovery.replace(/[^a-z]/gi, '').toUpperCase() !== 'ABCDEFGHJKLMNPQRSTUVWXYZ') throw "That isn't the key."; sealed = true; },
+  vault_guard: ({ root, guard }) => { own.find((o) => o.id === root).guard = guard; },
+  vault_encrypt: () => work('Encrypting', 'encrypt', () => own.filter((o) => o.guard).forEach((o) => { o.originals += o.files - o.sealed; o.sealed = o.files; })),
+  vault_remove_originals: async ({ password: p }) => { await wait(400); if (p !== password) throw "That's not it."; work('Comparing and removing originals', 'remove', () => own.filter((o) => o.guard === 2).forEach((o) => { o.originals = 0; })); },
+  vault_put_back: ({ root }) => work('Putting files back', 'back', () => { const o = own.find((x) => x.id === root); o.sealed = o.originals = o.guard = 0; }),
+  vault_check: () => work('Checking', 'check', () => {}), vault_stop: () => { stop = true; }, vault_deleted: () => 3, vault_export: () => null,
+  vault_off: async ({ password: p }) => { if (p !== password) throw "That's not it."; sealed = false; },
   phone_patience: () => null, phone_turn: () => null, phone_bars: () => null, phone_leave: () => null, lock: () => null, unlock: () => { throw 'Wrong PIN.'; },
-  library: () => ({ locked: false, hasPin: false, hasGate: true, sealed: true, ffmpeg: false, stashDir: null, roots: [{ id: 1, path: 'E:\\Library', private: false, videos: true, images: true }], rows, folders, collections: [{ id: 1, name: 'Best of' }], smart: [], collectionItems: [[1, 3], [1, 5], [1, 6]], away: 42 }),
+  library: () => ({ locked: false, hasPin: false, hasGate: !!password, sealed, ffmpeg: false, stashDir: null, roots: [{ id: 1, path: 'E:\\Library', private: false, videos: true, images: true }], rows, folders, collections: [{ id: 1, name: 'Best of' }], smart: [], collectionItems: [[1, 3], [1, 5], [1, 6]], away: 42 }),
   tags: tagBytes,
   details: ({ file }) => ({ path: `E:\\Library\\${rows[file - 1][5]}`, plays: [NOW], os: [], markers: rows[file - 1][2] ? [] : [{ id: 1, title: 'The bridge', at: 60 }], urls: [], copies: [], tags: tagged[file - 1].map((t) => [t, 0.8, null]), info: { vcodec: 'h264', acodec: 'aac', fps: 29.97, bitrate: null, details: null, date: null } }),
   set_favorite: ({ item, on }) => { rows[item - 1][18] = on ? 1 : 0; changed(rows[item - 1]); },

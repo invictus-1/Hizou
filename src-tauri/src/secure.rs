@@ -297,7 +297,7 @@ fn spread_keys(lib: &Lib) {
 
 /// The space left for us on a folder's drive. None if it can't be reached.
 #[cfg(not(windows))]
-fn free(dir: &Path) -> Option<u64> {
+pub fn free(dir: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     let at = dir.ancestors().find(|d| d.is_dir())?;
     let c = std::ffi::CString::new(at.as_os_str().as_bytes()).ok()?;
@@ -307,7 +307,7 @@ fn free(dir: &Path) -> Option<u64> {
 
 /// The space left for us on a folder's drive. None if it can't be reached.
 #[cfg(windows)]
-fn free(dir: &Path) -> Option<u64> {
+pub fn free(dir: &Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt;
     let at = dir.ancestors().find(|d| d.is_dir())?;
     let wide: Vec<u16> = at.as_os_str().encode_wide().chain([0]).collect();
@@ -805,6 +805,11 @@ pub fn encrypt(lib: &Lib, go: &Go) -> Res<Sum> {
     tidy(lib, &|w, a, b| (go.say)(w, [a, b, 0, 0]), go.stop)?;
     let (vault_id, dir) = vault_dir(lib)?;
     clear_partial(&dir);
+    {
+        // Cut off right after a file was encrypted and before it was written down: that one is done.
+        let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
+        adopt(lib)?;
+    }
     let mut sum = Sum::default();
     let mut tried: HashSet<i64> = HashSet::new();
     loop {
@@ -2135,6 +2140,23 @@ mod tests {
         assert_eq!(state(&copy), left, "the folder from the PC is as it was");
         drop(phone);
         done(t);
+        done(s);
+    }
+
+    /// Cut off between encrypting a file and writing that down. It isn't encrypted a second time.
+    #[test]
+    fn an_encrypted_file_nobody_wrote_down_is_taken_in() {
+        let s = set("unwritten");
+        on(&s, ONLY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        let id = n(&s.lib, "select id from files where name='one.mp4'");
+        s.lib.db().execute("update files set blob=null where id=?1", [id]).unwrap();
+        assert_eq!(encrypt(&s.lib, &QUIET).unwrap().done, 0);
+        scan(&s.lib);
+        assert_eq!((n(&s.lib, "select count(*) from files"), n(&s.lib, "select count(*) from files where blob is not null and original=1")), (3, 3));
+        let mut all = vec![];
+        everything(&s.base.join("vault/files"), &mut all);
+        assert_eq!(all.len(), 3);
         done(s);
     }
 

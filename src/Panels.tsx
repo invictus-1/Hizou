@@ -7,7 +7,8 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { bytes, clock, coverUrl, dateTime, fileUrl, label, many, mediaUrl, quality, WORDS, type Library, type Row, type Tag } from './model';
 import { grow, settle } from './motion';
 import { TagBox } from './Tags';
-import { Vault, type VaultJob } from './Vault';
+import { Vault } from './Vault';
+import type { VaultJob } from './vaultText';
 import { Button, cx, Dialog, Icon, IconButton, Pick, Ticker, useSaved } from './ui';
 import { SURPRISE, WORLDS } from './worlds';
 
@@ -100,6 +101,7 @@ export function Details({ lib, row, onClose, play, tagItems, favorite, like, go,
           <IconButton icon={row.fav ? 'heart-on' : 'heart'} label={row.fav ? 'Remove from favorites' : 'Add to favorites'} active={row.fav} onClick={() => favorite(row)} />
           <IconButton icon="spark" label="More like this" onClick={() => like(row)} />
           {!phone && row.video && row.sealed < 2 && <IconButton icon="external" label="Open in Dōga (plays there aren't counted)" onClick={() => invoke('open_doga', { file: row.id }).catch(say)} />}
+          {phone && row.sealed > 0 && <IconButton icon="copy" label="Save an ordinary copy in Download" onClick={() => invoke('vault_export', { files: [row.id], to: '/storage/emulated/0/Download' }).catch(say)} />}
           {!phone && row.sealed < 2 && <IconButton icon="folder" label="Show in File Explorer" onClick={() => invoke('show_in_folder', { file: row.id }).catch(say)} />}
         </div>
         <div className="hz-counts">

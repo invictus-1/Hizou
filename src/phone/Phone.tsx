@@ -8,7 +8,7 @@ import type { Mode } from '../layout';
 import { entries, inPageOrder, loadLibrary, loadTags, many, newCovers, NO_FILTER, patch, retag, tagsOf, viewKey, type Library, type Row, type Sort, type View } from '../model';
 import { hearts, slide, still } from '../motion';
 import { Details } from '../Panels';
-import { cx, Icon, useSaved } from '../ui';
+import { Button, cx, Icon, useSaved } from '../ui';
 import { lookFor, startLook, worldOf } from '../worlds';
 import { useBack } from './back';
 import { forgetScrolls } from './Grid';
@@ -16,6 +16,7 @@ import { Hall } from './Hall';
 import { Player, type Playing } from './Player';
 import { Settings, Worlds } from './Settings';
 import { Setup, type Start, type What } from './Setup';
+import { vaultNews, vaultText, type VaultDone, type VaultJob } from '../vaultText';
 import { Sheet } from './Sheet';
 import { Viewer } from './Viewer';
 import { BAR, page, Pin, Tools, Wall, type Page, type Place } from './Wall';
@@ -30,7 +31,7 @@ export default function Phone() {
   const [gate, setGate] = useState<'' | 'shut' | 'open'>('shut'), [slam, setSlam] = useState(false), [cover, setCover] = useState(false);
   /** The password is needed, and nobody has given it yet. */
   const [shut, setShut] = useState(false);
-  const [bringing, setBringing] = useState<What | ''>(''), [job, setJob] = useState('');
+  const [bringing, setBringing] = useState<What | ''>(''), [job, setJob] = useState(''), [vault, setVault] = useState<VaultJob>(null), [trouble, setTrouble] = useState<VaultDone | null>(null);
   const [pages, setPages] = useState<Page[]>(HALL);
   const [theme, saveTheme] = useSaved('theme', 'dark'), [look, setLook] = useState(() => startLook(theme)), [gateLook, setGateLook] = useState('');
   const [sort, setSort] = useSaved<Sort>('sort', { by: 'added', desc: true, seed: 1 }), [mode, setMode] = useSaved<Mode>('mode', 'grid'), [size, setSize] = useSaved('cell', 112);
@@ -77,12 +78,16 @@ export default function Phone() {
     const s = await begin();
     if (!s.new) load().then(() => { if (s.own && s.access) peek(); }, say);
     await openGate();
+    // One that ended behind shut gates
+    invoke<{ last: VaultDone | null; running: VaultJob }>('vault_status').then((v) => { if (v.running) setVault(v.running); if (v.last) ended(v.last); }, () => {});
     if (!s.new && !s.there) say("The folder with your files isn't there. Is the SD card in?");
   };
-  const putAway = () => { era.current++; setLib(null); setPages(HALL); setViewer(null); setPlaying(null); setOpening(false); setDetail(null); setSheet(''); setBringing(''); setJob(''); setToast(''); forgetScrolls(); };
+  const putAway = () => { era.current++; setLib(null); setPages(HALL); setViewer(null); setPlaying(null); setOpening(false); setDetail(null); setSheet(''); setBringing(''); setJob(''); setVault(null); setTrouble(null); setToast(''); forgetScrolls(); };
   const closeGate = async () => { setSlam(true); setGate('open'); await frame(); setGate('shut'); await wait(still() ? 0 : 260); invoke('gate_close').catch(say); };
 
   const drawn = useRef(0);
+  /** What came of a job with encrypted files. */
+  const ended = (d: VaultDone) => { if (d.sum?.failed) setTrouble(d); else { const said = vaultNews(d); if (said) say(said); } if (d.what !== 'tidy') load().catch(say); };
   const guarded = useRef(false);
   guarded.current = !!lib?.hasGate;
   useEffect(() => {
@@ -92,6 +97,8 @@ export default function Phone() {
       listen<Array<{ file: number; on: boolean }>>('player-tabs', (e) => { const on = e.payload.find((t) => t.on); if (on) setFile(on.file); }),
       listen<string>('notice', (e) => say(e.payload)),
       listen<{ what: string; done: number; total: number } | null>('job', (e) => { const j = e.payload; setJob(!j ? '' : j.total ? `${j.what}, ${j.done.toLocaleString()} of ${j.total.toLocaleString()}` : j.what); }),
+      listen<VaultJob>('vault', (e) => setVault(e.payload)),
+      listen<VaultDone>('vault-done', (e) => { setVault(null); ended(e.payload); }),
       listen<number[][]>('covers', (e) => { newCovers(e.payload); clearTimeout(drawn.current); drawn.current = window.setTimeout(() => setLib((l) => l && { ...l }), 300); }),
       listen<{ new?: number; changed?: boolean; error?: string }>('looked', (e) => { const l = e.payload; if (l.error) return say(l.error); if (l.new) say(`${many(l.new, 'new file')} in your folders`); if (l.changed) load().catch(say); }),
       listen<boolean>('locked', (e) => { putAway(); if (e.payload) { setShut(true); setSlam(false); setGate('shut'); } else load().catch(say); }),
@@ -187,10 +194,10 @@ export default function Phone() {
   return (
     <div className={cx('ph', video && 'watching')}>
       <div className="ph-back">
-        {setup ? <Setup start={start} want={bringing || undefined} again={() => begin().catch(say)} cancel={start.new ? undefined : () => setBringing('')} done={(what) => { looked.current = 0; putAway(); begin().then(async (s) => { await load(); if (what === 'pc' && s.own) peek(); }).catch(say); }} />
+        {setup ? <Setup start={start} want={bringing || undefined} again={() => begin().catch(say)} cancel={start.new ? undefined : () => setBringing('')} done={(what) => { looked.current = 0; putAway(); begin().then(async (s) => { await load(); if (what !== 'own' && s.own) peek(); }).catch(say); }} />
           : !shut && <div ref={box} key={v.t === 'hall' ? 'hall' : 'page'} className="ph-room">
-            {v.t === 'hall' ? <Hall {...{ lib, job, world, surprise }} lit={gate !== 'shut'} go={(d) => go(d.t === 'tags' ? { t: 'search' } : d)} worlds={() => setSheet('worlds')} settings={() => go({ t: 'settings' })} unlock={() => setSheet('pin')} shut={closeGate} />
-              : v.t === 'settings' ? <Settings {...{ lib, job, patience, setPatience, theme, setTheme, autoTurn, setAutoTurn, back, say }} away={lib?.away ?? 0} from={start?.from ?? null} shut={closeGate} reload={() => load().catch(say)} bring={setBringing} />
+            {v.t === 'hall' ? <Hall {...{ lib, world, surprise }} job={vault ? vaultText(vault) : job} lit={gate !== 'shut'} go={(d) => go(d.t === 'tags' ? { t: 'search' } : d)} worlds={() => setSheet('worlds')} settings={() => go({ t: 'settings' })} unlock={() => setSheet('pin')} shut={closeGate} />
+              : v.t === 'settings' && start ? <Settings {...{ lib, job, vault, patience, setPatience, theme, setTheme, autoTurn, setAutoTurn, back, say }} start={start!} away={lib?.away ?? 0} from={start?.from ?? null} shut={closeGate} reload={() => load().catch(say)} bring={setBringing} />
               : lib ? <Wall {...{ lib, top, change, back, go, list, sort, mode, size, asked }} deep={!BAR.some(([b]) => b.t === v.t)} tools={() => setSheet('sort')}
                 open={(i) => { const e = list[i]; if (e?.folder) go({ t: 'folder', id: e.folder.id }); else if (e) openRow(e.row); }} hold={(i) => { const r = list[i]?.row; if (r) setDetail(r.id); }} />
               : <div className="hz-none"><p role="status">Opening your library…</p></div>}</div>}
@@ -206,6 +213,8 @@ export default function Phone() {
       {sheet === 'worlds' && <Sheet title="Change world" onClose={() => setSheet('')}>{(close) => <Worlds theme={theme} setTheme={(t) => { close(); setTimeout(() => travel(t), still() ? 0 : 240); }} />}</Sheet>}
       {sheet === 'pin' && <Sheet title="Private folders" onClose={() => setSheet('')}>{(close) => <Pin done={() => { close(); load().catch(say); }} />}</Sheet>}
       {sheet === 'sort' && lib && <Sheet title="Sort and filter" onClose={() => setSheet('')}><Tools {...{ lib, sort, setSort, mode, setMode, size, setSize }} filter={top.filter} setFilter={(filter) => change({ filter })} count={list.length} /></Sheet>}
+      {trouble && <Sheet title={`${many(trouble.sum!.failed, 'file')} couldn't be done`} tall onClose={() => setTrouble(null)}>{(close) => <div className="ph-ask"><p>{vaultNews(trouble)} Here's why:</p>
+        {trouble.sum!.why.map((w) => <p key={w} className="hz-path">{w}</p>)}{trouble.sum!.failed > trouble.sum!.why.length && <p>and {trouble.sum!.failed - trouble.sum!.why.length} more</p>}<Button variant="primary" onClick={close}>OK</Button></div>}</Sheet>}
       {toast && <div className="hz-toast ph-toast" role="status">{toast}</div>}
       {gate && <Gate open={gate === 'open'} slam={slam} look={gateLook || look} />}
       {gate === 'shut' && shut && <Lock look={look} enter={() => comeIn().catch(say)} />}
