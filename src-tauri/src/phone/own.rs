@@ -305,9 +305,15 @@ pub fn hold(app: &AppHandle) {
 /// Where the phone keeps its encrypted files. A name of its own, so it's never the one from a PC.
 const OWN_VAULT: &str = "Hizou Phone Vault";
 
+/// More than one only if the password of an earlier one is lost.
+fn own_vaults(storage: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    (1..10).map(|n| storage.join(if n == 1 { OWN_VAULT.to_string() } else { format!("{OWN_VAULT} {n}") }))
+}
+
 /// One that an earlier Hizou on this phone left behind.
-pub fn left_behind() -> Option<PathBuf> {
-    storages().into_iter().map(|s| s.join(OWN_VAULT)).find(|d| super::bring::is_vault(d))
+pub fn left_behind(lib: &Lib) -> Option<PathBuf> {
+    let here = secure::vault_dirs(&lib.db());
+    storages().iter().flat_map(|s| own_vaults(s).collect::<Vec<_>>()).find(|d| super::bring::is_vault(d) && !here.iter().any(|v| v.1 == *d))
 }
 
 fn storages() -> Vec<PathBuf> {
@@ -322,7 +328,9 @@ pub fn phone_vault(lib: State<Lib>, place: String) -> Res<()> {
     if !storage(&place).is_some_and(|s| s.1.is_empty()) {
         return Err("Choose this phone or its SD card.".into());
     }
-    secure::use_dir(&lib, &Path::new(&place).join(OWN_VAULT))
+    // Never into one that other keys belong to.
+    let free = own_vaults(Path::new(&place)).find(|d| std::fs::symlink_metadata(d).is_err() || secure::ours(&lib, d));
+    secure::use_dir(&lib, &free.ok_or("There are too many folders called Hizou Phone Vault already.")?)
 }
 
 /// Sets, changes or takes off the password of the gates.

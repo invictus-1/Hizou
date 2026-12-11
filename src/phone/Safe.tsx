@@ -20,7 +20,7 @@ const Secret = ({ label, value, set, auto }: { label: string; value: string; set
 );
 
 /** The three choices for one folder. */
-export function Keep({ folder: f, free, busy, choose, take, onClose }: { folder: OwnFolder; free: number | null; busy: boolean; choose: (guard: number) => void; take: () => void; onClose: () => void }) {
+export function Keep({ folder: f, free, left, busy, choose, take, onClose }: { folder: OwnFolder; free: number | null; /** Opens what an earlier Hizou left, if there is something. */ left: (() => void) | null; busy: boolean; choose: (guard: number) => void; take: () => void; onClose: () => void }) {
   const [to, setTo] = useState(f.guard), gone = f.sealed - f.originals, room = f.files ? f.bytes * (1 - f.sealed / f.files) : 0;
   const ways: Array<[string, string]> = [
     ['Leave them as they are', 'Hizou only shows them.'],
@@ -38,6 +38,7 @@ export function Keep({ folder: f, free, busy, choose, take, onClose }: { folder:
         <button key={i} type="button" role="radio" aria-checked={to === i} className={cx(to === i && 'on')} onClick={() => setTo(i)}><span><b>{name}</b>{text}</span><i /></button>))}</div>
       {note && <p>{note}</p>}
       {to > f.guard && free != null && room > free && <p className="hz-wrong">There's {bytes(free)} free, which isn't enough for all of it. It stops when it's full. Then you can remove the originals of what's done, and go on.</p>}
+      {to > f.guard && left && <><p><b>An earlier Hizou on this phone left encrypted files.</b> If you still know their password, open them first, and the new ones go with them. If not, Hizou makes a second folder and leaves that one alone.</p><Button icon="lock" onClick={() => { left(); close(); }}>Open them first</Button></>}
       <Button variant="primary" disabled={busy || stuck || to === f.guard} onClick={() => { choose(to); close(); }}>{busy ? 'Wait until Hizou is done' : to === f.guard ? 'This is how it is now' : back ? 'Put everything back' : to === 2 ? 'Encrypt them' : to === 1 ? 'Add encrypted copies' : 'Leave them as they are'}</Button>
       {f.sealed === 0 && <Button disabled={busy} onClick={() => { take(); close(); }}>Take this folder out of Hizou</Button>}</div>}</Sheet>
   );
@@ -127,7 +128,7 @@ export function Remove({ folders, bin, onClose }: { folders: OwnFolder[]; /** Do
 
 export const Progress = ({ job }: { job: NonNullable<VaultJob> }) => (
   <div className="ph-work"><p role="status">{vaultText(job)}{job.all > 0 && ` (${bytes(job.bytes)} of ${bytes(job.all)})`}</p><i><b style={{ width: `${vaultPart(job)}%` }} /></i>
-    <Button onClick={() => invoke('vault_stop')}>Stop</Button><p>It goes on with the screen off and while you use other apps. Swiping Hizou away stops it, and then it goes on from there next time.</p></div>
+    <Button onClick={() => invoke('vault_stop')}>Stop</Button><p>It goes on with the screen off and while you use other apps. Swiping Hizou away stops it. You can go on from there next time.</p></div>
 );
 
 /** The folder with the encrypted files, and looking after it. */

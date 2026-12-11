@@ -385,6 +385,12 @@ pub fn use_dir(lib: &Lib, dir: &Path) -> Res<()> {
     lib.set_meta("vault_dir", Some(&id.to_string()))
 }
 
+/// Was this folder made with the keys in use?
+#[cfg(mobile)]
+pub fn ours(lib: &Lib, dir: &Path) -> bool {
+    dir.join(KEY_FILE).is_file() && sure_keys(lib).is_ok_and(|mine| key_fits(&mine, &dir.join(KEY_FILE), false).is_ok())
+}
+
 /* ---------- the library itself ---------- */
 
 /// Are all the rows the same in both? `of` is the attached name in the first one.

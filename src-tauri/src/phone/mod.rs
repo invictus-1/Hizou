@@ -137,7 +137,7 @@ fn phone_start(lib: State<Lib>) -> Res<Value> {
     let files = ask("access", json!({}))?;
     let from = bring::place(&lib);
     // Encrypted files from before Hizou was uninstalled. Nobody has to look for them.
-    let left = own::left_behind().filter(|d| !secure::vault_dirs(&lib.db()).iter().any(|v| v.1 == *d));
+    let left = own::left_behind(&lib);
     let mut places = files["places"].clone();
     for p in places.as_array_mut().into_iter().flatten() {
         p["free"] = json!(p["path"].as_str().and_then(|at| secure::free(Path::new(at))));

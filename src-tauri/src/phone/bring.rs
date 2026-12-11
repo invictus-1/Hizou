@@ -246,7 +246,7 @@ pub fn reopen(lib: &Lib, from: &Path, secret: &str) -> Res<()> {
         Some(now) => ways.into_iter().find(|w| *now == w.1),
         None => ways.into_iter().next(),
     }) else {
-        return Err("These files were encrypted with other keys than the library that's open now, so the two can't be open together. Nothing was changed.".into());
+        return Err("These files were encrypted with other keys than the library that's open now, so the two can't be open together. Nothing was changed. To open them, put everything back and turn off encryption here first.".into());
     };
     if lib.keys().is_none() {
         secure::encrypt_library(lib, &file, Arc::new(keys))?;

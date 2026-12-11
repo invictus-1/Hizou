@@ -83,7 +83,7 @@ export function Settings({ lib, job, vault, start, reload, from, away, patience,
         <section><h2>World</h2><Worlds theme={theme} setTheme={setTheme} plain /></section>
         <section><h2>Internet</h2><p>Hizou on the phone doesn't have Android's permission for the internet. It can't send or fetch anything, not even by mistake.</p></section>
       </div>
-      {asked && <Keep folder={folders.find((f) => f.id === asked.id) ?? asked} free={now ? now.free : Math.max(...start.places.map((p) => p.free ?? Infinity))} busy={busy || !!job} choose={(guard) => keep({ id: asked.id, guard })} take={() => remove(asked)} onClose={() => setAsked(null)} />}
+      {asked && <Keep folder={folders.find((f) => f.id === asked.id) ?? asked} free={now ? now.free : Math.max(...start.places.map((p) => p.free ?? Infinity))} busy={busy || !!job} choose={(guard) => keep({ id: asked.id, guard })} left={start.left && !now ? () => bring('left') : null} take={() => remove(asked)} onClose={() => setAsked(null)} />}
       {removing && <Remove folders={extra} bin={start.bin} onClose={() => setRemoving(false)} />}</div>
   );
 }
