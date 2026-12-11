@@ -38,6 +38,7 @@ pub fn put_away(app: &AppHandle) {
         p.forget();
     }
     lib.inside.store(false, Ordering::SeqCst);
+    secure::vault_cancel();
     if lib.has_pin.load(Ordering::Relaxed) {
         lib.unlocked.store(false, Ordering::Relaxed);
     }
@@ -137,7 +138,7 @@ fn phone_start(lib: State<Lib>) -> Res<Value> {
     let files = ask("access", json!({}))?;
     let from = bring::place(&lib);
     // Encrypted files from before Hizou was uninstalled. Nobody has to look for them.
-    let left = own::left_behind(&lib);
+    let left = own::left_behind(&lib, &files["places"]);
     let mut places = files["places"].clone();
     for p in places.as_array_mut().into_iter().flatten() {
         p["free"] = json!(p["path"].as_str().and_then(|at| secure::free(Path::new(at))));
@@ -310,6 +311,7 @@ pub fn run() {
         )
         .setup(|app| {
             let dir = app.path().app_data_dir()?.join("library");
+            bring::mend(&dir);
             let lib = match Lib::open(&dir) {
                 Err(e) if db::damaged(&e) => Lib::restore(&dir),
                 lib => lib,
@@ -342,6 +344,7 @@ pub fn run() {
             own::phone_password,
             secure::vault_status,
             secure::vault_begin,
+            secure::vault_cancel,
             secure::vault_confirm,
             secure::vault_guard,
             secure::vault_encrypt,

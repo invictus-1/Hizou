@@ -114,7 +114,7 @@ export function Vault({ lib, job, busy, say, reload }: { lib: Library; job: Vaul
         <Button variant="ghost" disabled={!idle} onClick={() => invoke<number>('vault_deleted', { back: false }).then((n) => { say(`${many(n, 'file')} deleted for good.`); look(); }, say)}>Empty it</Button></div>}
       <div className="hz-row"><Button variant="ghost" disabled={!idle || busy || inside + s.deleted + s.replaced > 0} onClick={() => setOpen('off')}>Turn off encryption…</Button>{inside + s.deleted + s.replaced > 0 && <span>Put every folder back first{s.deleted + s.replaced > 0 && ', and empty the bin'}.</span>}</div>
       <p>If Hizou itself ever stops working, the program "Hizou Rescue" in the vault folder gets your files out without it, with the password or the recovery key.</p>
-      {open === 'remove' && <RemoveOriginals roots={extra} safe={s.backedUp} backUp={backUp} close={() => setOpen('')} start={(a) => start('vault_remove_originals', a)} />}
+      {open === 'remove' && <RemoveOriginals roots={extra} safe={s.backedUp} backUp={backUp} close={() => setOpen('')} start={(a) => start('vault_remove_originals', { ...a, roots: extra.map((r) => r.id) })} />}
       {open === 'off' && <TurnOff close={() => setOpen('')} start={(a) => start('vault_off', a)} />}</section>
   );
 }

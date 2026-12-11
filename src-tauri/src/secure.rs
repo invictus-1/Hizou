@@ -176,7 +176,7 @@ fn wanted(lib: &Lib, path: &str) -> Option<(Vec<u8>, &'static str)> {
         "heic" | "heif" if cfg!(mobile) => "",
         _ => return None,
     };
-    let bytes = if sealed.is_some() { open(lib, id).ok()?.all().ok()? } else { std::fs::read(path).ok()? };
+    let bytes = if sealed.is_some() { open(lib, id).ok()?.all().ok()? } else { media::whole(&path)? };
     // No browser shows these, so Android turns them into something it does.
     if kind.is_empty() {
         return Some((media::by_android(&bytes, 6000)?.0, "image/jpeg"));
@@ -915,11 +915,25 @@ fn stamp(p: &Path) -> Option<(u64, i64)> {
     p.metadata().ok().map(|m| (m.len(), ms(m.modified())))
 }
 
+#[cfg(test)]
+pub fn remove_originals(lib: &Lib, owner: isize, for_good: bool, go: &Go) -> Res<Sum> {
+    remove_in(lib, owner, None, for_good, go)
+}
+
 /// Removes the originals in folders that are only to be kept encrypted. Each one is compared with its
 /// encrypted copy once more, from the disk, and only goes if they're the same to the last byte.
-pub fn remove_originals(lib: &Lib, owner: isize, for_good: bool, go: &Go) -> Res<Sum> {
+/// `only`: the folders the person was told about. Another may have turned up since, on a card or a drive.
+pub fn remove_in(lib: &Lib, owner: isize, only: Option<&[i64]>, for_good: bool, go: &Go) -> Res<Sum> {
     let keys = lib.keys().ok_or("Encryption isn't on.")?;
-    let todo = files(lib, &format!("r.guard=2 and f.blob is not null and f.original=1 and f.missing=0 and not {}{} order by d.path,f.name", db::pc_root("r"), seen(lib)), [])?;
+    let named: HashSet<String> = match only {
+        Some(ids) => {
+            let db = lib.db();
+            ids.iter().filter_map(|id| db.query_row("select path from roots where id=?1", [id], |r| r.get(0)).ok()).collect()
+        }
+        None => HashSet::new(),
+    };
+    let mut todo = files(lib, &format!("r.guard=2 and f.blob is not null and f.original=1 and f.missing=0 and not {}{} order by d.path,f.name", db::pc_root("r"), seen(lib)), [])?;
+    todo.retain(|f| only.is_none() || named.contains(&f.root));
     let total = [todo.len() as u64, todo.iter().map(|f| f.size as u64).sum::<u64>()];
     let mut sum = Sum::default();
     type Waiting<'a> = Vec<(&'a File, Option<(u64, i64)>)>;
@@ -938,14 +952,19 @@ pub fn remove_originals(lib: &Lib, owner: isize, for_good: bool, go: &Go) -> Res
     let empty = |bin: &mut Waiting, sum: &mut Sum| -> Res<()> {
         let _turn = turn();
         let mut go = Vec::new();
+        // Android takes its time to look at files it doesn't know yet. That comes before the last check.
+        #[cfg(mobile)]
+        crate::phone::own::known(&bin.iter().map(|b| b.0.path.clone()).collect::<Vec<_>>());
         for (f, was) in bin.drain(..).filter(|b| !locked(lib, b.0)) {
             if still(f, was)? { go.push(f) } else { sum.sorry(format!("{} {CHANGED}", f.path.display())) }
         }
         let paths: Vec<PathBuf> = go.iter().map(|f| f.path.clone()).collect();
+        #[cfg(mobile)]
+        let was: Vec<_> = go.iter().map(|f| stamp(&f.path).unwrap_or_default()).collect();
         #[cfg(windows)]
         crate::files::to_bin(owner, &paths);
         #[cfg(mobile)]
-        let kept = crate::phone::own::to_bin((owner, &paths).1);
+        let kept = crate::phone::own::to_bin((owner, &paths).1, &was);
         #[cfg(not(any(windows, mobile)))]
         let _ = (owner, paths);
         for f in go {
@@ -1030,6 +1049,10 @@ pub fn remove_originals(lib: &Lib, owner: isize, for_good: bool, go: &Go) -> Res
 fn clear_out(root: &Path) {
     let others = ["dcim", "pictures", "movies", "download"];
     for e in std::fs::read_dir(root).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && !e.file_name().to_string_lossy().starts_with('.')) {
+        // A copied vault in there isn't ours to tidy up.
+        if e.path().join(KEY_FILE).exists() || e.path().join("library").join(KEY_FILE).exists() {
+            continue;
+        }
         clear_out(&e.path());
         if !root.file_name().is_some_and(|n| others.contains(&n.to_string_lossy().to_lowercase().as_str())) {
             let _ = std::fs::remove_dir(e.path()); // refused unless it's empty
@@ -1066,6 +1089,25 @@ fn count_files(dir: &Path) -> usize {
     std::fs::read_dir(dir).into_iter().flatten().flatten().filter(seen).map(|e| if e.file_type().is_ok_and(|t| t.is_dir()) { count_files(&e.path()) } else { 1 }).sum()
 }
 
+/// Ordinary copies that were never finished, from a time Hizou was cut off. Other apps could read them.
+fn sweep(dir: &Path) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        let middle = n.strip_prefix(vault::UNFINISHED).and_then(|n| n.strip_suffix(".partial"));
+        if middle.is_some_and(|m| m.len() == 16 && m.bytes().all(|b| b.is_ascii_hexdigit())) && e.file_type().is_ok_and(|t| t.is_file()) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// `sweep`, everywhere Hizou may have been writing one.
+fn sweep_all(lib: &Lib) {
+    let mut dirs: Vec<String> = lib.meta("exporting").into_iter().collect();
+    dirs.extend(lib.db().prepare("select d.path from folders d join roots r on r.id=d.root_id where r.guard>0").and_then(|mut s| s.query_map([], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()).unwrap_or_default());
+    dirs.iter().for_each(|d| sweep(Path::new(d)));
+    let _ = lib.set_meta("exporting", None);
+}
+
 /// Makes a folder ordinary again: every file back where it was, and the encrypted copies gone.
 pub fn put_back(lib: &Lib, root: i64, go: &Go) -> Res<Sum> {
     let keys = lib.keys().ok_or("Encryption isn't on.")?;
@@ -1080,15 +1122,7 @@ pub fn put_back(lib: &Lib, root: i64, go: &Go) -> Res<Sum> {
     if let Some(d) = todo.first().and_then(|f| Path::new(&f.root).ancestors().last()).filter(|d| !d.is_dir()) {
         return Err(format!("The drive {} isn't there. Connect it, or select the files and use \"Save a copy\" to put them somewhere else.", d.display()));
     }
-    // Ordinary copies that were never finished, from a time Hizou was cut off.
-    for d in todo.iter().filter_map(|f| f.path.parent()).collect::<HashSet<_>>() {
-        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
-            let n = e.file_name().to_string_lossy().into_owned();
-            if n.starts_with(vault::UNFINISHED) && n.ends_with(".partial") {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
-    }
+    todo.iter().filter_map(|f| f.path.parent()).collect::<HashSet<_>>().into_iter().for_each(sweep);
     let mut sum = Sum::default();
     let mut seen = [0u64; 2];
     for f in &todo {
@@ -1239,6 +1273,7 @@ pub fn export(lib: &Lib, ids: &[i64], to: &Path, go: &Go) -> Res<Sum> {
     if !to.is_dir() {
         return Err("That folder can't be opened.".into());
     }
+    lib.set_meta("exporting", Some(&to.to_string_lossy()))?;
     let mut sum = Sum::default();
     for (n, id) in ids.iter().enumerate() {
         if (go.stop)() {
@@ -1525,22 +1560,28 @@ fn take_in(db: &mut Connection, blob: &str, m: &Meta) -> Res<bool> {
     if in_use(&tx, blob)? || tx.query_row("select exists(select 1 from vault_trash where substr(blob,instr(blob,'/')+1)=substr(?1,instr(?1,'/')+1))", [blob], |r| r.get(0)).map_err(err)? {
         return Ok(false);
     }
-    let there = path.is_file();
+    // What has its name now may be another picture. Only the same one counts as its original: one that's
+    // taken for an edited version would send this, maybe the only copy, to the older versions.
+    let now_there = stamp(path).filter(|_| path.is_file());
+    let there = now_there.is_some_and(|(size, time)| {
+        size == m.size && ((time - m.mtime).abs() < 1000 || std::fs::File::open(path).is_ok_and(|mut f| vault::sha256(&mut f, &mut |_| true).is_ok_and(|h| h == m.sha256)))
+    });
+    let other = now_there.is_some() && !there;
     // The library still has the file, from before it was encrypted.
     let row: Option<(i64, Option<String>, bool)> = tx
         .query_row("select f.id,f.blob,f.size=?3 and abs(f.mtime-?4)<1000 from files f join folders d on d.id=f.folder_id where d.path=?1 collate nocase and f.name=?2 collate nocase", params![dir, name, m.size as i64, m.mtime], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .optional()
         .map_err(err)?;
-    let mut taken = false;
+    let mut taken = other;
     if let Some((id, has, same)) = row {
-        if has.is_none() && same {
+        if has.is_none() && same && !other {
             tx.execute("update files set blob=?2,missing=0,original=?3 where id=?1", params![id, blob, there]).map_err(err)?;
             tx.execute("update roots set guard=max(guard,?2) where id=(select d.root_id from files f join folders d on d.id=f.folder_id where f.id=?1)", params![id, if there { COPY } else { ONLY }]).map_err(err)?;
             tx.commit().map_err(err)?;
             return Ok(true);
         }
         // Its encrypted copy is gone, and this one came after: the library is from an older backup.
-        if has.is_some_and(|b| gone(&tx, &b)) && !there {
+        if has.is_some_and(|b| gone(&tx, &b)) && !there && !other {
             tx.execute("update files set blob=?2,missing=0,original=0,size=?3,mtime=?4,btime=?5,oshash=null,md5=null,phash=null where id=?1", params![id, blob, m.size as i64, m.mtime, m.btime]).map_err(err)?;
             tx.commit().map_err(err)?;
             return Ok(true);
@@ -1684,7 +1725,22 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
 static NOW: Mutex<Option<Value>> = Mutex::new(None);
 /// Made, and waiting for the recovery key to be typed back.
-static PENDING: Mutex<Option<(KeyFile, Arc<Keys>, String)>> = Mutex::new(None);
+struct Pending {
+    file: KeyFile,
+    keys: Arc<Keys>,
+    recovery: String,
+    /// Only if the gates don't have one yet. It's set when the key was typed back, not before: nobody
+    /// is left with a password whose key they never saw.
+    password: Option<String>,
+}
+static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
+
+/// Nobody is going to type that key back any more.
+#[cfg(mobile)]
+#[tauri::command]
+pub fn vault_cancel() {
+    *held(&PENDING) = None;
+}
 
 fn held<T>(m: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -1808,11 +1864,14 @@ pub fn vault_begin(lib: State<Lib>, password: String) -> Res<String> {
     if lib.sealed.load(Ordering::SeqCst) {
         return Err("Encryption is on already.".into());
     }
-    if !lib.has_gate.load(Ordering::SeqCst) {
+    let first = !lib.has_gate.load(Ordering::SeqCst);
+    if first && !cfg!(mobile) {
         return Err("Set a password on the gates first.".into());
     }
-    gate::check(&lib, &password)?;
-    if !gate::fits(&lib, "gate", &password) {
+    if !first {
+        gate::check(&lib, &password)?;
+    }
+    if !first && !gate::fits(&lib, "gate", &password) {
         return Err("That's your recovery key. Type your password here.".into());
     }
     if password.chars().count() < vault::SHORTEST {
@@ -1824,20 +1883,27 @@ pub fn vault_begin(lib: State<Lib>, password: String) -> Res<String> {
     if file.unlock(&password)?.is_none() || file.unlock(&recovery)?.is_none() {
         return Err("The keys couldn't be made properly. Try again.".into());
     }
-    *held(&PENDING) = Some((file, Arc::new(keys), recovery.clone()));
+    *held(&PENDING) = Some(Pending { file, keys: Arc::new(keys), recovery: recovery.clone(), password: first.then_some(password) });
     Ok(recovery)
 }
 
 /// The second: the recovery key typed back proves it was written down. Then the library is encrypted.
 #[tauri::command(async)]
 pub fn vault_confirm(app: AppHandle, lib: State<Lib>, recovery: String) -> Res<()> {
-    let pending = held(&PENDING).as_ref().filter(|p| vault::plain(&p.2) == vault::plain(&recovery)).map(|p| (p.0.clone(), p.1.clone(), p.2.clone()));
-    let Some((file, keys, key)) = pending else { return Err("That isn't the recovery key you were shown. Check it letter by letter.".into()) };
+    let pending = held(&PENDING).as_ref().filter(|p| vault::plain(&p.recovery) == vault::plain(&recovery)).map(|p| (p.file.clone(), p.keys.clone(), p.recovery.clone(), p.password.clone()));
+    let Some((file, keys, key, password)) = pending else { return Err("That isn't the recovery key you were shown. Check it letter by letter.".into()) };
     if lib.busy.swap(true, Ordering::SeqCst) {
         return Err("Hizou is still busy with your library. Try again when it's done.".into());
     }
     let done = (|| {
         let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
+        #[cfg(mobile)]
+        if let Some(p) = &password {
+            // Before the library, which takes it along. Cut off in between, the key on the screen still works.
+            gate::first(&lib, p, Some(&key))?;
+            return encrypt_library(&lib, &file, keys).inspect_err(|_| drop(gate::first(&lib, p, None)));
+        }
+        let _ = password;
         encrypt_library(&lib, &file, keys)?;
         gate::remember(&lib, None, Some(&key))
     })();
@@ -1901,13 +1967,13 @@ pub fn vault_encrypt(app: AppHandle) -> Res<()> {
 
 /// Asks for the password once more: this is the one step that takes something away.
 #[tauri::command(async)]
-pub fn vault_remove_originals(app: AppHandle, window: WebviewWindow, lib: State<Lib>, password: String, for_good: bool) -> Res<()> {
+pub fn vault_remove_originals(app: AppHandle, window: WebviewWindow, lib: State<Lib>, password: String, for_good: bool, roots: Option<Vec<i64>>) -> Res<()> {
     gate::check(&lib, &password)?;
     #[cfg(desktop)]
     let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
     #[cfg(mobile)]
     let owner = (window, 0).1;
-    start(&app, "remove", move |lib, go| remove_originals(lib, owner, for_good, go))
+    start(&app, "remove", move |lib, go| remove_in(lib, owner, roots.as_deref(), for_good, go))
 }
 
 #[tauri::command(async)]
@@ -1943,6 +2009,12 @@ pub fn vault_deleted(lib: State<Lib>, back: bool) -> Res<usize> {
 #[tauri::command(async)]
 pub fn vault_off(app: AppHandle, lib: State<Lib>, password: String) -> Res<()> {
     gate::check(&lib, &password)?;
+    // A vault that was opened again after a reinstall only knows what was typed then.
+    #[cfg(mobile)]
+    if lib.sealed.load(Ordering::SeqCst) {
+        let pw = gate::key_file(&lib)?.is_password(&password);
+        gate::remember(&lib, pw.then_some(&password), (!pw).then_some(&password))?;
+    }
     if lib.busy.swap(true, Ordering::SeqCst) {
         return Err("Hizou is still busy with your library. Try again when it's done.".into());
     }
@@ -1984,6 +2056,7 @@ pub fn wake(app: &AppHandle) {
         let _ = empty_trash(&lib, false);
     }
     let _ = start(app, "tidy", |lib, go| {
+        sweep_all(lib);
         spread_keys(lib);
         tidy(lib, &|w, a, b| (go.say)(w, [a, b, 0, 0]), go.stop).map(|_| Sum::default())
     });
@@ -2238,6 +2311,117 @@ mod tests {
         }
         assert_eq!((n(&other, "select count(*) from files"), n(&other, "select count(*) from vaults")), (had, 1));
         drop((phone, again, other));
+        done(s);
+    }
+
+    /// After a reinstall the camera starts counting anew, and makes another picture with an old name. Both
+    /// stay. And the key file was changed by something: it's put right before anything is built on it.
+    #[test]
+    fn another_picture_took_the_name_meanwhile() {
+        use crate::bring::reopen;
+        let s = set("phone-names");
+        let (dcim, trips, own) = (s.base.join("DCIM"), s.base.join("trips"), s.base.join("own"));
+        let files = [dcim.join("a.png"), dcim.join("b.png"), trips.join("c.png"), trips.join("d.png")];
+        for (i, f) in files.iter().enumerate() {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, vec![i as u8 + 1; 50_000]).unwrap();
+        }
+        let new = |name: &str| {
+            let l = Lib::open(&s.base.join(name)).unwrap();
+            db::number_high(&l.db()).unwrap();
+            l
+        };
+        let phone = new("phone");
+        for r in [&dcim, &trips] {
+            phone.db().execute("insert into roots(path) values(?1)", [r.to_string_lossy()]).unwrap();
+        }
+        scan(&phone);
+        gate::set(&phone, "", "a good password").unwrap();
+        let (file, keys) = KeyFile::create("a good password", REC).unwrap();
+        encrypt_library(&phone, &file, Arc::new(keys)).unwrap();
+        use_dir(&phone, &own).unwrap();
+        phone.db().execute_batch(&format!("update items set media={TRIED}|1; update roots set guard=2;")).unwrap();
+        encrypt(&phone, &QUIET).unwrap();
+        // Only the folder that was named, though the other one is to be emptied as well.
+        let dcim_id = n(&phone, "select id from roots where path like '%DCIM'");
+        assert_eq!(remove_in(&phone, 0, Some(&[dcim_id]), true, &QUIET).unwrap().done, 2);
+        assert!(!files[0].exists() && !files[1].exists() && files[2].exists() && files[3].exists());
+        drop(phone);
+
+        std::fs::create_dir_all(&dcim).unwrap();
+        std::fs::write(&files[0], vec![9u8; 50_000]).unwrap(); // the same size, another picture
+        std::fs::write(&files[1], vec![9u8; 70_000]).unwrap();
+        std::fs::remove_file(&files[3]).unwrap(); // deleted in the gallery
+        let at = own.join(KEY_FILE);
+        let was: serde_json::Value = serde_json::from_slice(&std::fs::read(&at).unwrap()).unwrap();
+        let mut bad = was.clone();
+        bad["recovery"]["sealed"] = was["password"]["sealed"].clone();
+        std::fs::write(&at, bad.to_string()).unwrap();
+
+        let phone = new("phone 2");
+        reopen(&phone, &own, "a good password").unwrap();
+        for _ in 0..2 {
+            scan(&phone);
+        }
+        assert_eq!(n(&phone, "select count(*) from vault_trash"), 0, "nothing waits to be deleted");
+        assert_eq!((n(&phone, "select count(*) from files where missing=0"), n(&phone, "select count(*) from files where blob is not null and missing=0")), (6, 4));
+        assert_eq!(n(&phone, "select count(*) from roots where path like '%trips' and guard=1"), 1, "an original is still there: nobody is offered to remove it");
+        let mut sealed = vec![];
+        everything(&own.join("files"), &mut sealed);
+        assert_eq!(sealed.len(), 4);
+        // The recovery key opens it again, also after another reinstall.
+        assert!(KeyFile::read(&at).unwrap().unlock(REC).unwrap().is_some());
+        drop(phone);
+        let phone = new("phone 3");
+        reopen(&phone, &own, REC).unwrap();
+        scan(&phone);
+        assert_eq!(put_back(&phone, n(&phone, "select id from roots where path like '%DCIM'"), &QUIET).unwrap().done, 2);
+        assert_eq!((std::fs::read(&files[0]).unwrap(), std::fs::read(&files[1]).unwrap()), (vec![9u8; 50_000], vec![9u8; 70_000]));
+        let mut back: Vec<u8> = std::fs::read_dir(&dcim).unwrap().flatten().map(|e| std::fs::read(e.path()).unwrap()[0]).collect();
+        back.sort();
+        assert_eq!(back, [1, 2, 9, 9]);
+        drop(phone);
+        done(s);
+    }
+
+    /// Cut off while one library took over from another.
+    #[test]
+    fn a_half_taken_library_is_put_back() {
+        use crate::bring::mend;
+        let s = set("phone-half");
+        let names = ["library.vdb", "auto.vdb", KEY_FILE];
+        // How many of the old ones had moved, and how many of the new ones had come.
+        for (moved, came) in [(0, 0), (1, 0), (2, 0), (3, 0), (3, 1), (3, 3)] {
+            let dir = s.base.join(format!("half {moved} {came}"));
+            std::fs::create_dir_all(dir.join("before")).unwrap();
+            std::fs::create_dir_all(dir.join("backups")).unwrap();
+            for (i, n) in names.iter().enumerate() {
+                std::fs::write(if i < moved { dir.join("before").join(n) } else { dir.join(n) }, b"old").unwrap();
+                if i < came {
+                    std::fs::write(dir.join(n), b"new").unwrap();
+                }
+            }
+            mend(&dir);
+            for n in names {
+                assert_eq!(std::fs::read(dir.join(n)).unwrap(), b"old", "{moved} {came} {n}");
+            }
+        }
+        done(s);
+    }
+
+    /// Cut off while an ordinary copy was written: it doesn't stay there for other apps to read.
+    #[test]
+    fn half_copies_are_swept_up() {
+        let s = set("sweep");
+        on(&s, ONLY);
+        let out = s.base.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        s.lib.set_meta("exporting", Some(&out.to_string_lossy())).unwrap();
+        let half = [vault::unfinished(&out.join("x.jpg")).unwrap(), vault::unfinished(&s.pics.join("x.jpg")).unwrap()];
+        let mine = [out.join(".hizou-notes.partial"), out.join("film.partial")];
+        half.iter().chain(&mine).for_each(|p| std::fs::write(p, b"half").unwrap());
+        sweep_all(&s.lib);
+        assert!(half.iter().all(|p| !p.exists()) && mine.iter().all(|p| p.exists()) && s.lib.meta("exporting").is_none());
         done(s);
     }
 

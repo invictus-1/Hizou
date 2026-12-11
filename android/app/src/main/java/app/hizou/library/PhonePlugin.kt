@@ -39,7 +39,7 @@ class Turn { var way: String = "free" }
 class Bars { var light: Boolean = false; var hidden: Boolean = false }
 
 @InvokeArg
-class Paths { var paths: Array<String> = arrayOf() }
+class Paths { var paths: Array<String> = arrayOf(); var sizes: LongArray = longArrayOf(); var times: LongArray = longArrayOf() }
 
 /** What only Android can do, asked for by the Rust half (phone/mod.rs). */
 @TauriPlugin
@@ -157,14 +157,16 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
      */
     @Command
     fun bin(invoke: Invoke) {
-        val paths = invoke.parseArgs(Paths::class.java).paths
+        val all = invoke.parseArgs(Paths::class.java)
         Thread {
             val kept = JSArray()
             if (Build.VERSION.SDK_INT >= 30) {
-                // A file that was only just written counts as unfinished until it's looked at. Android
-                // would hide that one for a week and not call it deleted.
-                learn(paths)
-                for (p in paths) if (trash(p)) kept.put(p)
+                // (Hizou had Android look at them first. A file that was only just written counts as
+                // unfinished until then: it would be hidden for a week and not called deleted.)
+                all.paths.forEachIndexed { i, p ->
+                    val f = File(p)
+                    if (f.length() == all.sizes[i] && f.lastModified() == all.times[i] && trash(p)) kept.put(p)
+                }
             }
             invoke.resolve(JSObject().put("kept", kept))
         }.start()

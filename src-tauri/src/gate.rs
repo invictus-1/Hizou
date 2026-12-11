@@ -122,6 +122,18 @@ pub fn remember(lib: &Lib, password: Option<&str>, key: Option<&str>) -> Result<
     password.map_or(Ok(()), |p| lib.set_meta("gate", Some(&hash(p)?)))
 }
 
+/// The first password, together with the encryption it's for. Without a key, takes it back.
+#[cfg(mobile)]
+pub fn first(lib: &Lib, password: &str, key: Option<&str>) -> Result<(), String> {
+    match key {
+        Some(k) => remember(lib, Some(password), Some(k))?,
+        None => ["gate", "gate-key"].iter().try_for_each(|m| lib.set_meta(m, None))?,
+    }
+    lib.inside.store(true, Ordering::SeqCst);
+    lib.has_gate.store(key.is_some(), Ordering::SeqCst);
+    Ok(())
+}
+
 pub fn set(lib: &Lib, old: &str, new: &str) -> Result<Option<String>, String> {
     let had = lib.has_gate.load(Ordering::SeqCst);
     let keys = if had { check(lib, old)? } else { None };

@@ -49,10 +49,10 @@ const player = (what: string, value: string | null) => {
 };
 
 const TREE: Record<string, string[]> = { '/storage/emulated/0': ['DCIM', 'Download', 'Hizou backup', 'Movies', 'Pictures'], '/storage/emulated/0/Download': ['Old things'] };
-const own: any[] = ask.has('own') ? [{ id: 2 ** 40 + 1, path: '/storage/emulated/0/DCIM', there: true, guard: 0, files: 5210, bytes: 4.1e10, sealed: 0, originals: 0 }] : [];
+const own: any[] = ask.has('own') ? [{ id: 2 ** 40 + 1, path: '/storage/emulated/0/DCIM', there: true, guard: 0, files: 5210, bytes: 4.1e10, sealed: 0, originals: 0, lost: 0 }] : [];
 /* ---------- encrypting that only counts ---------- */
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms)), dirs: any[] = [];
-let password = ask.has('gate') || !ask.has('own') ? 'test' : '', sealed = !ask.has('own'), running: any = null, stop = false;
+let password = ask.has('gate') || !ask.has('own') ? 'test' : '', sealed = !ask.has('own'), running: any = null, stop = false, pending = '';
 function work(what: string, name: string, then: () => void) {
   const total = 1240, all = 9.3e9; let done = 0; stop = false;
   const t = setInterval(() => {
@@ -71,14 +71,15 @@ const commands: Record<string, (a: any) => unknown> = {
   phone_folders: ({ path }) => ({ path, up: path.replace(/\/[^/]+$/, ''), vault: path.endsWith('backup'), folders: (TREE[path] ?? []).map((name) => ({ name, path: `${path}/${name}`, vault: name.endsWith('backup') })) }),
   phone_bring: async ({ password }) => { await new Promise((r) => setTimeout(r, 900)); if (password !== 'test') throw "That's not it."; fresh = false; },
   phone_own: () => ({ folders: own, usual: ['DCIM', 'Pictures', 'Movies', 'Download'].map((n) => `/storage/emulated/0/${n}`).filter((p) => !own.some((o) => o.path === p)) }),
-  phone_add: async ({ paths }) => { await new Promise((r) => setTimeout(r, 400)); for (const path of paths) own.push({ id: 2 ** 40 + 1 + own.length, path, there: true, guard: 0, files: 1240, bytes: 9.3e9, sealed: 0, originals: 0 }); fresh = false; commands.phone_look({}); },
+  phone_add: async ({ paths }) => { await new Promise((r) => setTimeout(r, 400)); for (const path of paths) own.push({ id: 2 ** 40 + 1 + own.length, path, there: true, guard: 0, files: 1240, bytes: 9.3e9, sealed: 0, originals: 0, lost: 0 }); fresh = false; commands.phone_look({}); },
   phone_remove: ({ id }) => { own.splice(own.findIndex((o) => o.id === id), 1); },
   phone_look: () => { let n = 0; const t = setInterval(() => { n += 60; if (n < 900) emit('job', { what: 'Making covers and previews', done: n, total: 900 }); else { clearInterval(t); emit('job', null); } }, 250); },
   phone_password: async ({ old, new: next }) => { await wait(500); if (password && old !== password) throw "That's not it."; password = next; return next && !old ? 'ABCD-EFGH-JKLM-NPQR-STUV-WXYZ' : null; },
   phone_vault: () => { dirs.push({ id: 5, path: '/storage/emulated/0/Hizou Phone Vault', here: true, now: true, free: 2.6e10 }); },
   vault_status: () => ({ on: sealed, dirs, roots: own.map((o) => ({ ...o, sealedBytes: 0 })), checked: null, backup: null, backupAt: null, backedUp: false, keysSure: !ask.has('keys'), waiting: 0, untagged: 0, deleted: ask.has('old') ? 3 : 0, replaced: 0, running, last: null }),
-  vault_begin: async () => { await wait(700); return 'ABCD-EFGH-JKLM-NPQR-STUV-WXYZ'; },
-  vault_confirm: async ({ recovery }) => { await wait(700); if (recovery.replace(/[^a-z]/gi, '').toUpperCase() !== 'ABCDEFGHJKLMNPQRSTUVWXYZ') throw "That isn't the key."; sealed = true; },
+  vault_begin: async ({ password: p }) => { await wait(700); pending = p; return 'ABCD-EFGH-JKLM-NPQR-STUV-WXYZ'; },
+  vault_cancel: () => null,
+  vault_confirm: async ({ recovery }) => { await wait(700); if (recovery.replace(/[^a-z]/gi, '').toUpperCase() !== 'ABCDEFGHJKLMNPQRSTUVWXYZ') throw "That isn't the key."; password = pending; sealed = true; },
   vault_guard: ({ root, guard }) => { own.find((o) => o.id === root).guard = guard; },
   vault_encrypt: () => work('Encrypting', 'encrypt', () => own.filter((o) => o.guard).forEach((o) => { o.originals += o.files - o.sealed; o.sealed = o.files; })),
   vault_remove_originals: async ({ password: p }) => { await wait(400); if (p !== password) throw "That's not it."; work('Comparing and removing originals', 'remove', () => own.filter((o) => o.guard === 2).forEach((o) => { o.originals = 0; })); },

@@ -180,9 +180,21 @@ fn unfit(lib: &Lib, path: &str) -> Option<String> {
     None
 }
 
+/// How many files of each folder are in no place at all: the encrypted copy was the only one, and it
+/// isn't in its folder any more.
+fn lost(lib: &Lib) -> Res<std::collections::HashMap<i64, i64>> {
+    let here = super::bring::here(lib)?;
+    let only = library::list(&lib.db(), &format!("select f.id,d.root_id from files f join folders d on d.id=f.folder_id where d.root_id>{PHONE} and f.blob is not null and f.original=0 and f.missing=0"), [], |r| Ok(json!([r.get::<_, i64>(0)?, r.get::<_, i64>(1)?])))?;
+    let mut n = std::collections::HashMap::new();
+    let ids = only.iter().filter_map(|f| Some((f[0].as_i64()?, f[1].as_i64()?)));
+    ids.filter(|f| !here.contains(&f.0)).for_each(|f| *n.entry(f.1).or_insert(0) += 1);
+    Ok(n)
+}
+
 /// The phone's folders in the library, and the usual ones that aren't in it yet.
 #[tauri::command(async)]
 pub fn phone_own(lib: State<Lib>) -> Res<Value> {
+    let lost = lost(&lib)?;
     let mine = {
         let db = lib.db();
         let open = library::open(&lib);
@@ -194,7 +206,7 @@ pub fn phone_own(lib: State<Lib>) -> Res<Value> {
             [open],
             |r| {
                 let path: String = r.get(1)?;
-                Ok(json!({ "id": r.get::<_, i64>(0)?, "there": Path::new(&path).is_dir(), "path": path, "guard": r.get::<_, i64>(2)?, "files": r.get::<_, i64>(3)?, "bytes": r.get::<_, i64>(4)?,
+                Ok(json!({ "id": r.get::<_, i64>(0)?, "lost": lost.get(&r.get(0)?).copied().unwrap_or(0), "there": Path::new(&path).is_dir(), "path": path, "guard": r.get::<_, i64>(2)?, "files": r.get::<_, i64>(3)?, "bytes": r.get::<_, i64>(4)?,
                     "sealed": r.get::<_, i64>(5)?, "originals": r.get::<_, i64>(6)? }))
             },
         )?
@@ -247,9 +259,16 @@ pub fn reachable(path: &Path) -> bool {
 
 /// Into Android's bin, where they stay for 30 days. Gives the ones that are in there. What it doesn't
 /// take stays where it is.
-pub fn to_bin(paths: &[PathBuf]) -> Vec<PathBuf> {
-    let kept = super::ask("bin", json!({ "paths": paths })).unwrap_or_default();
+/// Each with the size and time it had when it was compared: one that changed since stays.
+pub fn to_bin(paths: &[PathBuf], was: &[(u64, i64)]) -> Vec<PathBuf> {
+    let (sizes, times): (Vec<u64>, Vec<i64>) = was.iter().copied().unzip();
+    let kept = super::ask("bin", json!({ "paths": paths, "sizes": sizes, "times": times })).unwrap_or_default();
     kept["kept"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(PathBuf::from)).collect()
+}
+
+/// Waits until Android has looked at these.
+pub fn known(paths: &[PathBuf]) {
+    let _ = super::ask("seen", json!({ "paths": paths }));
 }
 
 static WRITTEN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
@@ -311,9 +330,11 @@ fn own_vaults(storage: &Path) -> impl Iterator<Item = PathBuf> + '_ {
 }
 
 /// One that an earlier Hizou on this phone left behind.
-pub fn left_behind(lib: &Lib) -> Option<PathBuf> {
+pub fn left_behind(lib: &Lib, places: &Value) -> Option<PathBuf> {
     let here = secure::vault_dirs(&lib.db());
-    storages().iter().flat_map(|s| own_vaults(s).collect::<Vec<_>>()).find(|d| super::bring::is_vault(d) && !here.iter().any(|v| v.1 == *d))
+    // As Android tells them: apps can't always list where the cards are.
+    let all: Vec<PathBuf> = places.as_array().into_iter().flatten().filter_map(|p| p["path"].as_str().map(PathBuf::from)).collect();
+    all.iter().flat_map(|s| own_vaults(s).collect::<Vec<_>>()).find(|d| super::bring::is_vault(d) && !here.iter().any(|v| v.1 == *d))
 }
 
 fn storages() -> Vec<PathBuf> {

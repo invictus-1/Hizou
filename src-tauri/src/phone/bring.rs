@@ -249,19 +249,44 @@ pub fn reopen(lib: &Lib, from: &Path, secret: &str) -> Res<()> {
         return Err("These files were encrypted with other keys than the library that's open now, so the two can't be open together. Nothing was changed. To open them, put everything back and turn off encryption here first.".into());
     };
     if lib.keys().is_none() {
+        // Nothing new is built on a key file that somebody changed.
+        let (file, keys) = if file.proven(&keys) { (file, keys) } else { file.rebuilt(&from.join("files"), secret).map_err(|_| "The file vault.key in this folder was damaged or changed, and there's no encrypted file to put it right with. Nothing was changed.")? };
         secure::encrypt_library(lib, &file, Arc::new(keys))?;
-        gate::remember(lib, Some(secret), None)?;
+        gate::remember(lib, Some(secret), (!file.is_password(secret)).then_some(secret))?;
     }
     secure::use_dir(lib, from)?;
     secure::adopt(lib)?;
-    // A folder that still has every original had encrypted copies beside them.
+    // Which way a folder was kept isn't written in the files. Where any original is still there, nobody
+    // is offered to remove them unless they choose that again.
     lib.db()
         .execute_batch(&format!(
-            "update roots set guard=1 where id>{PHONE} and guard=2 and not exists(select 1 from files f join folders d on d.id=f.folder_id where d.root_id=roots.id and f.blob is not null and f.original=0);"
+            "update roots set guard=1 where id>{PHONE} and guard=2 and exists(select 1 from files f join folders d on d.id=f.folder_id where d.root_id=roots.id and f.blob is not null and f.original=1);"
         ))
         .map_err(err)?;
     let _ = secure::tidy(lib, &|_, _, _| {}, &|| false);
     Ok(())
+}
+
+const PARTS: [&str; 7] = ["library.vdb", "library.vdb-wal", "library.vdb-shm", "auto.vdb", "auto.vdb-wal", "auto.vdb-shm", KEY_FILE];
+
+/// Cut off while another library took over: the one before is put back. Before anything opens it.
+pub fn mend(dir: &Path) {
+    let old = dir.join("before");
+    if !old.join("library.vdb").is_file() {
+        return;
+    }
+    // The key file moves last. If it's there, what's outside belongs to the new one.
+    let all = old.join(KEY_FILE).is_file();
+    for n in PARTS.iter().rev() {
+        if old.join(n).is_file() {
+            let _ = std::fs::rename(old.join(n), dir.join(n));
+        } else if all {
+            let _ = std::fs::remove_file(dir.join(n));
+        }
+    }
+    if all {
+        let _ = std::fs::copy(dir.join(KEY_FILE), dir.join("backups").join(KEY_FILE));
+    }
 }
 
 /// The library in `tmp` becomes the one in use.
@@ -274,7 +299,7 @@ fn take(lib: &Lib, mut now: MutexGuard<'_, Connection>, tmp: &Path, file: &KeyFi
     };
     gone(&old)?;
     std::fs::create_dir_all(&old).map_err(|e| e.to_string())?;
-    let names = ["library.vdb", "library.vdb-wal", "library.vdb-shm", "auto.vdb", "auto.vdb-wal", "auto.vdb-shm", KEY_FILE];
+    let names = PARTS;
     let mv = |a: &Path, b: &Path| -> Res<()> {
         for n in names.iter().filter(|n| a.join(n).exists()) {
             std::fs::rename(a.join(n), b.join(n)).map_err(|e| format!("Couldn't move {n}: {e}"))?;
@@ -312,9 +337,13 @@ fn take(lib: &Lib, mut now: MutexGuard<'_, Connection>, tmp: &Path, file: &KeyFi
             return Err(e);
         }
     };
+    // From here on it's the new one, also after being cut off.
+    let done = lib.dir.join("replaced");
+    gone(&done)?;
+    std::fs::rename(&old, &done).map_err(|e| e.to_string())?;
     lib.swap(now, new, Some(keys))?;
     *lib.key_file.lock().unwrap_or_else(|e| e.into_inner()) = Some(file.clone());
-    gone(&old)?;
+    gone(&done)?;
     // The empty one a new install starts with.
     for end in ["-wal", "-shm", ""] {
         for n in ["library", "auto"] {

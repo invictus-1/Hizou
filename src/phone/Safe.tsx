@@ -12,7 +12,7 @@ import { last, type Start } from './Setup';
 import { Sheet } from './Sheet';
 
 /** How a folder is kept now. Not how it's meant to be one day. */
-export const kept = (f: OwnFolder) => (!f.guard && !f.sealed ? 'As they are' : f.guard && f.sealed < f.files ? 'Not all encrypted' : f.originals ? (f.guard === 2 ? 'Originals still there' : 'Also encrypted') : f.guard === 1 && !f.files ? 'Also encrypted' : 'Only in Hizou');
+export const kept = (f: OwnFolder) => (f.lost ? 'Files missing' : !f.guard && !f.sealed ? 'As they are' : f.guard && f.sealed < f.files ? 'Not all encrypted' : f.originals ? (f.guard === 2 ? 'Originals still there' : 'Also encrypted') : f.guard === 1 && !f.files ? 'Also encrypted' : 'Only in Hizou');
 const SHORTEST = 10;
 
 const Secret = ({ label, value, set, auto }: { label: string; value: string; set: (v: string) => void; auto?: boolean }) => (
@@ -25,7 +25,7 @@ export function Keep({ folder: f, free, left, busy, choose, take, onClose }: { f
   const ways: Array<[string, string]> = [
     ['Leave them as they are', 'Hizou only shows them.'],
     ['Add an encrypted copy', `Your files stay where they are, and Hizou keeps an encrypted copy of each. That takes about ${bytes(f.bytes)} more.`],
-    ['Keep them only in Hizou', "Encrypted, with the originals removed. Other apps and the gallery can't see them any more."],
+    ['Keep them only in Hizou', "Encrypted, with the originals removed. After that, other apps and the gallery can't open them."],
   ];
   const back = to === 0 && f.sealed > 0, stuck = to === 1 && gone > 0;
   const note = stuck ? `${many(gone, 'original')} ${gone === 1 ? 'is' : 'are'} gone already. Choose “${ways[0][0]}” first to put everything back.`
@@ -47,9 +47,9 @@ export function Keep({ folder: f, free, left, busy, choose, take, onClose }: { f
 /** Choosing a password, the recovery key, and the key typed back. `gate`: only for the gates, with nothing encrypted. */
 export function Keys({ gate, has, pc, done, cancel }: { gate?: boolean; /** There's a password already. */ has: boolean; /** Could there be a library on a PC that's to be opened first? */ pc: boolean; done: () => void; cancel: () => void }) {
   const [one, setOne] = useState(''), [two, setTwo] = useState(''), [key, setKey] = useState(''), [typed, setTyped] = useState(''), [kept, setKept] = useState(false), [busy, setBusy] = useState(false), [wrong, setWrong] = useState('');
-  const made = !has && !gate, short = gate ? 6 : SHORTEST;
+  const short = gate ? 6 : SHORTEST;
   // Nothing is encrypted until the key was typed back. Whoever goes away before that has no password either.
-  const leave = () => { if (busy) return; if (key && made) invoke('phone_password', { old: one, new: '' }).finally(cancel); else if (key && gate) done(); else cancel(); };
+  const leave = () => { if (busy) return; if (key && gate) return done(); invoke('vault_cancel').catch(() => {}); cancel(); };
   useBack(kept && !gate ? () => setKept(false) : leave);
   const run = async (work: () => Promise<void>) => { setBusy(true); setWrong(''); try { await work(); } catch (e) { setWrong(String(e)); } setBusy(false); };
   const begin = (e: React.FormEvent) => {
@@ -58,9 +58,8 @@ export function Keys({ gate, has, pc, done, cancel }: { gate?: boolean; /** Ther
     if (!has && one.length < short) return setWrong(`Use at least ${short} characters.`);
     if (!has && one !== two) return setWrong("The two aren't the same.");
     run(async () => {
-      const first = has ? null : await invoke<string | null>('phone_password', { old: '', new: one });
-      if (gate) return setKey(first ?? '');
-      try { setKey(await invoke<string>('vault_begin', { password: one })); } catch (e) { if (made) await invoke('phone_password', { old: one, new: '' }).catch(() => {}); throw e; }
+      // For the encryption, the password is only set together with the key, once that was typed back.
+      setKey((gate ? await invoke<string | null>('phone_password', { old: '', new: one }) : await invoke<string>('vault_begin', { password: one })) ?? '');
     });
   };
   if (!key) return (
@@ -93,6 +92,7 @@ export function Change({ sealed, done, cancel }: { sealed: boolean; done: (said:
   return (
     <div className="ph-setup"><form className="ph-setup-in" onSubmit={(e) => { e.preventDefault(); if (busy || !old || !one) return; if (one !== two) return setWrong("The two new ones aren't the same."); set(one, 'The new password works from now on. Your recovery key is still the same.'); }}>
       <IconButton icon="back" label="Back" onClick={cancel} disabled={busy} /><i className="ph-sign" lang="ja">鍵</i><h1>Change the password</h1>
+      <p>Did somebody copy your encrypted files together with the old password? A new one doesn't help against that.</p>
       <Secret auto label="Password now, or your recovery key" value={old} set={setOld} /><Secret label="New password" value={one} set={setOne} /><Secret label="The new one again" value={two} set={setTwo} />
       <Button variant="primary" type="submit" disabled={busy || !old || !one || !two}>{busy ? 'One moment…' : 'Change it'}</Button>
       {!sealed && <Button disabled={busy || !old} onClick={() => set('', 'The gates open without a password now.')}>Take the password off</Button>}<p role="alert" className="hz-wrong">{wrong}</p></form></div>
@@ -110,17 +110,17 @@ export function Where({ start, choose, cancel }: { start: Start; choose: (place:
 }
 
 /** The one step that takes something away, so it asks for the password. */
-export function Remove({ folders, bin, onClose }: { folders: OwnFolder[]; /** Does this Android have one? */ bin: boolean; onClose: () => void }) {
+export function Remove({ folders, vault, bin, onClose }: { folders: OwnFolder[]; /** Where the encrypted files are. */ vault: string; /** Does this Android have one? */ bin: boolean; onClose: () => void }) {
   const [password, setPassword] = useState(''), [good, setGood] = useState(!bin), [busy, setBusy] = useState(false), [wrong, setWrong] = useState('');
   const n = folders.reduce((a, f) => a + f.originals, 0);
   return (
-    <Sheet title={`Remove ${many(n, 'original')}?`} tall onClose={onClose}>{(close) => <form className="ph-ask" onSubmit={(e) => { e.preventDefault(); if (!password || busy) return; setBusy(true); setWrong(''); invoke('vault_remove_originals', { password, forGood: good }).then(close, (x) => { setWrong(String(x)); setBusy(false); }); }}>
+    <Sheet title={`Remove ${many(n, 'original')}?`} tall onClose={onClose}>{(close) => <form className="ph-ask" onSubmit={(e) => { e.preventDefault(); if (!password || busy) return; setBusy(true); setWrong(''); invoke('vault_remove_originals', { password, forGood: good, roots: folders.map((f) => f.id) }).then(close, (x) => { setWrong(String(x)); setBusy(false); }); }}>
       <p>In {folders.map((f) => last(f.path)).join(', ')}. Hizou compares each file with its encrypted copy once more, and only removes it if the two are exactly the same. After that, only Hizou can open them.</p>
       <div className="ph-ways" role="radiogroup" aria-label="Where they go">
         {bin && <button type="button" role="radio" aria-checked={!good} className={cx(!good && 'on')} onClick={() => setGood(false)}><span><b>Into Android's bin</b>They can still be opened there for 30 days, also by others who have your phone.</span><i /></button>}
         <button type="button" role="radio" aria-checked={good} className={cx(good && 'on')} onClick={() => setGood(true)}><span><b>Delete them for good</b>Makes room at once. This can't be undone.</span><i /></button></div>
       <p><b>Do you use Google Photos, OneDrive or Samsung Cloud?</b> They may have their own copies, which Hizou can't see. Removing a photo here can also remove it there.</p>
-      <p><b>The encrypted copy is the only one after this.</b> If the phone breaks or gets lost, it's gone too. Copy the folder “Hizou Phone Vault” to your PC now and then.</p>
+      <p><b>The encrypted copy is the only one after this.</b> If the phone breaks or gets lost, it's gone too. Copy the folder “{last(vault)}” to your PC now and then.</p>
       <Secret label="Your password" value={password} set={(v) => { setPassword(v); setWrong(''); }} />{wrong && <p role="alert" className="hz-wrong">{wrong}</p>}
       <Button variant="danger" type="submit" disabled={busy || !password}>{good ? 'Delete the originals' : 'Move them to the bin'}</Button><Button onClick={close}>Keep them</Button></form>}</Sheet>
   );
@@ -146,7 +146,7 @@ export function Looking({ s, from, busy, run, say, reload }: { s: VaultStatus; f
         <Button disabled={busy} onClick={() => invoke<number>('vault_deleted', { back: true }).then((n) => { say(`${many(n, 'file')} back in your library.`); reload(); }, say)}>Put them back</Button></>}
       {!from && inside + old === 0 && <Button disabled={busy} onClick={() => setOff(true)}>Turn off encryption</Button>}
       {off && <Sheet title="Turn off encryption?" onClose={() => setOff(false)}>{(close) => <form className="ph-ask" onSubmit={(e) => { e.preventDefault(); invoke('vault_off', { password }).then(close, (x) => setWrong(String(x))); }}>
-        <p>The library and its covers become ordinary files again. Your password stays on the gates.</p><Secret auto label="Your password" value={password} set={setPassword} />{wrong && <p role="alert" className="hz-wrong">{wrong}</p>}
+        <p>The library and its covers become ordinary files again. The gates stay locked, with what you type here.</p><Secret auto label="Your password" value={password} set={setPassword} />{wrong && <p role="alert" className="hz-wrong">{wrong}</p>}
         <Button variant="danger" type="submit" disabled={!password}>Turn it off</Button><Button onClick={close}>Keep it on</Button></form>}</Sheet>}</section>
   );
 }

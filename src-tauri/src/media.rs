@@ -19,6 +19,12 @@ use std::time::{Duration, Instant};
 /// are open at once get twice this.
 const LARGEST: u64 = if cfg!(mobile) { 1 << 28 } else { 1 << 30 };
 
+/// A picture's file. Anything can call itself a picture, so one that would fill the memory isn't read.
+pub fn whole(path: &Path) -> Option<Vec<u8>> {
+    std::fs::metadata(path).ok().filter(|m| m.len() <= LARGEST)?;
+    std::fs::read(path).ok()
+}
+
 /// On the phone, Android opens what can't be opened here: HEIC, and photos with 200 million pixels.
 #[cfg(mobile)]
 pub use crate::phone::own::picture as by_android;
@@ -483,7 +489,7 @@ fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) -
         if has & HAS_COVER == 0 {
             let made = shrink(&j.path, &cover).is_ok()
                 || ffmpeg.and_then(|f| frame(f, &j.path, 0.0, COVER_WIDTH)).is_some_and(|f| save_jpg(&f.to_rgb8(), &cover).is_ok())
-                || std::fs::read(&j.path).ok().and_then(|b| by_android(&b, FOR_COVERS)).is_some_and(|(jpg, w, h)| {
+                || whole(&j.path).and_then(|b| by_android(&b, FOR_COVERS)).is_some_and(|(jpg, w, h)| {
                     size = (w as i64, h as i64);
                     load_small(&jpg).and_then(|p| save_jpg(&shrunk(p), &cover)).is_ok()
                 });

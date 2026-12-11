@@ -130,8 +130,8 @@ const COST: [u32; 3] = [64, 1, 1];
 const DAMAGED: &str = "This vault's key file is damaged.";
 
 fn stretch(secret: &[u8], salt: &[u8], cost: [u32; 3]) -> Res<Zeroizing<[u8; 32]>> {
-    // A file can claim any cost. More than this would only serve to stop the PC.
-    if cost[0] > 1024 * 1024 || cost[1] > 16 || cost[2] > 4 {
+    // A file can claim any cost. More than this would only serve to stop the PC, or the phone.
+    if cost[0] > if cfg!(mobile) { 512 * 1024 } else { 1024 * 1024 } || cost[1] > 16 || cost[2] > 4 {
         return Err(DAMAGED.into());
     }
     let p = Params::new(cost[0], cost[1], cost[2], Some(32)).map_err(|_| DAMAGED)?;
@@ -258,6 +258,35 @@ impl KeyFile {
         Ok(file)
     }
 
+    /// Is this the password, and not the recovery key?
+    #[cfg(any(mobile, test))]
+    pub fn is_password(&self, secret: &str) -> bool {
+        let vault = unhex(&self.vault).and_then(|v| v.try_into().ok());
+        vault.is_some_and(|v| self.password.open(PASSWORD, &v, secret).is_ok_and(|m| m.is_some()))
+    }
+
+    /// One that was damaged or changed, put right with what every encrypted file carries: the part for
+    /// the recovery key. `secret` opened it.
+    #[cfg(any(mobile, test))]
+    pub fn rebuilt(&self, from: &Path, secret: &str) -> Res<(KeyFile, Keys)> {
+        let keys = self.unlock(secret)?.ok_or(DAMAGED)?;
+        let mut sealed = Vec::new();
+        find_sealed(from, &mut sealed);
+        let recovery = sealed.iter().find_map(|p| {
+            Sealed::open(&keys, p).ok()?; // proves the whole front of the file
+            let f = front(&mut File::open(p).ok()?).ok()?;
+            Some(Wrap::from_bytes(&f.bytes[52..140]))
+        });
+        let recovery = recovery.ok_or(DAMAGED)?;
+        let mut file = KeyFile { format: FORMAT, vault: hex(&keys.vault), recovery: recovery.clone(), turn: self.turn.min(1 << 40) + 1, ..self.clone() };
+        if !file.is_password(secret) {
+            file.password = Wrap::new(PASSWORD, &keys.vault, secret, &keys.master)?;
+        }
+        let keys = Keys { recovery, ..keys };
+        file.proof = hex(ring::hmac::sign(&Self::signer(&keys), &file.signed()?).as_ref());
+        Ok((file, keys))
+    }
+
     /// This one was damaged or changed, and `good` is another copy that wasn't. `secret` opens this one.
     pub fn mended(&self, good: &KeyFile, keys: &Keys, secret: &str) -> Res<KeyFile> {
         let mut file = KeyFile { turn: self.turn.max(good.turn) + 1, ..good.clone() };
@@ -270,7 +299,9 @@ impl KeyFile {
     }
 
     pub fn read(path: &Path) -> Res<KeyFile> {
-        let b = std::fs::read(path).map_err(|e| io_err("Couldn't read", path, e))?;
+        // (A real one is under a kilobyte.)
+        let mut b = Vec::new();
+        File::open(path).and_then(|f| f.take(64 * 1024).read_to_end(&mut b)).map_err(|e| io_err("Couldn't read", path, e))?;
         let k: KeyFile = serde_json::from_slice(&b).map_err(|_| format!("{} is damaged.", path.display()))?;
         if k.format > FORMAT {
             return Err(NEWER.into());

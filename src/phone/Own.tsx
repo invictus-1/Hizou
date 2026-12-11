@@ -5,7 +5,7 @@ import { Button, cx, Icon, IconButton } from '../ui';
 import { useBack } from './back';
 import { last, useFolders, type Start } from './Setup';
 
-export type OwnFolder = { id: number; path: string; there: boolean; guard: number; files: number; bytes: number; sealed: number; originals: number };
+export type OwnFolder = { id: number; path: string; there: boolean; guard: number; files: number; bytes: number; sealed: number; originals: number; /** Encrypted files that aren't in their folder any more, with no original either. */ lost: number };
 export type Own = { folders: OwnFolder[]; usual: string[] };
 export const getOwn = () => invoke<Own>('phone_own');
 const SAYS: Record<string, string> = { DCIM: 'What the camera takes', Pictures: 'Screenshots and saved pictures', Movies: 'Saved videos', Download: 'What you downloaded' };

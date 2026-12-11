@@ -27,6 +27,7 @@ export function Settings({ lib, job, vault, start, reload, from, away, patience,
   const remove = (f: OwnFolder) => invoke('phone_remove', { id: f.id }).then(() => { say(`${last(f.path)} is out of Hizou. Its files are still on your phone, and its favorites and tags come back if you add it again.`); reload(); }, say);
   const run = (cmd: string, args: object = {}) => { invoke(cmd, args as any).catch(say); };
   const now = s?.dirs.find((d) => d.now), folders = own?.folders ?? [], going = vault ?? s?.running ?? null, busy = !!going;
+  const gone = s?.dirs.every((d) => d.here) ? folders.reduce((n, f) => n + f.lost, 0) : 0;
   const guarded = folders.filter((f) => f.guard > 0 && f.there), left = guarded.reduce((n, f) => n + f.files - f.sealed, 0), extra = guarded.filter((f) => f.guard === 2 && f.originals > 0);
   /** Everything that's needed first, then the folder is kept that way from here on. */
   const keep = async (p: { id: number; guard: number }, place?: string) => {
@@ -68,6 +69,7 @@ export function Settings({ lib, job, vault, start, reload, from, away, patience,
         <section><h2>Folders on this phone</h2>
           {own?.folders.length ? <><p>Tap one to choose how it's kept.</p><div className="ph-own">{own.folders.map((f) => <button key={f.id} type="button" onClick={() => setAsked(f)}><Icon name={f.guard ? 'lock' : 'folder'} /><span><b>{last(f.path)}</b>{f.there || (f.sealed > 0 && f.sealed === f.files) ? `${many(f.files, 'file')}, ${bytes(f.bytes)}` : "Can't be reached. Is the SD card in?"}</span><em>{kept(f)}</em><Icon name="next" size={16} /></button>)}</div></>
             : <p>Hizou can also show the photos and videos that are on this phone. They stay where they are.</p>}
+          {gone > 0 && <p className="hz-wrong" role="alert">{many(gone, 'encrypted file')} {gone === 1 ? "isn't" : "aren't"} in {now ? last(now.path) : 'their folder'} any more. Did another app tidy up? Look in its bin or in your own copy of that folder, and put {gone === 1 ? 'it' : 'them'} back.</p>}
           {going ? <Progress job={going} /> : job ? <p role="status">{job}</p> : <>
             {left > 0 && now && <><p>{many(left, 'file')} in these folders {left === 1 ? "isn't" : "aren't"} encrypted yet.</p><Button variant="primary" icon="lock" onClick={() => run('vault_encrypt')}>Encrypt {left === 1 ? 'it' : 'them'}</Button></>}
             {extra.length > 0 && <><p>{many(extra.reduce((n, f) => n + f.originals, 0), 'original')} of encrypted files {extra.reduce((n, f) => n + f.originals, 0) === 1 ? 'is' : 'are'} still in {extra.map((f) => last(f.path)).join(', ')}.</p><Button variant="danger" icon="trash" onClick={() => setRemoving(true)}>Remove the originals…</Button></>}</>}
@@ -84,6 +86,6 @@ export function Settings({ lib, job, vault, start, reload, from, away, patience,
         <section><h2>Internet</h2><p>Hizou on the phone doesn't have Android's permission for the internet. It can't send or fetch anything, not even by mistake.</p></section>
       </div>
       {asked && <Keep folder={folders.find((f) => f.id === asked.id) ?? asked} free={now ? now.free : Math.max(...start.places.map((p) => p.free ?? Infinity))} busy={busy || !!job} choose={(guard) => keep({ id: asked.id, guard })} left={start.left && !now ? () => bring('left') : null} take={() => remove(asked)} onClose={() => setAsked(null)} />}
-      {removing && <Remove folders={extra} bin={start.bin} onClose={() => setRemoving(false)} />}</div>
+      {removing && <Remove folders={extra} vault={now?.path ?? 'Hizou Phone Vault'} bin={start.bin} onClose={() => setRemoving(false)} />}</div>
   );
 }
