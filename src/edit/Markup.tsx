@@ -1,6 +1,7 @@
-// From Gazou (src/Markup.tsx), the suite's picture viewer. Keep the two alike.
+// From Gazou (src/Markup.tsx), the suite's picture viewer. Keep the two alike. Hizou adds the brush
+// eraser, the ring that shows its size, and its own tool bar (MarkupBar).
 import React, { useEffect, useRef, useState } from 'react';
-import { box, COLORS, ImageRect, Mark, markSize, Paint, paints, Pt, textOutline, TEXT_FONT, Tool } from './marks';
+import { box, COLORS, ImageRect, Mark, markSize, Paint, paints, Pt, smooth, textOutline, TEXT_FONT, Tool } from './marks';
 import { cx, IconButton, IconName } from '../ui';
 
 let nextId = Date.now();
@@ -18,6 +19,8 @@ export function MarksLayer(p: {
   const ref = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<Mark | null>(null);
   const [typing, setTyping] = useState<{ at: Pt; text: string } | null>(null);
+  /** Where the brush eraser is, to show its size. */
+  const [ring, setRing] = useState<Pt | null>(null);
   const drawing = useRef(false);
   const erasing = useRef(false);
   const t = p.toScreen;
@@ -41,6 +44,7 @@ export function MarksLayer(p: {
 
   const eraseAt = (e: React.PointerEvent) => {
     for (const el of document.elementsFromPoint(e.clientX, e.clientY)) {
+      if (el.hasAttribute?.('data-rub')) return;
       const id = (el as HTMLElement).dataset?.mark ?? el.getAttribute?.('data-mark');
       if (id) { p.onRemove(Number(id)); return; }
     }
@@ -61,11 +65,13 @@ export function MarksLayer(p: {
     drawing.current = true;
     const size = markSize(p.tool, p.step, p.imgW, p.imgH);
     const id = nextId++;
-    if (p.tool === 'pen' || p.tool === 'highlight') setDraft({ id, kind: p.tool, color: p.color, size, pts: [at] });
+    if (p.tool === 'rub') setDraft({ id, kind: 'rub', size, pts: [at] });
+    else if (p.tool === 'pen' || p.tool === 'highlight') setDraft({ id, kind: p.tool, color: p.color, size, pts: [at] });
     else if (p.tool === 'blur') setDraft({ id, kind: 'blur', size, a: at, b: at });
     else setDraft({ id, kind: p.tool, color: p.color, size, a: at, b: at });
   }
   function move(e: React.PointerEvent) {
+    if (p.tool === 'rub' && e.pointerType === 'mouse') setRing(toImage(e));
     if (erasing.current) { eraseAt(e); return; }
     if (!drawing.current || !draft) return;
     let at = toImage(e);
@@ -92,19 +98,26 @@ export function MarksLayer(p: {
 
   const all = draft ? [...p.marks, draft] : p.marks;
   const matrix = `matrix(${t.a} ${t.b} ${t.c} ${t.d} ${t.e} ${t.f})`;
-  const cursor = p.tool === 'text' ? 'text' : p.tool === 'erase' ? 'cell' : p.tool ? 'crosshair' : undefined;
+  const cursor = p.tool === 'text' ? 'text' : p.tool === 'erase' ? 'cell' : p.tool === 'rub' ? 'none' : p.tool ? 'crosshair' : undefined;
   const typingAt = typing && t.transformPoint(new DOMPoint(typing.at[0], typing.at[1]));
   const textPx = markSize('text', p.step, p.imgW, p.imgH) * k;
 
   return (
     <div ref={ref} className={'hz-marks' + (p.tool ? ' is-drawing' : '') + (p.tool === 'erase' ? ' is-erasing' : '')} style={{ cursor }}
-      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => setRing(null)}
       onMouseDown={(e) => { if (p.tool === 'text' && !(e.target instanceof HTMLInputElement)) e.preventDefault(); }}>
       <svg className="hz-marks-svg" width="100%" height="100%">
         <defs>
           <clipPath id="hz-marks-clip" clipPathUnits="userSpaceOnUse">
             <rect x={p.img.left} y={p.img.top} width={p.img.width} height={p.img.height} />
           </clipPath>
+          {all.some((m) => m.kind === 'rub') && (
+            <pattern id="hz-photo" patternUnits="userSpaceOnUse" x={0} y={0} width={p.imgW} height={p.imgH}>
+              {/* The colours go on the photo here, not on each stroke: a filter on a perfectly straight
+                  stroke has no area to work in, and the stroke would vanish. */}
+              <image href={p.src} x={0} y={0} width={p.imgW} height={p.imgH} preserveAspectRatio="none" style={p.tint ? { filter: p.tint } : undefined} />
+            </pattern>
+          )}
           {all.filter((m) => m.kind === 'blur').map((m) => {
             const r = box((m as { a: Pt }).a, (m as { b: Pt }).b);
             return (
@@ -120,6 +133,12 @@ export function MarksLayer(p: {
         <g clipPath="url(#hz-marks-clip)">
           <g transform={matrix}>
             {all.map((m) => <MarkView key={m.id} m={m} src={p.src} w={p.imgW} h={p.imgH} tint={p.tint} />)}
+            {p.tool === 'rub' && ring && (
+              <g pointerEvents="none">
+                <circle cx={ring[0]} cy={ring[1]} r={markSize('rub', p.step, p.imgW, p.imgH) / 2} fill="none" stroke="rgba(0,0,0,.6)" strokeWidth={3 / k} />
+                <circle cx={ring[0]} cy={ring[1]} r={markSize('rub', p.step, p.imgW, p.imgH) / 2} fill="none" stroke="#fff" strokeWidth={1.5 / k} />
+              </g>
+            )}
           </g>
         </g>
       </svg>
@@ -160,6 +179,11 @@ function PaintView({ p, id }: { p: Paint; id: number }) {
 }
 
 function MarkView({ m, src, w, h, tint }: { m: Mark; src: string; w: number; h: number; tint?: string }) {
+  // The photo itself, painted back along the stroke. Not a mark you can tap away with the other eraser,
+  // and what it rubbed out can't be tapped through it either.
+  if (m.kind === 'rub') {
+    return <path d={smooth(m.pts)} fill="none" stroke="url(#hz-photo)" strokeWidth={m.size} strokeLinecap="round" strokeLinejoin="round" data-rub />;
+  }
   if (m.kind === 'blur') {
     const r = box(m.a, m.b);
     return (
@@ -186,31 +210,48 @@ const TOOLS: Array<{ tool: Tool; icon: IconName; label: string }> = [
   { tool: 'ellipse', icon: 'circle', label: 'Ellipse (Shift: circle)' },
   { tool: 'text', icon: 'text', label: 'Text' },
   { tool: 'blur', icon: 'blur', label: 'Blur, to hide names, faces or numbers' },
-  { tool: 'erase', icon: 'eraser', label: 'Eraser: tap a mark to remove it' },
+];
+const ERASERS: Array<{ tool: Tool; label: string; hint: string }> = [
+  { tool: 'rub', label: 'Brush', hint: 'Rub out parts of the drawing. The photo underneath stays.' },
+  { tool: 'erase', label: 'Whole mark', hint: 'Tap a line, shape, text or blur to take it away.' },
 ];
 
-/** The markup tools: which one, its colour and size. */
-export function MarkupBar(p: { tool: Tool | null; onTool: (t: Tool) => void; color: string; onColor: (c: string) => void; step: 0 | 1 | 2; onStep: (s: 0 | 1 | 2) => void }) {
+/** The markup tools: which one, its colour and size. The eraser has two ways of working. */
+export function MarkupBar(p: { tool: Tool | null; onTool: (t: Tool) => void; eraser: Tool; color: string; onColor: (c: string) => void; step: 0 | 1 | 2; onStep: (s: 0 | 1 | 2) => void }) {
+  const erasing = p.tool === 'rub' || p.tool === 'erase';
   return (
     <div className="hz-markbar">
       <div className="hz-ed-row" role="toolbar" aria-label="Markup">
         {TOOLS.map((t) => <IconButton key={t.tool} icon={t.icon} label={t.label} active={p.tool === t.tool} onClick={() => p.onTool(t.tool)} />)}
+        <IconButton icon="eraser" label="Eraser" active={erasing} onClick={() => p.onTool(p.eraser)} />
       </div>
-      <div className="hz-ed-row">
-        <div className="hz-swatches" role="radiogroup" aria-label="Colour">
-          {COLORS.map((c) => (
-            <button key={c} type="button" role="radio" aria-checked={p.color === c} aria-label={c} className="hz-swatch" style={{ background: c }} onClick={() => p.onColor(c)} />
-          ))}
+      {erasing ? (
+        <div className="hz-ed-row hz-eraser">
+          <div className="hz-ed-chips" role="radiogroup" aria-label="Eraser">
+            {ERASERS.map((e) => (
+              <button key={e.tool} type="button" role="radio" aria-checked={p.tool === e.tool} className={cx('hz-ratio', p.tool === e.tool && 'on')} onClick={() => p.onTool(e.tool)}>{e.label}</button>
+            ))}
+          </div>
+          <p className="hz-ed-hint">{ERASERS.find((e) => e.tool === p.tool)?.hint}</p>
         </div>
+      ) : (
+        <div className="hz-ed-row">
+          <div className="hz-swatches" role="radiogroup" aria-label="Colour">
+            {COLORS.map((c) => (
+              <button key={c} type="button" role="radio" aria-checked={p.color === c} aria-label={c} className="hz-swatch" style={{ background: c }} onClick={() => p.onColor(c)} />
+            ))}
+          </div>
+        </div>
+      )}
+      {p.tool !== 'erase' && (
         <div className="hz-sizes" role="radiogroup" aria-label="Size">
           {([0, 1, 2] as const).map((s) => (
-            <button key={s} type="button" role="radio" aria-checked={p.step === s} aria-label={['Small', 'Medium', 'Large'][s]} className={cx('hz-size-dot')} onClick={() => p.onStep(s)}>
+            <button key={s} type="button" role="radio" aria-checked={p.step === s} aria-label={['Small', 'Medium', 'Large'][s]} className="hz-size-dot" onClick={() => p.onStep(s)}>
               <span style={{ width: 4 + s * 4, height: 4 + s * 4 }} />
             </button>
           ))}
         </div>
-      </div>
+      )}
     </div>
   );
 }
-

@@ -88,3 +88,8 @@
 .hz-editor.phone .hz-slider input { height: 34px; }
 .hz-editor.phone .hz-slider input::-webkit-slider-thumb { width: 26px; height: 26px; margin-top: -11px; }
 @media (prefers-reduced-motion: reduce) { .hz-editor, .hz-editor-panel, .hz-editor-wait { animation: none; } }
+.hz-eraser { flex-direction: column; align-items: flex-start; gap: 8px; }
+.hz-ed-hint { margin: 0; font-size: 12px; color: var(--ink-muted); }
+.hz-editor.phone .hz-ed-hint { font-size: 13px; }
+.hz-marks [data-rub] { pointer-events: none; }
+.hz-marks.is-erasing [data-rub] { pointer-events: visibleStroke; }

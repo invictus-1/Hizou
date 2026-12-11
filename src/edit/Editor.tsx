@@ -46,6 +46,9 @@ export function Editor({ row, phone, onClose, onSaved, say }: { row: Row; phone?
   const [tab, setTab] = useState<Tab>('crop');
   const [ratio, setRatio] = useState<Ratio>('free');
   const [tool, setTool] = useState<Tool>('pen');
+  /** The eraser's way of working, kept for when it's picked again. */
+  const [eraser, setEraser] = useState<Tool>('rub');
+  const pickTool = (t: Tool) => { setTool(t); if (t === 'rub' || t === 'erase') setEraser(t); };
   const [color, setColor] = useState('#ff3b30');
   const [step, setStep] = useState<0 | 1 | 2>(1);
   const [saving, setSaving] = useState(false);
@@ -245,7 +248,7 @@ export function Editor({ row, phone, onClose, onSaved, say }: { row: Row; phone?
             )}
             {tab === 'markup' && (
               <>
-                <MarkupBar tool={tool} onTool={setTool} color={color} onColor={setColor} step={step} onStep={setStep} />
+                <MarkupBar tool={tool} onTool={pickTool} eraser={eraser} color={color} onColor={setColor} step={step} onStep={setStep} />
                 <Button variant="ghost" icon="trash" disabled={!edits.marks.length} onClick={() => apply((e) => ({ ...e, marks: [] }))}>Remove all drawing</Button>
               </>
             )}

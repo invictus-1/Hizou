@@ -1,4 +1,5 @@
-// From Gazou (src/marks.ts), the suite's picture viewer. Keep the two alike.
+// From Gazou (src/marks.ts), the suite's picture viewer. Keep the two alike. Hizou adds the brush
+// eraser ('rub'): it paints the photo itself back over everything drawn before it.
 // Markup: drawing over the image. Marks are kept in the coordinates of the original image
 // (its natural pixels, already turned upright by the browser), so rotating, flipping and cropping
 // afterwards carry them along. The screen (SVG) and the saved file (canvas) draw them from the
@@ -8,9 +9,10 @@ import type { Edits } from './edit';
 export type Pt = [number, number];
 /** Where the picture is on the screen, in the editor's own pixels. */
 export type ImageRect = { left: number; top: number; width: number; height: number };
-export type Tool = 'pen' | 'highlight' | 'arrow' | 'rect' | 'ellipse' | 'text' | 'blur' | 'erase';
+export type Tool = 'pen' | 'highlight' | 'arrow' | 'rect' | 'ellipse' | 'text' | 'blur' | 'erase' | 'rub';
 export type Mark =
   | { id: number; kind: 'pen' | 'highlight'; color: string; size: number; pts: Pt[] }
+  | { id: number; kind: 'rub'; size: number; pts: Pt[] }
   | { id: number; kind: 'arrow' | 'rect' | 'ellipse'; color: string; size: number; a: Pt; b: Pt }
   | { id: number; kind: 'blur'; size: number; a: Pt; b: Pt }
   | { id: number; kind: 'text'; color: string; size: number; at: Pt; text: string };
@@ -24,6 +26,7 @@ export function markSize(tool: Tool, step: 0 | 1 | 2, imgW: number, imgH: number
   const k = [0.5, 1, 2][step];
   if (tool === 'text') return Math.round(u * [5, 8, 13][step]);
   if (tool === 'highlight') return u * 4 * k;
+  if (tool === 'rub') return u * [4, 8, 16][step];
   if (tool === 'blur') return u * 3 * (step + 1);
   return u * k;
 }
@@ -61,7 +64,7 @@ function arrowParts(a: Pt, b: Pt, size: number) {
 }
 
 /** Pen strokes: a smooth curve through the midpoints of the recorded points. */
-function smooth(pts: Pt[]) {
+export function smooth(pts: Pt[]) {
   if (pts.length === 1) return `M${f(pts[0][0])} ${f(pts[0][1])}l0.01 0`;
   let d = `M${f(pts[0][0])} ${f(pts[0][1])}`;
   for (let i = 1; i < pts.length - 1; i++) {
@@ -126,9 +129,35 @@ export function resize(c: HTMLCanvasElement, w: number, h: number, from = { x: 0
 export function drawMarks(canvas: HTMLCanvasElement, marks: Mark[], m: DOMMatrix) {
   const g = canvas.getContext('2d')!;
   const scale = Math.hypot(m.a, m.b);
+  // What the brush eraser brings back: the photo as it was before anything was drawn.
+  let photo: HTMLCanvasElement | null = null;
+  if (marks.some((k) => k.kind === 'rub')) {
+    photo = document.createElement('canvas');
+    photo.width = canvas.width; photo.height = canvas.height;
+    photo.getContext('2d')!.drawImage(canvas, 0, 0);
+  }
   for (const mk of marks) {
     g.save();
-    if (mk.kind === 'blur') {
+    if (mk.kind === 'rub') {
+      // Only around the stroke, so a big photo doesn't need another whole copy for each one.
+      const pad = (mk.size * scale) / 2 + 2;
+      const at = mk.pts.map(([x, y]) => m.transformPoint(new DOMPoint(x, y)));
+      const x = Math.max(0, Math.floor(Math.min(...at.map((p) => p.x)) - pad)), y = Math.max(0, Math.floor(Math.min(...at.map((p) => p.y)) - pad));
+      const w = Math.min(canvas.width, Math.ceil(Math.max(...at.map((p) => p.x)) + pad)) - x, h = Math.min(canvas.height, Math.ceil(Math.max(...at.map((p) => p.y)) + pad)) - y;
+      if (w > 0 && h > 0 && photo) {
+        const piece = document.createElement('canvas');
+        piece.width = w; piece.height = h;
+        const q = piece.getContext('2d')!;
+        q.setTransform(new DOMMatrix().translate(-x, -y).multiply(m));
+        q.lineCap = 'round'; q.lineJoin = 'round'; q.strokeStyle = '#fff'; q.lineWidth = mk.size;
+        q.stroke(new Path2D(smooth(mk.pts)));
+        q.setTransform(1, 0, 0, 1, 0, 0);
+        q.globalCompositeOperation = 'source-in';
+        q.drawImage(photo, x, y, w, h, 0, 0, w, h);
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.drawImage(piece, x, y);
+      }
+    } else if (mk.kind === 'blur') {
       // Shrunk until each block is one pixel, then enlarged: the detail is gone from the file, not
       // just smeared (a plain blur can be partly undone).
       const r = box(mk.a, mk.b);

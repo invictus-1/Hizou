@@ -7,6 +7,13 @@ if sys.argv[1] == '--size':
         print(f'{im.width}x{im.height}')
     sys.exit()
 
+if sys.argv[1] == '--pixel':
+    # The colour at a place given as fractions of the width and height.
+    with Image.open(sys.argv[2]) as im:
+        im = im.convert('RGB')
+        print(*im.getpixel((int(float(sys.argv[3]) * im.width), int(float(sys.argv[4]) * im.height))))
+    sys.exit()
+
 to = sys.argv[1]
 
 

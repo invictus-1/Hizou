@@ -95,6 +95,43 @@ try {
   check('a BMP is saved as a JPEG', existsSync(resolve(pics, 'old.jpg')) && !existsSync(resolve(pics, 'old.bmp')), readdirSync(pics).join(', '));
   await h.key('Escape', 'Escape', 27); await sleep(500);
 
+  const red = (c) => c[0] > 180 && c[1] < 110 && c[2] < 110, sky = (c) => Math.abs(c[0] - 210) < 30 && Math.abs(c[1] - 130) < 30 && Math.abs(c[2] - 100) < 30;
+  // The brush eraser rubs out part of a stroke and leaves the photo; the other one takes a whole mark.
+  await open(names.find((n) => n.startsWith('old')));
+  await h.key('e', 'KeyE', 69); await editorReady();
+  // A little light first: the brush must still show the photo with its colours changed.
+  await button('Light and colour', '.hz-editor'); await sleep(200);
+  await h.run(`const i=document.querySelector('.hz-slider input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'10'); i.dispatchEvent(new Event('input',{bubbles:true}))`);
+  await button('Draw', '.hz-editor'); await button('Large', '.hz-editor');
+  const q = JSON.parse(await h.run(`const b=document.querySelector('.hz-editor-pic').getBoundingClientRect(); return JSON.stringify([b.x,b.y,b.width,b.height])`));
+  const at = (fx, fy) => [q[0] + q[2] * fx, q[1] + q[3] * fy];
+  const stroke = async (a, b) => { await mouse('mousePressed', a); for (let k = 1; k <= 10; k++) await mouse('mouseMoved', [a[0] + (b[0] - a[0]) * k / 10, a[1] + (b[1] - a[1]) * k / 10]); await mouse('mouseReleased', b, 0); await sleep(150); };
+  await stroke(at(0.1, 0.4), at(0.9, 0.4));
+  await stroke(at(0.1, 0.2), at(0.9, 0.2));
+  await button('Eraser', '.hz-editor');
+  check('the eraser starts as a brush', (await h.run(`return document.querySelector('.hz-eraser [aria-checked=true]')?.textContent`)) === 'Brush');
+  await button('Medium', '.hz-editor');
+  await stroke(at(0.4, 0.3), at(0.4, 0.5));
+  check('the brush leaves a rubbed-out stroke', (await h.run(`return document.querySelectorAll('.hz-marks-svg [data-rub]').length`)) === 1);
+  await mouse('mouseMoved', at(0.9, 0.9)); await sleep(200);
+  await h.shot(work + '/7-rub.png');
+  const win = JSON.parse(await h.run(`return JSON.stringify([innerWidth, innerHeight])`));
+  const onScreen = (pt) => execFileSync('python', ['-I', resolve(import.meta.dirname, 'edit-pics.py'), '--pixel', work + '/7-rub.png', pt[0] / win[0], pt[1] / win[1]]).toString().trim().split(' ').map(Number);
+  check('on screen, the rubbed spot shows the photo', !red(onScreen(at(0.4, 0.4))), String(onScreen(at(0.4, 0.4))));
+  check('on screen, the rest of the stroke stays', red(onScreen(at(0.25, 0.4))), String(onScreen(at(0.25, 0.4))));
+  await button('Whole mark', '.hz-editor');
+  await mouse('mouseMoved', at(0.55, 0.2)); await press(at(0.55, 0.2)); await sleep(200);
+  check('whole mark takes the top stroke away', (await h.run(`return document.querySelectorAll('.hz-marks-svg g[data-mark]').length`)) === 1);
+  await press(at(0.4, 0.4)); await sleep(200);
+  check('a rubbed-out spot can\'t be tapped through', (await h.run(`return document.querySelectorAll('.hz-marks-svg g[data-mark]').length`)) === 1);
+  await h.key('s', 'KeyS', 83, 2);
+  await h.until(`!document.querySelector('.hz-editor')`, 30000); await sleep(800);
+  const px = (fx, fy) => execFileSync('python', ['-I', resolve(import.meta.dirname, 'edit-pics.py'), '--pixel', resolve(pics, 'old.jpg'), fx, fy]).toString().trim().split(' ').map(Number);
+  check('saved: the stroke is there', red(px(0.25, 0.4)), String(px(0.25, 0.4)));
+  check('saved: rubbed out, the photo shows', sky(px(0.4, 0.4)), String(px(0.4, 0.4)));
+  check('saved: the stroke taken away is gone', sky(px(0.55, 0.2)), String(px(0.55, 0.2)));
+  await h.key('Escape', 'Escape', 27); await sleep(500);
+
   // Leaving with changes asks first.
   await open(names.find((n) => n.startsWith('plant')));
   await h.key('e', 'KeyE', 69); await editorReady();

@@ -52,6 +52,18 @@ try {
   swipe(r[0] + r[2] * 0.2, r[1] + r[3] * 0.3, r[0] + r[2] * 0.8, r[1] + r[3] * 0.7, 500); await sleep(400);
   ok('a finger draws', (await p.run(`return document.querySelectorAll('.hz-marks-svg [data-mark]').length`)) > 0);
   shot('e4-draw');
+  await p.press('.hz-editor [aria-label="Eraser"]'); await sleep(300);
+  ok('the eraser starts as a brush', (await p.run(`return document.querySelector('.hz-eraser [aria-checked=true]')?.textContent`)) === 'Brush');
+  swipe(r[0] + r[2] * 0.5, r[1] + r[3] * 0.3, r[0] + r[2] * 0.5, r[1] + r[3] * 0.7, 400); await sleep(400);
+  ok('a finger rubs part of it out', (await p.run(`return document.querySelectorAll('.hz-marks-svg [data-rub]').length`)) === 1);
+  shot('e4b-rub');
+  const px = (x, y) => execFileSync('python', ['-I', PY, '--pixel', HERE + 'shots/e4b-rub.png', x / 1440, y / 3088]).toString().trim().split(' ').map(Number);
+  const isRed = (c) => c[0] > 180 && c[1] < 110 && c[2] < 110;
+  const gap = px(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
+  // The line is thin: look a little above and below where it should cross.
+  let line = [0, 0, 0]; for (let d = -30; d <= 30 && !isRed(line); d += 3) line = px(r[0] + r[2] * 0.3, r[1] + r[3] * (0.3 + 0.4 / 6) + d);
+  ok('on screen, the rubbed spot shows the photo', !isRed(gap), String(gap));
+  ok('on screen, the rest of the line stays', isRed(line), String(line));
   await p.press('.hz-editor-bar .gz-btn-primary');
   await p.until(`!document.querySelector('.hz-editor')`, 30000); await sleep(1500);
   const [w, h] = size().split('x').map(Number);
