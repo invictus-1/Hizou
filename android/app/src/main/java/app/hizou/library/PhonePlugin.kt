@@ -2,13 +2,17 @@ package app.hizou.library
 
 import android.Manifest
 import android.app.Activity
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.storage.StorageManager
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
@@ -22,6 +26,8 @@ import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @InvokeArg
 class OnOff { var on: Boolean = false }
@@ -32,6 +38,9 @@ class Turn { var way: String = "free" }
 @InvokeArg
 class Bars { var light: Boolean = false; var hidden: Boolean = false }
 
+@InvokeArg
+class Paths { var paths: Array<String> = arrayOf() }
+
 /** What only Android can do, asked for by the Rust half (phone/mod.rs). */
 @TauriPlugin
 class PhonePlugin(private val activity: Activity) : Plugin(activity) {
@@ -39,7 +48,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
 
     private fun mayRead() =
         if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
-        else activity.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        else activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 
     /** May Hizou read folders, and which storage is there? */
     @Command
@@ -62,7 +71,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
             }
         }
         main.runOnUiThread { main.tellInsets() }
-        invoke.resolve(JSObject().put("on", mayRead()).put("places", places))
+        invoke.resolve(JSObject().put("on", mayRead()).put("places", places).put("bin", Build.VERSION.SDK_INT >= 30))
     }
 
     @Command
@@ -70,7 +79,7 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
         main.runOnUiThread {
             if (Build.VERSION.SDK_INT < 30) {
                 @Suppress("DEPRECATION")
-                activity.requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 1)
+                activity.requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), 1)
             } else {
                 try {
                     activity.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${activity.packageName}")))
@@ -125,6 +134,70 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
             }
             invoke.resolve()
         }
+    }
+
+    /** While something long is being done, so Android lets it go on with the screen off. */
+    @Command
+    fun hold(invoke: Invoke) {
+        val on = invoke.parseArgs(OnOff::class.java).on
+        main.runOnUiThread {
+            val work = Intent(activity, Work::class.java)
+            try {
+                if (on) activity.startForegroundService(work) else activity.stopService(work)
+                invoke.resolve()
+            } catch (e: Exception) { // not from the background, if Hizou is there already
+                invoke.reject(e.message ?: "no")
+            }
+        }
+    }
+
+    /**
+     * Puts photos and videos in Android's bin, which keeps them for 30 days, and says which ones are
+     * in there. What can't be put there stays where it is.
+     */
+    @Command
+    fun bin(invoke: Invoke) {
+        val paths = invoke.parseArgs(Paths::class.java).paths
+        Thread {
+            val kept = JSArray()
+            if (Build.VERSION.SDK_INT >= 30) {
+                // A file that was only just written counts as unfinished until it's looked at. Android
+                // would hide that one for a week and not call it deleted.
+                learn(paths)
+                for (p in paths) if (trash(p)) kept.put(p)
+            }
+            invoke.resolve(JSObject().put("kept", kept))
+        }.start()
+    }
+
+    @androidx.annotation.RequiresApi(30)
+    private fun trash(path: String): Boolean = try {
+        val all = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        val about = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.VOLUME_NAME, MediaStore.MediaColumns.IS_PENDING)
+        val file = activity.contentResolver.query(all, about, "${MediaStore.MediaColumns.DATA}=?", arrayOf(path), null)
+            ?.use { if (it.moveToFirst() && it.getInt(2) == 0) MediaStore.Files.getContentUri(it.getString(1), it.getLong(0)) else null }
+        val now = ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 1) }
+        file != null && activity.contentResolver.update(file, now, null, null) == 1 && activity.contentResolver.query(
+            file, arrayOf(MediaStore.MediaColumns.IS_TRASHED),
+            Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE) }, null
+        )?.use { it.moveToFirst() && it.getInt(0) == 1 } == true
+    } catch (_: Exception) {
+        false
+    }
+
+    /** Files Hizou wrote: from here on Android's gallery shows them too. */
+    @Command
+    fun seen(invoke: Invoke) {
+        val paths = invoke.parseArgs(Paths::class.java).paths
+        Thread { learn(paths); invoke.resolve() }.start()
+    }
+
+    /** Has Android look at files, and waits for it. */
+    private fun learn(paths: Array<String>) {
+        if (paths.isEmpty()) return
+        val left = CountDownLatch(paths.size)
+        MediaScannerConnection.scanFile(activity, paths, null) { _, _ -> left.countDown() }
+        left.await(10L + paths.size, TimeUnit.SECONDS)
     }
 
     @Command

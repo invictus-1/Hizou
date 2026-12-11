@@ -236,6 +236,34 @@ pub fn bring(lib: &Lib, from: &Path, secret: &str) -> Res<()> {
     Ok(())
 }
 
+/// Opens the phone's own encrypted folder again, after Hizou was uninstalled or its data cleared. The
+/// library is made again from the files. Nothing in the folder is changed, except that a lost key file
+/// comes back.
+pub fn reopen(lib: &Lib, from: &Path, secret: &str) -> Res<()> {
+    let ways = unlock(from, secret)?;
+    let Some((file, keys)) = (match lib.keys() {
+        // The PC's library is here already, with the same keys.
+        Some(now) => ways.into_iter().find(|w| *now == w.1),
+        None => ways.into_iter().next(),
+    }) else {
+        return Err("These files were encrypted with other keys than the library that's open now, so the two can't be open together. Nothing was changed.".into());
+    };
+    if lib.keys().is_none() {
+        secure::encrypt_library(lib, &file, Arc::new(keys))?;
+        gate::remember(lib, Some(secret), None)?;
+    }
+    secure::use_dir(lib, from)?;
+    secure::adopt(lib)?;
+    // A folder that still has every original had encrypted copies beside them.
+    lib.db()
+        .execute_batch(&format!(
+            "update roots set guard=1 where id>{PHONE} and guard=2 and not exists(select 1 from files f join folders d on d.id=f.folder_id where d.root_id=roots.id and f.blob is not null and f.original=0);"
+        ))
+        .map_err(err)?;
+    let _ = secure::tidy(lib, &|_, _, _| {}, &|| false);
+    Ok(())
+}
+
 /// The library in `tmp` becomes the one in use.
 fn take(lib: &Lib, mut now: MutexGuard<'_, Connection>, tmp: &Path, file: &KeyFile, keys: Arc<Keys>) -> Res<()> {
     let was = lib.keys();

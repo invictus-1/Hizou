@@ -1,6 +1,7 @@
 //! The phone's own photos and videos: choosing folders, looking through them and making covers.
 //!
-//! Folders are read where they are. Nothing in here moves, changes or deletes a file.
+//! Folders are read where they are. Nothing in here changes a file. Encrypting them and removing
+//! originals is secure.rs, the same as on the PC.
 
 use crate::db::{self, err, Lib, PHONE};
 use crate::library::{self, Res};
@@ -8,7 +9,7 @@ use crate::{media, scan, secure};
 use jni::objects::{GlobalRef, JByteArray, JClass, JValue};
 use jni::{JNIEnv, JavaVM};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -110,6 +111,7 @@ static AGAIN: AtomicBool = AtomicBool::new(false);
 /// that there's something to show.
 pub fn look(app: &AppHandle) {
     AGAIN.store(true, Ordering::SeqCst);
+    hold(app);
     if LOOKING.swap(true, Ordering::SeqCst) {
         return; // it goes around once more
     }
@@ -122,7 +124,7 @@ pub fn look(app: &AppHandle) {
                         let _ = app.emit("looked", v);
                     }
                 };
-                match job(&app, scan::run) {
+                match may_read().and_then(|_| job(&app, scan::run)) {
                     Ok(s) => tell(json!({ "new": s.added, "changed": s != scan::Summary::default() })),
                     Err(e) => tell(json!({ "error": e })),
                 }
@@ -198,13 +200,8 @@ pub fn phone_own(lib: State<Lib>) -> Res<Value> {
         )?
     };
     let taken: Vec<String> = mine.iter().filter_map(|m| m["path"].as_str().map(String::from)).collect();
-    let usual: Vec<String> = std::fs::read_dir("/storage")
+    let usual: Vec<String> = storages()
         .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| !p.ends_with("emulated") && !p.ends_with("self"))
-        .chain(["/storage/emulated/0".into()])
         .flat_map(|s| ["DCIM", "Pictures", "Movies", "Download"].map(|n| s.join(n)))
         .filter(|p| p.is_dir())
         .map(|p| p.to_string_lossy().into_owned())
@@ -234,12 +231,116 @@ pub fn phone_add(app: AppHandle, lib: State<Lib>, paths: Vec<String>) -> Res<()>
     done
 }
 
+/* ---------- what encryption needs of Android (secure.rs) ---------- */
+
+pub const NOT_ALLOWED: &str = "Android doesn't let Hizou read your files any more. Allow it again in Hizou's settings.";
+
+/// May Hizou read the phone's files? Without that, all of them look as if they were gone.
+pub fn may_read() -> Res<()> {
+    if super::ask("access", json!({}))?["on"] == true { Ok(()) } else { Err(NOT_ALLOWED.into()) }
+}
+
+/// Is the storage a file is on there, and may Hizou read it?
+pub fn reachable(path: &Path) -> bool {
+    storage(&path.to_string_lossy()).is_some_and(|(s, _)| std::fs::read_dir(s).is_ok_and(|mut d| d.next().is_some())) && may_read().is_ok()
+}
+
+/// Into Android's bin, where they stay for 30 days. Gives the ones that are in there. What it doesn't
+/// take stays where it is.
+pub fn to_bin(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let kept = super::ask("bin", json!({ "paths": paths })).unwrap_or_default();
+    kept["kept"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(PathBuf::from)).collect()
+}
+
+static WRITTEN: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Tells Android about files that were written into its folders, a few at a time (`last`: all that's
+/// left). Until then its gallery doesn't show them.
+pub fn written(path: Option<&Path>, last: bool) {
+    let mut all = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+    all.extend(path.map(Path::to_path_buf));
+    if !all.is_empty() && (last || all.len() >= 50) {
+        super::tell("seen", json!({ "paths": std::mem::take(&mut *all) }));
+    }
+}
+
+static HELD: AtomicBool = AtomicBool::new(false);
+
+/// Android stops apps that aren't on the screen. While there's work, it's told so, and what's being
+/// done goes on with the screen off. Only if it takes more than a moment.
+pub fn hold(app: &AppHandle) {
+    if HELD.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let busy = || secure::running() || app.state::<Lib>().busy.load(Ordering::SeqCst);
+        let (mut told, mut tries) = (false, 0);
+        std::thread::sleep(Duration::from_millis(900));
+        loop {
+            // Between two jobs there's a short gap.
+            let quiet = (0..10).all(|_| {
+                std::thread::sleep(Duration::from_millis(100));
+                !busy()
+            });
+            if quiet {
+                break;
+            }
+            if !told && tries < 5 {
+                tries += 1;
+                told = super::ask("hold", json!({ "on": true })).is_ok();
+            }
+        }
+        if told {
+            let _ = super::ask("hold", json!({ "on": false }));
+        }
+        HELD.store(false, Ordering::SeqCst);
+        // Something began in the last moment.
+        if busy() {
+            hold(&app);
+        }
+    });
+}
+
+/// Where the phone keeps its encrypted files. A name of its own, so it's never the one from a PC.
+const OWN_VAULT: &str = "Hizou Phone Vault";
+
+/// One that an earlier Hizou on this phone left behind.
+pub fn left_behind() -> Option<PathBuf> {
+    storages().into_iter().map(|s| s.join(OWN_VAULT)).find(|d| super::bring::is_vault(d))
+}
+
+fn storages() -> Vec<PathBuf> {
+    std::fs::read_dir("/storage").into_iter().flatten().flatten().map(|e| e.path()).filter(|p| !p.ends_with("emulated") && !p.ends_with("self")).chain(["/storage/emulated/0".into()]).collect()
+}
+
+/// The folder for encrypted files, on one of the storages.
+#[tauri::command(async)]
+pub fn phone_vault(lib: State<Lib>, place: String) -> Res<()> {
+    let _quiet = secure::Quiet::take()?;
+    may_read()?;
+    if !storage(&place).is_some_and(|s| s.1.is_empty()) {
+        return Err("Choose this phone or its SD card.".into());
+    }
+    secure::use_dir(&lib, &Path::new(&place).join(OWN_VAULT))
+}
+
+/// Sets, changes or takes off the password of the gates.
+#[tauri::command(async)]
+pub fn phone_password(lib: State<Lib>, old: String, new: String) -> Res<Option<String>> {
+    if super::bring::place(&lib).is_some() {
+        return Err("This library came from your PC, and so does its password. Change it there, then open a newer copy here.".into());
+    }
+    crate::gate::set(&lib, &old, &new)
+}
+
 /// Takes one of the phone's folders out of the library. The files stay where they are.
 #[tauri::command(async)]
 pub fn phone_remove(lib: State<Lib>, id: i64) -> Res<()> {
     if id <= PHONE {
         return Err("That folder belongs to the library from your PC.".into());
     }
+    let _quiet = secure::Quiet::take()?;
     let _turn = Turn::take(&lib)?;
     library::remove_root(lib.clone(), id)
 }

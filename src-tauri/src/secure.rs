@@ -38,6 +38,16 @@ If Hizou itself doesn't work any more, \"Hizou Rescue.exe\" gets the files back 
 and in Hizou's own folder, and installing Hizou on any PC brings it too: https://github.com/invictus-1/Hizou/releases. It needs this folder and your password or recovery key.\r\n\r\n\
 Without the password and the recovery key nobody can open these files, and that includes the people who made Hizou.\r\n";
 
+/// The same for the folder a phone keeps its own encrypted files in.
+const README_PHONE: &str = "This folder holds photos and videos that Hizou encrypted on this phone.\r\n\r\n\
+Don't rename, move or delete anything in here yourself. If the originals were removed, this is the only copy.\r\n\r\n\
+To open the files, start Hizou and type your password or your recovery key. If Hizou was uninstalled, install it again: it finds this folder by itself.\r\n\r\n\
+A copy of this whole folder on a PC is a good backup. There, \"Hizou Rescue.exe\" opens it without Hizou. It comes with Hizou for Windows: https://github.com/invictus-1/Hizou/releases. It needs this folder and your password or recovery key.\r\n\r\n\
+Without the password and the recovery key nobody can open these files, and that includes the people who made Hizou.\r\n";
+
+/// Tells a phone's own folder from one that was copied over from a PC.
+pub const ON_PHONE: &str = ".hizou on this phone";
+
 /* ---------- reading ---------- */
 
 /// A sealed file that's read like any other. Nothing decrypted touches the disk.
@@ -331,8 +341,17 @@ fn leave_rescue(dir: &Path) {
     }
 }
 
+/// Is what a file is stored on there right now, and may Hizou read it? Only then does a file that isn't
+/// found count as gone.
+fn reachable(path: &Path) -> bool {
+    #[cfg(mobile)]
+    return crate::phone::own::reachable(path);
+    #[cfg(not(mobile))]
+    path.ancestors().last().is_some_and(|d| d.is_dir())
+}
+
 /// Makes `dir` the vault folder for new files.
-fn use_dir(lib: &Lib, dir: &Path) -> Res<()> {
+pub fn use_dir(lib: &Lib, dir: &Path) -> Res<()> {
     if !dir.is_absolute() {
         return Err("That folder can't be used.".into());
     }
@@ -352,7 +371,11 @@ fn use_dir(lib: &Lib, dir: &Path) -> Res<()> {
     key_fits(&mine, &dir.join(KEY_FILE), vault_dirs(&lib.db()).iter().any(|d| d.1 == dir))?;
     std::fs::create_dir_all(dir.join("files")).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
     place_key(lib, &dir.join(KEY_FILE), true)?;
-    vault::write_whole(&dir.join("Read me.txt"), README.as_bytes())?;
+    vault::write_whole(&dir.join("Read me.txt"), if cfg!(mobile) { README_PHONE } else { README }.as_bytes())?;
+    #[cfg(mobile)]
+    for n in [ON_PHONE, ".nomedia"] {
+        vault::write_whole(&dir.join(n), b"")?;
+    }
     leave_rescue(dir);
     let id: i64 = {
         let db = lib.db();
@@ -441,7 +464,7 @@ fn old_key(p: &Path) -> PathBuf {
 
 /// Turns encryption on: from here on the library, its covers and its backups are encrypted. The
 /// files themselves come after, when asked.
-fn encrypt_library(lib: &Lib, file: &KeyFile, keys: Arc<Keys>) -> Res<()> {
+pub fn encrypt_library(lib: &Lib, file: &KeyFile, keys: Arc<Keys>) -> Res<()> {
     let vfs = vfs::register(&keys)?;
     let at = |n: &str| lib.dir.join(format!("{n}.vdb"));
     // Left over from a vault that was turned off. It isn't deleted, only put out of the way.
@@ -662,7 +685,7 @@ fn decrypt_library(lib: &Lib, say: &dyn Fn(&str, u64, u64)) -> Res<()> {
         return Err(format!("Another program is using the files in {}, so encryption couldn't be turned off completely. Close that program and Hizou, rename library.vdb in that folder, and start Hizou again.", lib.dir.display()));
     }
     for (_, d) in dirs {
-        for f in [KEY_FILE, "Read me.txt", RESCUE] {
+        for f in [KEY_FILE, "Read me.txt", RESCUE, ON_PHONE, ".nomedia"] {
             let _ = std::fs::remove_file(d.join(f));
         }
         remove_empty(&d.join("files"));
@@ -910,13 +933,22 @@ pub fn remove_originals(lib: &Lib, owner: isize, for_good: bool, go: &Go) -> Res
         let paths: Vec<PathBuf> = go.iter().map(|f| f.path.clone()).collect();
         #[cfg(windows)]
         crate::files::to_bin(owner, &paths);
-        #[cfg(not(windows))]
+        #[cfg(mobile)]
+        let kept = crate::phone::own::to_bin((owner, &paths).1);
+        #[cfg(not(any(windows, mobile)))]
         let _ = (owner, paths);
         for f in go {
             if f.path.exists() {
-                sum.sorry(format!("Windows didn't delete {}", f.path.display()));
+                sum.sorry(format!("{} didn't delete {}", if cfg!(mobile) { "Android" } else { "Windows" }, f.path.display()));
+            } else if !reachable(&f.path) {
+                sum.sorry(format!("{} can't be reached any more.", f.path.display()));
             } else {
                 gone(f)?;
+                #[cfg(mobile)]
+                if !kept.contains(&f.path) {
+                    sum.sorry(format!("{} is gone, but Android's bin doesn't have it. Its encrypted copy is in Hizou.", f.path.display()));
+                    continue;
+                }
                 (sum.done, sum.bytes) = (sum.done + 1, sum.bytes + f.size as u64);
             }
         }
@@ -935,7 +967,7 @@ pub fn remove_originals(lib: &Lib, owner: isize, for_good: bool, go: &Go) -> Res
         }
         if !f.path.exists() {
             // Gone already. Only believed if its folder's drive is there.
-            if f.path.ancestors().last().is_some_and(|d| d.is_dir()) {
+            if reachable(&f.path) {
                 gone(f)?;
             }
             continue;
@@ -975,10 +1007,23 @@ pub fn remove_originals(lib: &Lib, owner: isize, for_good: bool, go: &Go) -> Res
     }
     empty(&mut bin, &mut sum)?;
     for r in roots {
-        remove_empty(Path::new(r));
+        if cfg!(mobile) { clear_out(Path::new(r)) } else { remove_empty(Path::new(r)) }
         sum.others += count_files(Path::new(r));
     }
     Ok(sum)
+}
+
+/// On the phone: takes away the empty folders inside one of the library's. The folder itself stays,
+/// and so do hidden ones and those the camera and other apps put their pictures in (DCIM/Camera,
+/// Pictures/Screenshots).
+fn clear_out(root: &Path) {
+    let others = ["dcim", "pictures", "movies", "download"];
+    for e in std::fs::read_dir(root).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && !e.file_name().to_string_lossy().starts_with('.')) {
+        clear_out(&e.path());
+        if !root.file_name().is_some_and(|n| others.contains(&n.to_string_lossy().to_lowercase().as_str())) {
+            let _ = std::fs::remove_dir(e.path()); // refused unless it's empty
+        }
+    }
 }
 
 /// Is the encrypted copy whole, and exactly what the original is right now?
@@ -1005,7 +1050,9 @@ fn remove_empty(dir: &Path) {
 }
 
 fn count_files(dir: &Path) -> usize {
-    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| if e.file_type().is_ok_and(|t| t.is_dir()) { count_files(&e.path()) } else { 1 }).sum()
+    // (Android's bin keeps files where they were, under a hidden name.)
+    let seen = |e: &std::fs::DirEntry| !cfg!(mobile) || !e.file_name().to_string_lossy().starts_with('.');
+    std::fs::read_dir(dir).into_iter().flatten().flatten().filter(seen).map(|e| if e.file_type().is_ok_and(|t| t.is_dir()) { count_files(&e.path()) } else { 1 }).sum()
 }
 
 /// Makes a folder ordinary again: every file back where it was, and the encrypted copies gone.
@@ -1016,6 +1063,9 @@ pub fn put_back(lib: &Lib, root: i64, go: &Go) -> Res<Sum> {
         return Err(READ_ONLY.into());
     }
     let total = [todo.len() as u64, todo.iter().map(|f| f.size as u64).sum::<u64>()];
+    if cfg!(mobile) && todo.first().is_some_and(|f| !reachable(Path::new(&f.root))) {
+        return Err("The storage this folder was on can't be reached. Is the SD card in?".into());
+    }
     if let Some(d) = todo.first().and_then(|f| Path::new(&f.root).ancestors().last()).filter(|d| !d.is_dir()) {
         return Err(format!("The drive {} isn't there. Connect it, or select the files and use \"Save a copy\" to put them somewhere else.", d.display()));
     }
@@ -1139,6 +1189,8 @@ fn put_back_one(lib: &Lib, keys: &Keys, f: &File, go: &mut dyn FnMut(u64) -> boo
     if !db::from_pc(&f.blob) && !in_use(&db, &f.blob)? && std::fs::remove_file(at).is_ok() {
         db.execute("delete from vault_trash where blob=?1", [&f.blob]).map_err(err)?;
     }
+    #[cfg(mobile)]
+    crate::phone::own::written(Some(&to), false);
     Ok(true)
 }
 
@@ -1198,7 +1250,11 @@ pub fn export(lib: &Lib, ids: &[i64], to: &Path, go: &Go) -> Res<Sum> {
             _ => std::fs::copy(&f.path, &target).map(|_| ()).map_err(|e| format!("Couldn't copy {}: {e}", f.path.display())),
         };
         match made {
-            Ok(()) => (sum.done, sum.bytes) = (sum.done + 1, sum.bytes + f.size as u64),
+            Ok(()) => {
+                #[cfg(mobile)]
+                crate::phone::own::written(Some(&target), false);
+                (sum.done, sum.bytes) = (sum.done + 1, sum.bytes + f.size as u64)
+            }
             Err(e) if e == STOPPED => sum.stopped = true,
             Err(e) => sum.sorry(e),
         }
@@ -1627,13 +1683,34 @@ pub fn running() -> bool {
     RUNNING.load(Ordering::SeqCst)
 }
 
+const BUSY: &str = "Hizou is still busy with your encrypted files. Wait until that's done, or stop it.";
+
+/// While this is held, no job begins.
+#[cfg_attr(desktop, allow(dead_code))]
+pub struct Quiet;
+#[cfg_attr(desktop, allow(dead_code))]
+impl Quiet {
+    pub fn take() -> Res<Quiet> {
+        if RUNNING.swap(true, Ordering::SeqCst) { Err(BUSY.into()) } else { Ok(Quiet) }
+    }
+}
+impl Drop for Quiet {
+    fn drop(&mut self) {
+        RUNNING.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Runs a long job in the background, one at a time. The page hears how it's going ("vault"), and
 /// what came of it ("vault-done").
 fn start(app: &AppHandle, what: &'static str, work: impl FnOnce(&Lib, &Go) -> Res<Sum> + Send + 'static) -> Res<()> {
+    #[cfg(mobile)]
+    crate::phone::own::may_read()?;
     if RUNNING.swap(true, Ordering::SeqCst) {
-        return Err("Hizou is still busy with your encrypted files. Wait until that's done, or stop it.".into());
+        return Err(BUSY.into());
     }
     STOP.store(false, Ordering::SeqCst);
+    #[cfg(mobile)]
+    crate::phone::own::hold(app);
     let app = app.clone();
     std::thread::spawn(move || {
         let lib = app.state::<Lib>();
@@ -1651,6 +1728,8 @@ fn start(app: &AppHandle, what: &'static str, work: impl FnOnce(&Lib, &Go) -> Re
         };
         let go = Go { say: &say, stop: &|| STOP.load(Ordering::SeqCst) || media::STOP.load(Ordering::Relaxed) };
         let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&lib, &go))).unwrap_or_else(|_| Err("Something went wrong in Hizou. Nothing was deleted by that.".into()));
+        #[cfg(mobile)]
+        crate::phone::own::written(None, true);
         *held(&NOW) = None;
         RUNNING.store(false, Ordering::SeqCst);
         let out = match out {
@@ -1774,7 +1853,7 @@ fn own_folder(dir: &Path, name: &str) -> PathBuf {
 #[tauri::command(async)]
 pub fn vault_folder(lib: State<Lib>, path: String, id: Option<i64>) -> Res<()> {
     if running() {
-        return Err("Hizou is still busy with your encrypted files. Wait until that's done, or stop it.".into());
+        return Err(BUSY.into());
     }
     match id {
         Some(id) => repoint(&lib, id, Path::new(&path)),
@@ -1844,7 +1923,7 @@ pub fn vault_export(app: AppHandle, files: Vec<i64>, to: String) -> Res<()> {
 #[tauri::command(async)]
 pub fn vault_deleted(lib: State<Lib>, back: bool) -> Res<usize> {
     if running() {
-        return Err("Hizou is still busy with your encrypted files. Wait until that's done, or stop it.".into());
+        return Err(BUSY.into());
     }
     let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
     if back { undelete(&lib) } else { empty_trash(&lib, true) }
@@ -2057,6 +2136,100 @@ mod tests {
         drop(phone);
         done(t);
         done(s);
+    }
+
+    /// Hizou is uninstalled on the phone: its library is gone, and the folder with encrypted files stays.
+    #[test]
+    fn the_phones_vault_opens_again() {
+        use crate::bring::{bring, reopen};
+        let s = set("phone-again");
+        // Encrypted on the phone: one folder with the originals removed, one with copies beside them.
+        let (dcim, movies, own) = (s.base.join("DCIM"), s.base.join("trips"), s.base.join("own"));
+        let files = [dcim.join("Camera").join("a.png"), dcim.join("Camera").join("b.mp4"), movies.join("2024").join("c.mp4")];
+        for (i, f) in files.iter().enumerate() {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, vec![i as u8 + 1; 50_000 + i]).unwrap();
+        }
+        let phone = Lib::open(&s.base.join("phone")).unwrap();
+        db::number_high(&phone.db()).unwrap();
+        for r in [&dcim, &movies] {
+            phone.db().execute("insert into roots(path) values(?1)", [r.to_string_lossy()]).unwrap();
+        }
+        scan(&phone);
+        gate::set(&phone, "", "a good password").unwrap();
+        let (file, keys) = KeyFile::create("a good password", REC).unwrap();
+        encrypt_library(&phone, &file, Arc::new(keys)).unwrap();
+        use_dir(&phone, &own).unwrap();
+        phone.db().execute_batch(&format!("update items set media={TRIED}|1; update roots set guard=1+(path like '%DCIM');")).unwrap();
+        assert_eq!(encrypt(&phone, &QUIET).unwrap().done, 3);
+        assert_eq!(remove_originals(&phone, 0, true, &QUIET).unwrap().done, 2);
+        assert!(!files[0].exists() && !files[1].exists() && files[2].exists());
+        drop(phone);
+
+        let state = || {
+            let mut all = vec![];
+            everything(&own.join("files"), &mut all);
+            all.sort();
+            all.into_iter().map(|p| (std::fs::read(&p).unwrap(), p)).collect::<Vec<_>>()
+        };
+        let before = state();
+        let new = |name: &str| {
+            let l = Lib::open(&s.base.join(name)).unwrap();
+            db::number_high(&l.db()).unwrap();
+            l
+        };
+        let phone = new("phone 2");
+        assert_eq!(reopen(&phone, &own, "a bad password").unwrap_err(), "That's not it.");
+        assert!(!db::is_sealed(&phone.dir));
+        reopen(&phone, &own, "a good password").unwrap();
+        assert!(state() == before && db::is_sealed(&phone.dir));
+        assert_eq!((n(&phone, "select count(*) from files where missing=0 and blob like '%/%'"), n(&phone, &format!("select count(*) from files where id<{}", db::PHONE))), (3, 0));
+        assert_eq!(n(&phone, "select count(*) from roots where path like '%DCIM' and guard=2"), 1);
+        assert_eq!(n(&phone, "select count(*) from roots where path like '%trips' and guard=1"), 1);
+        assert_eq!(n(&phone, "select sum(original) from files where blob is not null"), 1);
+        scan(&phone);
+        assert_eq!(n(&phone, "select count(*) from files where missing=0 and blob is not null"), 3);
+        let root = n(&phone, "select id from roots where path like '%DCIM'");
+        assert_eq!(put_back(&phone, root, &QUIET).unwrap().done, 2);
+        assert_eq!(std::fs::read(&files[0]).unwrap(), vec![1u8; 50_000]);
+        assert_eq!(std::fs::read(&files[1]).unwrap(), vec![2u8; 50_001]);
+        // With the recovery key too. Then the password is whatever it was.
+        let again = new("phone 3");
+        reopen(&again, &own, REC).unwrap();
+        assert!(gate::check(&again, "a good password").is_ok());
+
+        // Another vault is open already: nothing changes.
+        on(&s, ONLY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        back_up(&s.lib, &s.base.join("copy"), &QUIET).unwrap();
+        let other = new("phone 4");
+        bring(&other, &s.base.join("copy"), "a good password").unwrap();
+        let had = n(&other, "select count(*) from files");
+        if !s.lib.keys().unwrap().eq(&phone.keys().unwrap()) {
+            assert!(reopen(&other, &own, "a good password").unwrap_err().starts_with("These files were encrypted with other keys"));
+        }
+        assert_eq!((n(&other, "select count(*) from files"), n(&other, "select count(*) from vaults")), (had, 1));
+        drop((phone, again, other));
+        done(s);
+    }
+
+    /// Only empty folders go, and never the ones Android's own apps use.
+    #[test]
+    fn the_phone_keeps_its_own_folders() {
+        let base = std::env::temp_dir().join(format!("hizou-clear-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for d in ["DCIM/Camera/empty", "DCIM/Screenshots", "trips/2024/deep", "trips/2025", "trips/.hidden"] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+        }
+        std::fs::write(base.join("trips/2025/notes.txt"), b"mine").unwrap();
+        clear_out(&base.join("DCIM"));
+        clear_out(&base.join("trips"));
+        let there = |d: &str| base.join(d).exists();
+        assert!(there("DCIM/Camera") && there("DCIM/Screenshots") && !there("DCIM/Camera/empty"));
+        assert!(there("trips/2025/notes.txt") && there("trips/.hidden") && !there("trips/2024"));
+        clear_out(&base.join("trips/2025"));
+        assert!(there("trips/2025/notes.txt"));
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     /// The PC's side of it, then the phone's, on one PC: the backup is copied and the original vault is gone.

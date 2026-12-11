@@ -53,7 +53,7 @@ pub fn hide_now(app: &AppHandle) {
 }
 
 /// Opens the encrypted library with the keys the password gave.
-pub fn open_vault(_: &AppHandle, lib: &Lib, keys: Arc<vault::Keys>) -> Res<()> {
+pub fn open_vault(app: &AppHandle, lib: &Lib, keys: Arc<vault::Keys>) -> Res<()> {
     if let Err(e) = lib.enter(keys.clone(), false) {
         if !db::damaged(&e) || lib.opens_backup(&keys) != Some(true) {
             return Err(e);
@@ -65,6 +65,7 @@ pub fn open_vault(_: &AppHandle, lib: &Lib, keys: Arc<vault::Keys>) -> Res<()> {
     settle(lib);
     let (dir, keys) = (lib.dir.clone(), lib.keys());
     std::thread::spawn(move || Lib::daily_backup(&dir, keys));
+    secure::wake(app);
     Ok(())
 }
 
@@ -135,7 +136,9 @@ pub extern "system" fn Java_app_hizou_library_Native_hush(_: jni::JNIEnv, _: jni
 fn phone_start(lib: State<Lib>) -> Res<Value> {
     let files = ask("access", json!({}))?;
     let from = bring::place(&lib);
-    Ok(json!({ "access": files["on"], "places": files["places"], "patience": patience(&lib), "new": library::is_empty(&lib) && from.is_none(),
+    // Encrypted files from before Hizou was uninstalled. Nobody has to look for them.
+    let left = own::left_behind().filter(|d| !secure::vault_dirs(&lib.db()).iter().any(|v| v.1 == *d));
+    Ok(json!({ "access": files["on"], "places": files["places"], "bin": files["bin"], "left": left.map(|p| p.to_string_lossy().into_owned()), "patience": patience(&lib), "new": library::is_empty(&lib) && from.is_none(),
         "from": from.as_ref().map(|p| p.to_string_lossy().into_owned()), "there": from.is_none_or(|p| p.join("files").is_dir()), "own": own::any(&lib)? }))
 }
 
@@ -163,17 +166,19 @@ fn phone_folders(path: String) -> Res<Value> {
     Ok(json!({ "path": path, "up": up, "vault": bring::is_vault(at), "folders": all.into_iter().map(|(name, p)| json!({ "name": name, "path": p.to_string_lossy(), "vault": bring::is_vault(&p) })).collect::<Vec<_>>() }))
 }
 
-/// Opens a vault from the PC with its password.
+/// Opens a vault from the PC with its password, or the phone's own one that an earlier Hizou left.
 #[tauri::command(async)]
 fn phone_bring(app: AppHandle, lib: State<Lib>, path: String, password: String) -> Res<()> {
     let _turn = own::Turn::take(&lib)?;
+    let _quiet = secure::Quiet::take()?;
     if lib.busy.swap(true, Ordering::SeqCst) {
         return Err(own::BUSY.into());
     }
     if let Some(p) = player::get(&app) {
         p.close_all(&app);
     }
-    let done = bring::bring(&lib, Path::new(&path), &password);
+    let from = Path::new(&path);
+    let done = if from.join(secure::ON_PHONE).is_file() { bring::reopen(&lib, from, &password) } else { bring::bring(&lib, from, &password) };
     lib.busy.store(false, Ordering::SeqCst);
     done?;
     settle(&lib);
@@ -329,6 +334,20 @@ pub fn run() {
             own::phone_own,
             own::phone_add,
             own::phone_remove,
+            own::phone_vault,
+            own::phone_password,
+            secure::vault_status,
+            secure::vault_begin,
+            secure::vault_confirm,
+            secure::vault_guard,
+            secure::vault_encrypt,
+            secure::vault_remove_originals,
+            secure::vault_put_back,
+            secure::vault_check,
+            secure::vault_export,
+            secure::vault_deleted,
+            secure::vault_off,
+            secure::vault_stop,
             phone_patience,
             phone_turn,
             phone_bars,
