@@ -12,6 +12,7 @@ import type { Mode } from './layout';
 import { hearts, slide, still } from './motion';
 import { lookFor, startLook, SURPRISE, worldOf, WORLDS } from './worlds';
 import { Details, Settings, Stats, Viewer, Welcome, type Taps, type Update } from './Panels';
+import { Editor } from './edit/Editor';
 import { saveCopies, VaultTrouble } from './Vault';
 import { vaultNews, vaultPart, vaultText, type VaultDone, type VaultJob } from './vaultText';
 import { Search, TagBox, TagsPage, taggerText, type TaggerNow } from './Tags';
@@ -76,6 +77,7 @@ export default function App() {
   const [detail, setDetail] = useState<number | null>(null);
   const [menu, setMenu] = useState<{ e: Entry; x: number; y: number } | null>(null);
   const [viewer, setViewer] = useState<{ rows: Row[]; start: number; show?: boolean } | null>(null);
+  const [editing, setEditing] = useState<Row | null>(null);
   /** Videos open in the player, which keeps them while you're here. */
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [shapes, setShapes] = useState(0), reshape = useRef(0);
@@ -138,7 +140,7 @@ export default function App() {
   /** Hizou was started with --settings, as the Seikatsu hub does, or was open already and got told. */
   const askedForSettings = async () => {
     if (!(await invoke<boolean>('wants_settings'))) return;
-    setViewer(null); setCompare([]); setPlaces(null); setMenu(null); setDetail(null); setPicked(new Set()); setFocus(-1); setSearch('');
+    setViewer(null); setEditing(null); setCompare([]); setPlaces(null); setMenu(null); setDetail(null); setPicked(new Set()); setFocus(-1); setSearch('');
     setHome(false); setView({ t: 'settings' });
   };
 
@@ -180,7 +182,7 @@ export default function App() {
       listen<string>('notice', (e) => say(e.payload)),
       // Asked while the gates are shut: it's looked at again once they open.
       listen('settings', () => askedForSettings().catch(() => {})),
-      listen<boolean>('locked', (e) => { era.current++; if (e.payload) { setShut(true); setAsking(false); setToast(''); } setLib((l) => (e.payload || l?.hasPin ? null : l)); setViewer(null); setSaving(null); setSmartMenu(null); setPlaces(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setCompare([]); setMoving([]); setDeleting([]); setTrouble(null); setPast([]); setView({ t: 'videos' }); setHome(localStorage.getItem('hizou.home') !== 'false'); if (!e.payload) reload(); }),
+      listen<boolean>('locked', (e) => { era.current++; if (e.payload) { setShut(true); setAsking(false); setToast(''); } setLib((l) => (e.payload || l?.hasPin ? null : l)); setViewer(null); setEditing(null); setSaving(null); setSmartMenu(null); setPlaces(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setCompare([]); setMoving([]); setDeleting([]); setTrouble(null); setPast([]); setView({ t: 'videos' }); setHome(localStorage.getItem('hizou.home') !== 'false'); if (!e.payload) reload(); }),
     ];
     (async () => {
       const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -248,6 +250,10 @@ export default function App() {
   const browsing = !['stats', 'settings', 'tags', 'duplicates'].includes(view.t);
   const list = useMemo(() => (lib && browsing ? entries(lib, view, sort, filter, typed, deep) : []), [lib, view, sort, filter, typed, deep]);
   const byId = useMemo(() => new Map(lib?.rows.map((r) => [r.id, r])), [lib]);
+  // An edited picture: the viewer shows it as it is now.
+  useEffect(() => { setViewer((v) => (v && v.rows.some((r) => byId.get(r.id) && byId.get(r.id) !== r) ? { ...v, rows: v.rows.map((r) => byId.get(r.id) ?? r) } : v)); }, [byId]);
+  /** After a picture was edited or an earlier version brought back: its new cover is made. */
+  const edited = async () => { await reload(); if (await invoke<number>('make_media').catch(() => 0)) await reload(); };
   // The file you're on stays the one you're on when the list changes around it: keys like Delete go by this.
   const before = useRef(list);
   useLayoutEffect(() => {
@@ -518,7 +524,7 @@ export default function App() {
             : view.t === 'settings' ? <Settings {...{ lib, theme, setTheme, addFolder, reload, say, update, setUpdate, atHome, setAtHome, taps, setTaps, vault }} busy={!!job} scan={() => scan(true)} after={afterImport} />
               : list.length ? <Browse {...{ lib, list, size, shapes, mode, sort, acts, focus, picked }} setFocus={(i) => { setFocus(i); const r = list[i]?.row; if (detail != null && r) setDetail(r.id); }} place={viewKey(view)} onSort={pickSort} />
                 : <div className="hz-none"><p>{typed || filtering ? 'Nothing matches.' : view.t === 'favorites' ? 'Nothing here yet. Right-click a video or image to add it.' : 'Nothing here yet.'}</p></div>}
-          {shown && <Details lib={lib} row={shown} tagItems={tagItems} favorite={favorite} like={moreLike} go={(id) => go({ t: 'tag', id })} say={say} onClose={() => setDetail(null)} play={(from) => openRow(shown, from)} />}
+          {shown && <Details lib={lib} row={shown} tagItems={tagItems} favorite={favorite} like={moreLike} go={(id) => go({ t: 'tag', id })} say={say} onClose={() => setDetail(null)} play={(from) => openRow(shown, from)} edit={setEditing} edited={edited} />}
         </div>
         {browsing && picked.size > 0 && <div className="hz-picked"><b>{picked.size.toLocaleString()} selected</b>
           <TagBox className="hz-input" up fresh list={lib.tags} value={tagText[0]} onChange={(t) => setTagText([t, ''])} label="Add a tag to the selected files" placeholder="Add a tag" onPick={(n) => tagPicked(n, true)} />
@@ -537,7 +543,8 @@ export default function App() {
       {compared.length > 1 && <Compare {...{ lib }} rows={compared} onClose={() => setCompare([])} drop={(r) => setDeleting([r])} fav={favorite} />}
       {moving.length > 0 && <MoveTo {...{ lib, say }} rows={moving} onClose={() => setMoving([])} after={changedFiles} />}
       {deleting.length > 0 && <Delete {...{ say }} rows={deleting} onClose={() => setDeleting([])} after={changedFiles} />}
-      {viewer && <Viewer lib={lib} {...viewer} say={say} onClose={(r) => { setViewer(null); setFocus(list.findIndex((e) => e.row?.id === r.id)); }} />}
+      {viewer && <Viewer lib={lib} {...viewer} say={say} edit={setEditing} onClose={(r) => { setViewer(null); setFocus(list.findIndex((e) => e.row?.id === r.id)); }} />}
+      {editing && lib && <Editor row={editing} onClose={() => setEditing(null)} onSaved={edited} say={say} />}
     </div>
     {trouble && <VaultTrouble done={trouble} close={() => setTrouble(null)} />}
     {places && <Menu key={String(!!places.worlds)} x={places.x} y={places.y} items={placeItems(places)} onDone={() => setPlaces(null)} />}

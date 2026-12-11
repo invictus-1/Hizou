@@ -9,6 +9,7 @@ import './styles/themes.css';
 import '../installer/ui/worlds.css';
 import './styles/components.css';
 import './styles/app.css';
+import './styles/editor.css';
 import App from './App';
 
 // No browser context menu: this is an app, not a page.

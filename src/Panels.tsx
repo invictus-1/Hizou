@@ -10,6 +10,7 @@ import { TagBox } from './Tags';
 import { Vault } from './Vault';
 import type { VaultJob } from './vaultText';
 import { Button, cx, Dialog, Icon, IconButton, Pick, Ticker, useSaved } from './ui';
+import { editable } from './edit/Editor';
 import { SURPRISE, WORLDS } from './worlds';
 
 export type Say = (text: unknown) => void;
@@ -72,8 +73,9 @@ function ItemTags({ lib, row, info, play, tag, go }: { lib: Library; row: Row; i
   );
 }
 
-export function Details({ lib, row, onClose, play, tagItems, favorite, like, go, say, phone }: {
+export function Details({ lib, row, onClose, play, tagItems, favorite, like, go, say, phone, edit, edited }: {
   /** Without what only a PC can do. */ phone?: boolean;
+  /** Opens the editor. */ edit?: (r: Row) => void; /** After an earlier version came back. */ edited?: () => void;
   favorite: (r: Row) => void; like: (r: Row) => void;
   lib: Library; row: Row; onClose: () => void; play: (from?: number) => void; tagItems: (items: number[], name: string, on: boolean) => Promise<unknown>; go: (tag: number) => void; say: Say;
 }) {
@@ -100,6 +102,7 @@ export function Details({ lib, row, onClose, play, tagItems, favorite, like, go,
           <Button variant="primary" icon="play" onClick={() => play()}>{!row.video ? 'Open' : row.resume > 5 ? `Resume ${clock(row.resume)}` : 'Play'}</Button>
           <IconButton icon={row.fav ? 'heart-on' : 'heart'} label={row.fav ? 'Remove from favorites' : 'Add to favorites'} active={row.fav} onClick={() => favorite(row)} />
           <IconButton icon="spark" label="More like this" onClick={() => like(row)} />
+          {edit && editable(row, phone) && <IconButton icon="pen" label="Edit" onClick={() => edit(row)} />}
           {!phone && row.video && row.sealed < 2 && <IconButton icon="external" label="Open in Dōga (plays there aren't counted)" onClick={() => invoke('open_doga', { file: row.id }).catch(say)} />}
           {phone && row.sealed > 0 && <IconButton icon="copy" label="Save an ordinary copy in Download" onClick={() => invoke('vault_export', { files: [row.id], to: '/storage/emulated/0/Download' }).catch(say)} />}
           {!phone && row.sealed < 2 && <IconButton icon="folder" label="Show in File Explorer" onClick={() => invoke('show_in_folder', { file: row.id }).catch(say)} />}
@@ -115,6 +118,7 @@ export function Details({ lib, row, onClose, play, tagItems, favorite, like, go,
         {d && <ItemTags {...{ lib, row, play, go }} info={d} tag={(name, on) => tagItems([row.item], name, on).then(() => setTurn((n) => n + 1))} />}
         <section><h3>File</h3><dl>{facts.map(([k, v]) => <React.Fragment key={k}><dt>{k}</dt><dd>{v}</dd></React.Fragment>)}</dl>
           <p className="hz-path">{d?.path}</p>{d?.copies.map((c) => <p key={c} className="hz-path">Also at {c}</p>)}</section>
+        {!row.video && edited && <Older key={`${row.id}-${row.modified}`} row={row} phone={phone} edited={edited} say={say} />}
         {d?.info.details && <section><h3>Notes</h3><p>{d.info.details}</p></section>}
         {!!d?.urls.length && <section><h3>Links</h3>{d.urls.map((u) => <p key={u} className="hz-path">{u}</p>)}</section>}
         {!!d?.plays.length && <section><h3>Played</h3>{d.plays.slice(0, 20).map((t, i) => <p key={i} className="hz-when">{dateTime(t)}</p>)}{d.plays.length > 20 && <p className="hz-when">and {d.plays.length - 20} more</p>}</section>}
@@ -123,10 +127,48 @@ export function Details({ lib, row, onClose, play, tagItems, favorite, like, go,
   );
 }
 
+/** The picture as it was before it was edited, for 30 days. Bringing one back keeps the one it replaces. */
+function Older({ row, phone, edited, say }: { row: Row; phone?: boolean; edited: () => void; say: Say }) {
+  const [list, setList] = useState<Array<{ key: string; at: number; url: string }>>([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let on = true;
+    const urls: string[] = [];
+    (async () => {
+      const found = await invoke<Array<{ key: string; at: number; ext: string }>>('edit_older', { id: row.id });
+      const out = [];
+      for (const o of found.slice(0, phone ? 6 : 12)) {
+        const buf = await invoke<ArrayBuffer>('edit_older_picture', { id: row.id, key: o.key }).catch(() => null);
+        if (!on) return;
+        const url = buf ? URL.createObjectURL(new Blob([buf])) : '';
+        if (url) urls.push(url);
+        out.push({ key: o.key, at: o.at, url });
+      }
+      if (on) setList(out);
+    })().catch(() => {});
+    return () => { on = false; urls.forEach((u) => URL.revokeObjectURL(u)); };
+  }, []);
+  if (!list.length) return null;
+  const back = (key: string) => {
+    setBusy(true);
+    invoke('edit_bring_back', { id: row.id, key }).then(() => { say('Brought back. The one it replaced is kept for 30 days.'); edited(); }, (e) => { say(e); setBusy(false); });
+  };
+  return (
+    <section><h3>Earlier versions</h3>
+      <div className="hz-older">{list.map((o) => (
+        <figure key={o.key}>{o.url ? <img src={o.url} alt="" /> : <div className="hz-older-gone" />}
+          <figcaption>{dateTime(o.at)}</figcaption>
+          <Button disabled={busy || !o.url} onClick={() => back(o.key)}>Bring back</Button></figure>
+      ))}</div>
+      <p className="hz-when">Each one is kept for 30 days after it was replaced.</p>
+    </section>
+  );
+}
+
 /* ---------- Image viewer ---------- */
 const PACES = { 2: '2 seconds', 4: '4 seconds', 7: '7 seconds', 12: '12 seconds', 30: '30 seconds' };
 
-export function Viewer({ lib, rows, start, show, onClose, say }: { lib: Library; rows: Row[]; start: number; show?: boolean; onClose: (at: Row) => void; say: Say }) {
+export function Viewer({ lib, rows, start, show, onClose, say, edit }: { lib: Library; rows: Row[]; start: number; show?: boolean; onClose: (at: Row) => void; say: Say; edit: (r: Row) => void }) {
   const [i, setI] = useState(start);
   const [strip, setStrip] = useState(false);
   const [playing, setPlaying] = useState(!!show);
@@ -153,12 +195,14 @@ export function Viewer({ lib, rows, start, show, onClose, say }: { lib: Library;
   useEffect(() => {
     const key = async (e: KeyboardEvent) => {
       const k = e.key;
+      if (document.querySelector('.hz-cover')) return; // the editor, or a question
       if (e.ctrlKey && k === 'c') { invoke('copy_files', { files: [r.id] }).then(() => say('Copied'), say); return; }
       if (e.ctrlKey) return;
       if (k === 'Escape' || k === 'Backspace') close();
       else if (k === 's' || k === 'S') setStrip((s) => !s);
       else if ((k === 'p' || k === 'P') && !strip) setPlaying(!playing);
       else if (k === ' ' && playing) { e.preventDefault(); setPlaying(false); }
+      else if ((k === 'e' || k === 'E') && editable(r)) { setPlaying(false); edit(r); }
       else if (k === 'o') invoke('count_o', { item: r.item, up: true }).then(() => say('Counted'), say);
       else if (k === 'f' || k === 'F11') { e.preventDefault(); const w = getCurrentWindow(); w.setFullscreen(!(await w.isFullscreen())).catch(say); }
       else if (!strip && (k === 'ArrowRight' || k === 'ArrowDown' || k === ' ' || k === 'PageDown')) { e.preventDefault(); go(1); }
@@ -199,6 +243,7 @@ export function Viewer({ lib, rows, start, show, onClose, say }: { lib: Library;
         <IconButton icon="back" label="Back (Esc)" onClick={close} /><span className="hz-viewer-name">{label(r)}</span><span className="hz-viewer-n">{i + 1} / {rows.length}</span>
         {on && <Pick label="" value={pace} options={PACES as Record<string, string>} onChange={setPace} />}
         {rows.length > 1 && !strip && <IconButton icon={on ? 'pause' : 'play'} label={on ? 'Stop the slideshow (P)' : 'Slideshow (P)'} onClick={() => setPlaying(!playing)} />}
+        {!strip && editable(r) && <IconButton icon="pen" label="Edit (E)" onClick={() => { setPlaying(false); edit(r); }} />}
         <IconButton icon={strip ? 'image' : 'list'} label={strip ? 'One page at a time (S)' : 'Scroll all pages (S)'} onClick={() => setStrip(!strip)} />
       </div>
       {strip

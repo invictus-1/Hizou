@@ -1,5 +1,6 @@
 // Hizou on the phone: the gate, the hall, and the pages behind its doors. The library works like on
 // the PC (model.ts); this is only how it looks and feels in a hand.
+import { Editor } from '../edit/Editor';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -39,6 +40,7 @@ export default function Phone() {
   const [patience, setPatience] = useState(1);
   const [sheet, setSheet] = useState<'' | 'sort' | 'worlds' | 'pin'>(''), [detail, setDetail] = useState<number | null>(null);
   const [viewer, setViewer] = useState<{ ids: number[]; start: number } | null>(null);
+  const [editing, setEditing] = useState<number | null>(null);
   const [playing, setPlaying] = useState<Playing | null>(null), [opening, setOpening] = useState(false), [file, setFile] = useState(0);
   const [toast, setToast] = useState(''), timer = useRef(0);
   /** Counts the times everything was put away: what was asked for before that isn't shown after it. */
@@ -72,6 +74,8 @@ export default function Phone() {
   /** Is there anything new in the phone's folders? Not more than once a minute. */
   const looked = useRef(0);
   const peek = () => { if (Date.now() - looked.current < 60_000) return; looked.current = Date.now(); invoke('phone_look').catch(say); };
+  /** After a picture was edited or an earlier version brought back: its new cover is made. */
+  const edited = () => { load().catch(say); invoke('phone_look').catch(say); };
   /** Past the password, or there was none. */
   const comeIn = async () => {
     setShut(false);
@@ -82,7 +86,7 @@ export default function Phone() {
     invoke<{ last: VaultDone | null; running: VaultJob }>('vault_status').then((v) => { if (v.running) setVault(v.running); if (v.last) ended(v.last); }, () => {});
     if (!s.new && !s.there) say("The folder with your files isn't there. Is the SD card in?");
   };
-  const putAway = () => { era.current++; setLib(null); setPages(HALL); setViewer(null); setPlaying(null); setOpening(false); setDetail(null); setSheet(''); setBringing(''); setJob(''); setVault(null); setTrouble(null); setToast(''); forgetScrolls(); };
+  const putAway = () => { era.current++; setLib(null); setPages(HALL); setViewer(null); setEditing(null); setPlaying(null); setOpening(false); setDetail(null); setSheet(''); setBringing(''); setJob(''); setVault(null); setTrouble(null); setToast(''); forgetScrolls(); };
   const closeGate = async () => { setSlam(true); setGate('open'); await frame(); setGate('shut'); await wait(still() ? 0 : 260); invoke('gate_close').catch(say); };
 
   const drawn = useRef(0);
@@ -203,10 +207,11 @@ export default function Phone() {
               : <div className="hz-none"><p role="status">Opening your library…</p></div>}</div>}
         {!setup && !shut && v.t !== 'hall' && v.t !== 'settings' && <nav className="ph-nav" aria-label="Pages">{BAR.map(([to, icon, name]) => <button key={to.t} type="button" aria-current={pages[1]?.v.t === to.t ? 'page' : undefined} onClick={() => go(to)}><Icon name={icon} /><span>{name}</span></button>)}</nav>}
       </div>
-      {viewer && lib && rows.length > 0 && <Viewer lib={lib} rows={rows} start={Math.min(viewer.start, rows.length - 1)} favorite={favorite} say={say} details={(r) => setDetail(r.id)} onClose={(r) => { setViewer(null); change({ seen: list.findIndex((e) => e.row?.id === r.id) }); }} />}
+      {viewer && lib && rows.length > 0 && <Viewer lib={lib} rows={rows} start={Math.min(viewer.start, rows.length - 1)} favorite={favorite} say={say} details={(r) => setDetail(r.id)} edit={(r) => setEditing(r.id)} onClose={(r) => { setViewer(null); change({ seen: list.findIndex((e) => e.row?.id === r.id) }); }} />}
+      {editing != null && lib && byId.get(editing) && <Editor phone row={byId.get(editing)!} onClose={() => setEditing(null)} onSaved={edited} say={say} />}
       {opening && !playing && <div className="ph-opening"><div className="ph-spin" role="status" aria-label="Loading" /></div>}
       {playing && lib && <Player info={playing} row={byId.get(file)} {...{ favorite, autoTurn }} />}
-      {shown && lib && <Sheet title="Details" tall onClose={() => setDetail(null)}>{(close) => <Details phone lib={lib} row={shown} onClose={close} tagItems={tagItems} favorite={favorite} say={say}
+      {shown && lib && <Sheet title="Details" tall onClose={() => setDetail(null)}>{(close) => <Details phone lib={lib} row={shown} onClose={close} tagItems={tagItems} favorite={favorite} say={say} edit={(r) => { close(); setEditing(r.id); }} edited={edited}
         play={(at) => { if (viewer && !shown.video) return close(); leaveFor(() => openRow(shown, at)); }}
         like={(r) => { if (tagsOf(lib, r.item).length) leaveFor(() => go({ t: 'like', id: r.item })); else say('More like this goes by tags, and this one has none.'); }}
         go={(id) => leaveFor(() => go({ t: 'tag', id }))} />}</Sheet>}

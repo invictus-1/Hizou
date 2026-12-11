@@ -271,7 +271,8 @@ export function fileUrl(lib: Library, r: Row) {
   const f = lib.folders.get(r.folder), root = f && lib.roots.find((x) => x.id === f.root);
   if (!root) return ''; // its folder has just gone
   const rest = `${f.path}\\${r.name}`.slice(root.path.replace(/\\$/, '').length);
-  return `https://lib-${f.root}.hizou.example${rest.split('\\').map(encodeURIComponent).join('/')}`;
+  // The modified time makes an edited picture load again instead of coming from the cache.
+  return `https://lib-${f.root}.hizou.example${rest.split('\\').map(encodeURIComponent).join('/')}?${r.modified}`;
 }
 
 export const clock = (s: number) => {

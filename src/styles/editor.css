@@ -1,0 +1,90 @@
+/* The picture editor (edit/Editor.tsx), on the PC and the phone. The picture sits on black like in the
+   viewer; the tools take the theme's own colours. */
+.hz-editor { z-index: 60; display: flex; flex-direction: column; background: var(--canvas); color: var(--ink); animation: hz-ed-in 220ms cubic-bezier(.2, .8, .2, 1); }
+@keyframes hz-ed-in { from { opacity: 0; } }
+.hz-editor-bar { display: flex; align-items: center; gap: 6px; height: 48px; padding: 0 8px; flex: none; background: var(--surface); border-bottom: 1px solid var(--line); }
+.hz-editor-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.hz-editor-bar .gz-btn { margin-left: 6px; }
+.hz-editor-main { flex: 1; min-height: 0; display: flex; }
+.hz-editor-stage { position: relative; flex: 1; min-width: 0; overflow: hidden; background: #0b0b0b; user-select: none; }
+.hz-editor-pic { position: absolute; display: block; box-shadow: 0 2px 24px rgba(0, 0, 0, .5); transition: filter 0s; }
+.hz-editor-wait { position: absolute; inset: 0; display: grid; place-items: center; color: #aaa; animation: hz-ed-in 600ms 300ms both; }
+.hz-editor-tools { width: 340px; flex: none; display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--line); overflow-y: auto; }
+.hz-editor-tabs { display: flex; gap: 4px; padding: 10px; border-bottom: 1px solid var(--line); }
+.hz-editor-tab { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 4px; border: 0; border-radius: var(--radius-md); background: none; color: var(--ink-muted); font: inherit; font-size: 12px; cursor: pointer; transition: background 160ms ease, color 160ms ease; }
+.hz-editor-tab:hover { color: var(--ink); background: var(--surface-raised); }
+.hz-editor-tab.on { background: var(--accent-soft); color: var(--accent-ink); }
+.hz-editor-panel { display: flex; flex-direction: column; gap: 16px; padding: 16px; animation: hz-ed-in 180ms ease; }
+.hz-editor-panel > .gz-btn { align-self: flex-start; }
+.hz-editor-note { margin: auto 16px 16px; font-size: 12px; color: var(--ink-muted); }
+.hz-ed-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.hz-ed-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.hz-ratio { height: 30px; padding: 0 12px; border: 1px solid var(--line); border-radius: 99px; background: none; color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; transition: background 160ms ease, border-color 160ms ease; }
+.hz-ratio.on { background: var(--accent-soft); border-color: transparent; color: var(--accent-ink); }
+
+.hz-slider { display: grid; grid-template-columns: 1fr auto; row-gap: 6px; align-items: center; }
+.hz-slider-label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.hz-slider-label .gz-icon { width: 16px; height: 16px; color: var(--ink-muted); }
+.hz-slider-value { font-family: var(--font-mono); font-size: 12px; color: var(--ink-muted); min-width: 36px; text-align: right; font-variant-numeric: tabular-nums; }
+.hz-slider-value.on { color: var(--accent-ink); }
+.hz-slider input { grid-column: 1 / -1; -webkit-appearance: none; appearance: none; width: 100%; height: 22px; margin: 0; background: transparent; cursor: pointer; }
+.hz-slider input::-webkit-slider-runnable-track { height: 4px; border-radius: 99px; background: var(--line-strong); }
+.hz-slider input::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: var(--ink); border: 2px solid var(--surface); box-shadow: 0 1px 3px rgba(0, 0, 0, .3); }
+
+/* The crop box (Crop.tsx). */
+.hz-crop { position: absolute; inset: 0; z-index: 1; }
+.hz-crop-shade { position: absolute; background: rgba(0, 0, 0, .55); pointer-events: none; }
+.hz-crop-box { position: absolute; box-sizing: border-box; border: 1px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .5); cursor: move; touch-action: none; }
+.hz-crop-thirds { position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(to right, transparent calc(33.33% - .5px), rgba(255, 255, 255, .35) calc(33.33% - .5px) calc(33.33% + .5px), transparent calc(33.33% + .5px) calc(66.66% - .5px), rgba(255, 255, 255, .35) calc(66.66% - .5px) calc(66.66% + .5px), transparent calc(66.66% + .5px)),
+    linear-gradient(to bottom, transparent calc(33.33% - .5px), rgba(255, 255, 255, .35) calc(33.33% - .5px) calc(33.33% + .5px), transparent calc(33.33% + .5px) calc(66.66% - .5px), rgba(255, 255, 255, .35) calc(66.66% - .5px) calc(66.66% + .5px), transparent calc(66.66% + .5px)); }
+.hz-crop-h { position: absolute; width: 14px; height: 14px; background: #fff; border-radius: 3px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .5); transform: translate(-50%, -50%); touch-action: none; }
+.hz-crop-nw { left: 0; top: 0; cursor: nwse-resize; } .hz-crop-se { left: 100%; top: 100%; cursor: nwse-resize; }
+.hz-crop-ne { left: 100%; top: 0; cursor: nesw-resize; } .hz-crop-sw { left: 0; top: 100%; cursor: nesw-resize; }
+.hz-crop-n { left: 50%; top: 0; cursor: ns-resize; width: 24px; height: 8px; } .hz-crop-s { left: 50%; top: 100%; cursor: ns-resize; width: 24px; height: 8px; }
+.hz-crop-e { left: 100%; top: 50%; cursor: ew-resize; width: 8px; height: 24px; } .hz-crop-w { left: 0; top: 50%; cursor: ew-resize; width: 8px; height: 24px; }
+.hz-crop-size { position: absolute; left: 50%; bottom: -26px; transform: translateX(-50%); font-family: var(--font-mono); font-size: 11px; color: #fff; background: rgba(0, 0, 0, .6); padding: 2px 6px; border-radius: 4px; white-space: nowrap; pointer-events: none; }
+
+/* Drawing (Markup.tsx). */
+.hz-marks { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.hz-marks.is-drawing { pointer-events: auto; touch-action: none; }
+.hz-marks-svg { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.hz-marks.is-erasing .hz-marks-svg * { pointer-events: visiblePainted; }
+.hz-marks.is-erasing .hz-marks-svg [data-mark]:hover { filter: drop-shadow(0 0 3px var(--accent)); }
+.hz-marks-blurbox { pointer-events: all; }
+.hz-marks-text { position: absolute; transform: translateY(-.05em); min-width: 120px; padding: 0; margin: 0; border: 0; outline: 1px dashed rgba(255, 255, 255, .7); background: transparent; font-family: "IBM Plex Sans", "Segoe UI", sans-serif; font-weight: 600; line-height: 1; }
+.hz-marks-text::placeholder { color: rgba(255, 255, 255, .55); -webkit-text-stroke: 0; }
+.hz-markbar { display: flex; flex-direction: column; gap: 12px; }
+.hz-swatches, .hz-sizes { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.hz-swatch { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid rgba(127, 127, 127, .55); padding: 0; cursor: pointer; }
+.hz-swatch[aria-checked="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+.hz-size-dot { width: 30px; height: 30px; border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; color: var(--ink-muted); }
+.hz-size-dot span { border-radius: 50%; background: currentColor; }
+.hz-size-dot[aria-checked="true"] { background: var(--accent-soft); color: var(--accent-ink); }
+
+/* Earlier versions, in a picture's details. */
+.hz-older { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 8px; }
+.hz-older figure { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.hz-older img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--radius-sm); background: var(--surface-raised); }
+.hz-older figcaption { font-size: 11px; color: var(--ink-muted); }
+.hz-older .gz-btn { height: 28px; padding: 0 8px; font-size: 12px; }
+
+/* On the phone: the tools go under the picture, and everything is big enough for a thumb. */
+.hz-editor.phone { padding: var(--in-top, 0) var(--in-right, 0) 0 var(--in-left, 0); background: var(--surface); }
+.hz-editor.phone .hz-editor-bar { height: 56px; border: 0; }
+.hz-editor.phone .hz-editor-main { flex-direction: column; }
+.hz-editor.phone .hz-editor-tools { width: auto; max-height: 46vh; border: 0; border-top: 1px solid var(--line); padding-bottom: var(--in-bottom, 0); flex-direction: column-reverse; justify-content: flex-end; }
+.hz-editor.phone .hz-editor-tabs { border: 0; border-top: 1px solid var(--line); padding: 6px 10px; }
+.hz-editor.phone .hz-editor-tab { font-size: 13px; padding: 10px 4px; }
+.hz-editor.phone .hz-editor-panel { gap: 14px; padding: 14px 16px; overflow-y: auto; }
+.hz-editor.phone .hz-ed-row { gap: 8px; }
+.hz-editor.phone .hz-ed-row .gz-iconbtn { width: 48px; height: 48px; }
+.hz-editor.phone .hz-ratio { height: 38px; padding: 0 16px; font-size: 14px; }
+.hz-editor.phone .hz-swatch { width: 32px; height: 32px; }
+.hz-editor.phone .hz-size-dot { width: 40px; height: 40px; }
+.hz-editor.phone .hz-crop-h { width: 26px; height: 26px; border-radius: 6px; }
+.hz-editor.phone .hz-crop-n, .hz-editor.phone .hz-crop-s { width: 40px; height: 14px; }
+.hz-editor.phone .hz-crop-e, .hz-editor.phone .hz-crop-w { width: 14px; height: 40px; }
+.hz-editor.phone .hz-slider input { height: 34px; }
+.hz-editor.phone .hz-slider input::-webkit-slider-thumb { width: 26px; height: 26px; margin-top: -11px; }
+@media (prefers-reduced-motion: reduce) { .hz-editor, .hz-editor-panel, .hz-editor-wait { animation: none; } }

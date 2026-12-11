@@ -1,0 +1,116 @@
+// Editing pictures on the PC, on made-up ones only: node tests/edit.mjs <empty work folder>
+// Turns, crops, brightens and draws on a picture, saves it, brings the old one back, saves a BMP as
+// a JPEG, and leaves without saving. Pictures are made by tests/edit-pics.py.
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { launch, sleep } from './drive.mjs';
+const work = resolve(process.argv[2]);
+const data = work + '/data', pics = resolve(work, 'pics');
+mkdirSync(data, { recursive: true }); mkdirSync(pics, { recursive: true });
+execFileSync('python', ['-I', resolve(import.meta.dirname, 'edit-pics.py'), pics]);
+const size = (f) => execFileSync('python', ['-I', resolve(import.meta.dirname, 'edit-pics.py'), '--size', resolve(pics, f)]).toString().trim();
+let fails = 0;
+const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name} ${extra}`); if (!ok) fails++; };
+const h = await launch(data);
+const has = (sel) => h.run(`return !!document.querySelector(${JSON.stringify(sel)})`);
+const spot = async (n) => JSON.parse(await h.run(`const c=[...document.querySelectorAll('.hz-card')].find(c=>c.querySelector('.hz-name').textContent===${JSON.stringify(n)}).querySelector('.hz-pic').getBoundingClientRect(); return JSON.stringify([c.x+c.width/2,c.y+c.height/2])`));
+const mouse = async (type, [x, y], buttons = 1) => h.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons, clickCount: 1 });
+const press = async (at, clickCount = 1) => { for (const type of ['mousePressed', 'mouseReleased']) await h.send('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', buttons: 1, clickCount }); };
+const button = (t, within = 'body') => h.run(`const b=[...document.querySelectorAll(${JSON.stringify(within + ' button')})].find(b=>b.textContent.trim()===${JSON.stringify(t)}||b.title===${JSON.stringify(t)}||b.getAttribute('aria-label')===${JSON.stringify(t)}); if(!b) throw new Error('no button '+${JSON.stringify(t)}); if(b.disabled) throw new Error('button off: '+${JSON.stringify(t)}); b.click()`);
+const idOf = (name) => h.run(`const l=await window.__TAURI_INTERNALS__.invoke('library'); return l.rows.find(r=>r[5]===${JSON.stringify(name)})?.[0]`);
+const open = async (name) => { const at = await spot(name); await press(at); await sleep(120); await press(at, 2); await h.until(`document.querySelector('.hz-viewer-name')?.textContent===${JSON.stringify(name.replace(/\.[^.]+$/, ''))} || document.querySelector('.hz-viewer-name')?.textContent===${JSON.stringify(name)}`); };
+const editorReady = () => h.until(`document.querySelector('.hz-editor canvas.hz-editor-pic')?.width > 0`);
+try {
+  await h.until(`document.querySelector('.hz-welcome')`);
+  await h.run(`localStorage.setItem('hizou.home','false'); localStorage.setItem('hizou.view','{"t":"images"}'); localStorage.setItem('hizou.sort','{"by":"name","desc":false,"seed":1}')`);
+  await h.invoke('add_root', { path: pics });
+  await h.run(`setTimeout(() => window.__TAURI_INTERNALS__.invoke('remap'), 50)`);
+  await h.until(`document.querySelectorAll('.hz-card').length >= 4 && !document.querySelector('.hz-job')`, 60000); await sleep(1200);
+  const names = await h.run(`return [...document.querySelectorAll('.hz-card .hz-name')].map(n=>n.textContent)`);
+  console.log('pictures:', names.join(', '));
+  const sea = await idOf('sea.jpg');
+
+  // A moving picture has no Edit button.
+  await open(names.find((n) => n.startsWith('wave')));
+  check('a GIF has no Edit button', !(await has('.hz-viewer-bar button[aria-label="Edit (E)"]')));
+  await h.key('Escape', 'Escape', 27); await sleep(500);
+
+  // Turn, crop to a square, brighten and draw, then save.
+  const before = size('sea.jpg');
+  await open(names.find((n) => n.startsWith('sea')));
+  check('a JPEG has an Edit button', await has('.hz-viewer-bar button[aria-label="Edit (E)"]'));
+  await h.key('e', 'KeyE', 69);
+  await editorReady();
+  check('E opens the editor', await has('.hz-editor'));
+  await h.shot(work + '/1-editor.png');
+  await button('Turn right (R)', '.hz-editor');
+  await button('Square', '.hz-editor'); await sleep(300);
+  await h.shot(work + '/2-crop.png');
+  await button('Light and colour', '.hz-editor'); await sleep(200);
+  await h.run(`const i=document.querySelector('.hz-slider input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'40'); i.dispatchEvent(new Event('input',{bubbles:true}))`);
+  await sleep(200);
+  check('the brightness shows', (await h.run(`return document.querySelector('.hz-slider-value').textContent`)) === '+40');
+  await h.shot(work + '/3-light.png');
+  await button('Draw', '.hz-editor'); await sleep(200);
+  const r = JSON.parse(await h.run(`const b=document.querySelector('.hz-editor-pic').getBoundingClientRect(); return JSON.stringify([b.x,b.y,b.width,b.height])`));
+  const from = [r[0] + r[2] * 0.2, r[1] + r[3] * 0.3], to = [r[0] + r[2] * 0.8, r[1] + r[3] * 0.7];
+  await mouse('mousePressed', from);
+  for (let k = 1; k <= 12; k++) await mouse('mouseMoved', [from[0] + (to[0] - from[0]) * k / 12, from[1] + (to[1] - from[1]) * Math.sin(k / 4) ]);
+  await mouse('mouseReleased', to, 0); await sleep(200);
+  check('a pen stroke is drawn', (await h.run(`return document.querySelectorAll('.hz-marks-svg [data-mark]').length`)) > 0);
+  await h.shot(work + '/4-draw.png');
+  await h.key('z', 'KeyZ', 90, 2); await sleep(150);
+  check('Ctrl+Z takes the stroke back', (await h.run(`return document.querySelectorAll('.hz-marks-svg [data-mark]').length`)) === 0);
+  await h.key('y', 'KeyY', 89, 2); await sleep(150);
+  check('Ctrl+Y puts it back', (await h.run(`return document.querySelectorAll('.hz-marks-svg [data-mark]').length`)) > 0);
+  await button('Save', '.hz-editor');
+  await h.until(`!document.querySelector('.hz-editor')`, 30000); await sleep(800);
+  const after = size('sea.jpg');
+  const [w, hh] = after.split('x').map(Number);
+  check('saved as a square', w === hh && after !== before, `${before} -> ${after}`);
+  check('the viewer shows the new one', await h.run(`const i=document.querySelector('.hz-page img'); await i.decode(); return i.naturalWidth===i.naturalHeight`));
+  const older = await h.invoke('edit_older', { id: sea });
+  check('the old one is kept', older.length === 1, JSON.stringify(older));
+  check('nothing else in the folder', readdirSync(pics).length === 4, readdirSync(pics).join(', '));
+  await h.key('Escape', 'Escape', 27); await sleep(600);
+
+  // Its details show the earlier version; bringing it back swaps them.
+  await press(await spot(names.find((n) => n.startsWith('sea')))); await sleep(600);
+  await h.until(`document.querySelector('.hz-older img')`);
+  await h.run(`document.querySelector('.hz-older').scrollIntoView()`); await sleep(300);
+  await h.shot(work + '/5-earlier.png');
+  await button('Bring back', '.hz-older');
+  await h.until(`!document.querySelector('.hz-older button:disabled')`, 20000); await sleep(1000);
+  check('bringing back puts the old one in place', size('sea.jpg') === before, size('sea.jpg'));
+  check('and keeps the edited one', (await h.invoke('edit_older', { id: sea })).length === 1);
+  await h.run(`document.querySelector('.hz-details-head button').click()`); await sleep(500);
+
+  // A BMP comes back as a JPEG beside nothing.
+  await open(names.find((n) => n.startsWith('old')));
+  await h.key('e', 'KeyE', 69); await editorReady();
+  await button('Flip sideways (H)', '.hz-editor');
+  await h.key('s', 'KeyS', 83, 2);
+  await h.until(`!document.querySelector('.hz-editor')`, 30000); await sleep(800);
+  check('a BMP is saved as a JPEG', existsSync(resolve(pics, 'old.jpg')) && !existsSync(resolve(pics, 'old.bmp')), readdirSync(pics).join(', '));
+  await h.key('Escape', 'Escape', 27); await sleep(500);
+
+  // Leaving with changes asks first.
+  await open(names.find((n) => n.startsWith('plant')));
+  await h.key('e', 'KeyE', 69); await editorReady();
+  await h.key('r', 'KeyR', 82); await sleep(150);
+  await h.key('Escape', 'Escape', 27); await sleep(300);
+  check('leaving asks first', await h.run(`return document.querySelector('.hz-editor [role=dialog]')?.textContent.includes('Leave without saving')`));
+  await h.shot(work + '/6-leave.png');
+  await button('Keep editing'); await sleep(200);
+  check('keep editing stays', (await has('.hz-editor')) && !(await has('.hz-editor [role=dialog]')));
+  await h.key('Escape', 'Escape', 27); await sleep(200);
+  await button('Leave'); await sleep(400);
+  check('leave closes it and the viewer is still there', !(await has('.hz-editor')) && (await has('.hz-viewer')));
+  check('nothing was saved', (await h.invoke('edit_older', { id: await idOf('plant.png') })).length === 0);
+  await h.key('Escape', 'Escape', 27); await sleep(300);
+  check('no errors on the page', h.errors.length === 0, h.errors.join(' | '));
+} catch (e) { console.log('FAIL', e.message); fails++; await h.shot(work + '/failed.png').catch(() => {}); }
+await h.close();
+console.log(fails ? `${fails} failed` : 'all ok');
+process.exit(fails ? 1 : 0);

@@ -6,11 +6,12 @@ import { fileUrl, label, type Library, type Row } from '../model';
 import { grow, settle, still } from '../motion';
 import { cx, IconButton } from '../ui';
 import { useBack } from './back';
+import { editable } from '../edit/Editor';
 
 const GAP = 16, MOST = 8, EASE = 'transform 220ms cubic-bezier(.2,.8,.2,1)';
 type Point = { x: number; y: number };
 
-export function Viewer({ lib, rows, start, onClose, favorite, details, say }: { lib: Library; rows: Row[]; start: number; onClose: (at: Row) => void; favorite: (r: Row) => void; details: (r: Row) => void; say: (t: unknown) => void }) {
+export function Viewer({ lib, rows, start, onClose, favorite, details, edit, say }: { lib: Library; rows: Row[]; start: number; onClose: (at: Row) => void; favorite: (r: Row) => void; details: (r: Row) => void; edit: (r: Row) => void; say: (t: unknown) => void }) {
   const [i, setI] = useState(start), [bars, setBars] = useState(true), [strip, setStrip] = useState(false);
   const r = rows[i], shell = useRef<HTMLDivElement>(null), belt = useRef<HTMLDivElement>(null), reel = useRef<HTMLDivElement>(null);
   const now = useRef({ i, n: rows.length }); now.current = { i, n: rows.length };
@@ -130,6 +131,7 @@ export function Viewer({ lib, rows, start, onClose, favorite, details, say }: { 
         <IconButton icon={r.fav ? 'heart-on' : 'heart'} label={r.fav ? 'Remove from favorites' : 'Add to favorites'} active={r.fav} onClick={() => favorite(r)} />
         <IconButton icon="plus" label="Add one to the O-count" onClick={() => invoke('count_o', { item: r.item, up: true }).then(() => say('Counted'), say)} />
         {rows.length > 1 && <IconButton icon={strip ? 'image' : 'list'} label={strip ? 'One page at a time' : 'Scroll all pages'} onClick={() => setStrip(!strip)} />}
+        {!strip && editable(r, true) && <IconButton icon="pen" label="Edit" onClick={() => edit(r)} />}
         <IconButton icon="info" label="Details" onClick={() => details(r)} /></div>
     </div>
   );
