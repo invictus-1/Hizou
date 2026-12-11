@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { bytes, clock, coverUrl, dateTime, fileUrl, label, many, mediaUrl, quality, type Library, type Row, type Tag } from './model';
+import { bytes, clock, coverUrl, dateTime, fileUrl, label, many, mediaUrl, quality, WORDS, type Library, type Row, type Tag } from './model';
 import { grow, settle } from './motion';
 import { TagBox } from './Tags';
 import { Vault, type VaultJob } from './Vault';
@@ -20,16 +20,19 @@ type Info = {
   tags: Array<[number, number | null, number | null]>;
   info: { vcodec: string | null; acodec: string | null; fps: number | null; bitrate: number | null; details: string | null; date: string | null };
 };
-type Shot = { t: number; x: number; y: number; w: number; h: number };
+export type Shot = { t: number; x: number; y: number; w: number; h: number };
+
+/** The little pictures from all through a video, and where each is on their one big sheet. */
+export const sheetOf = (item: number, at: number) => mediaUrl(`sprite/${item}.jpg?${at}`);
+export const shotsOf = (item: number, at: number): Promise<Shot[]> => fetch(mediaUrl(`sprite/${item}.vtt?${at}`)).then((r) => r.text()).then((t) => [...t.matchAll(/(\d+):(\d+):([\d.]+) -->.*\r?\n.*#xywh=(\d+),(\d+),(\d+),(\d+)/g)]
+  .map((m) => ({ t: +m[1] * 3600 + +m[2] * 60 + +m[3], x: +m[4], y: +m[5], w: +m[6], h: +m[7] })));
 
 function Scenes({ item, at, play }: { item: number; at: number; play: (at: number) => void }) {
   const [shots, setShots] = useState<Shot[]>([]);
   useEffect(() => {
     let on = true;
     setShots([]);
-    fetch(mediaUrl(`sprite/${item}.vtt?${at}`)).then((r) => r.text()).then((t) => {
-      const all = [...t.matchAll(/(\d+):(\d+):([\d.]+) -->.*\r?\n.*#xywh=(\d+),(\d+),(\d+),(\d+)/g)]
-        .map((m) => ({ t: +m[1] * 3600 + +m[2] * 60 + +m[3], x: +m[4], y: +m[5], w: +m[6], h: +m[7] }));
+    shotsOf(item, at).then((all) => {
       const n = Math.min(12, all.length);
       if (on) setShots(Array.from({ length: n }, (_, i) => all[Math.floor(((i + 0.5) * all.length) / n)]));
     }).catch(() => {});
@@ -41,7 +44,7 @@ function Scenes({ item, at, play }: { item: number; at: number; play: (at: numbe
       const k = 78 / s.w;
       return (
         <button key={i} type="button" title={`Play from ${clock(s.t)}`} onClick={() => play(s.t)} style={{ height: Math.min(78, s.h * k) }}>
-          <i style={{ width: s.w, height: s.h, transform: `scale(${k})`, backgroundImage: `url(${mediaUrl(`sprite/${item}.jpg?${at}`)})`, backgroundPosition: `-${s.x}px -${s.y}px` }} />
+          <i style={{ width: s.w, height: s.h, transform: `scale(${k})`, backgroundImage: `url(${sheetOf(item, at)})`, backgroundPosition: `-${s.x}px -${s.y}px` }} />
         </button>);
     })}</div></section>
   );
@@ -68,7 +71,8 @@ function ItemTags({ lib, row, info, play, tag, go }: { lib: Library; row: Row; i
   );
 }
 
-export function Details({ lib, row, onClose, play, tagItems, favorite, like, go, say }: {
+export function Details({ lib, row, onClose, play, tagItems, favorite, like, go, say, phone }: {
+  /** Without what only a PC can do. */ phone?: boolean;
   favorite: (r: Row) => void; like: (r: Row) => void;
   lib: Library; row: Row; onClose: () => void; play: (from?: number) => void; tagItems: (items: number[], name: string, on: boolean) => Promise<unknown>; go: (tag: number) => void; say: Say;
 }) {
@@ -80,7 +84,7 @@ export function Details({ lib, row, onClose, play, tagItems, favorite, like, go,
   const src = coverUrl(lib, row);
   const facts: Array<[string, React.ReactNode]> = [
     ['Modified', dateTime(row.modified)], ['Created', dateTime(row.created)], ['Added', dateTime(row.added)], ['Size', bytes(row.size)],
-    ...(row.sealed ? [['Kept as', row.sealed === 2 ? 'Only in Hizou, encrypted' : 'A file and an encrypted copy'] as [string, string]] : []),
+    ...(row.sealed && !phone ? [['Kept as', row.sealed === 2 ? 'Only in Hizou, encrypted' : 'A file and an encrypted copy'] as [string, string]] : []),
     ...(row.w ? [['Picture', `${row.w} × ${row.h}${quality(row) && ` (${quality(row)})`}`] as [string, string]] : []),
     ...(row.video ? [['Length', clock(row.dur)], ['Format', [d?.info.vcodec, d?.info.acodec, d?.info.fps && `${Math.round(d.info.fps * 100) / 100} fps`].filter(Boolean).join(', ')], ['Watched', clock(row.watched)]] as Array<[string, string]> : []),
   ];
@@ -95,8 +99,8 @@ export function Details({ lib, row, onClose, play, tagItems, favorite, like, go,
           <Button variant="primary" icon="play" onClick={() => play()}>{!row.video ? 'Open' : row.resume > 5 ? `Resume ${clock(row.resume)}` : 'Play'}</Button>
           <IconButton icon={row.fav ? 'heart-on' : 'heart'} label={row.fav ? 'Remove from favorites' : 'Add to favorites'} active={row.fav} onClick={() => favorite(row)} />
           <IconButton icon="spark" label="More like this" onClick={() => like(row)} />
-          {row.video && row.sealed < 2 && <IconButton icon="external" label="Open in Dōga (plays there aren't counted)" onClick={() => invoke('open_doga', { file: row.id }).catch(say)} />}
-          {row.sealed < 2 && <IconButton icon="folder" label="Show in File Explorer" onClick={() => invoke('show_in_folder', { file: row.id }).catch(say)} />}
+          {!phone && row.video && row.sealed < 2 && <IconButton icon="external" label="Open in Dōga (plays there aren't counted)" onClick={() => invoke('open_doga', { file: row.id }).catch(say)} />}
+          {!phone && row.sealed < 2 && <IconButton icon="folder" label="Show in File Explorer" onClick={() => invoke('show_in_folder', { file: row.id }).catch(say)} />}
         </div>
         <div className="hz-counts">
           <div><Ticker key={row.id} n={row.plays} /><span>{row.plays === 1 ? 'play' : 'plays'}</span></div>
@@ -216,7 +220,7 @@ function Months({ title, data }: { title: string; data: Array<[string, number]> 
     }
   }
   const shown = all.slice(-36), max = Math.max(1, ...shown.map((m) => m[1]));
-  const name = (k: string) => new Date(k + '-15T12:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const name = (k: string) => new Date(k + '-15T12:00').toLocaleDateString(WORDS, { month: 'long', year: 'numeric' });
   return (
     <section className="hz-chart"><h2>{title}</h2>
       <p>{at == null ? (shown.length ? `Busiest month: ${max.toLocaleString()}` : 'Nothing yet') : `${name(shown[at][0])}: ${shown[at][1].toLocaleString()}`}</p>

@@ -14,7 +14,7 @@ import './styles/home.css';
 import './styles/locks.css';
 
 /** Markup from worlds.js, drawn once per world. */
-const Drawn = React.memo(({ className, html }: { className: string; html: string }) => <div className={className} aria-hidden="true" dangerouslySetInnerHTML={{ __html: html }} />);
+export const Drawn = React.memo(({ className, html }: { className: string; html: string }) => <div className={className} aria-hidden="true" dangerouslySetInnerHTML={{ __html: html }} />);
 
 /* ---------- the gate ---------- */
 export const Gate = ({ open, slam, look }: { open: boolean; slam: boolean; look: string }) => {
@@ -57,8 +57,8 @@ export const Lock = ({ look, enter }: { look: string; enter: () => void }) => {
 const { tape, picture, books, box, reel, heart, glass, label } = THINGS;
 type Thing = typeof tape;
 type Door = { to: View; sign: string; name: string; things: Thing[]; n: (lib: Library) => string };
-const inView = (lib: Library, f: (r: Library['rows'][number]) => unknown) => lib.rows.reduce((n, r) => n + (r.main && !r.missing && f(r) ? 1 : 0), 0);
-const DOORS: Door[] = [
+export const inView = (lib: Library, f: (r: Library['rows'][number]) => unknown) => lib.rows.reduce((n, r) => n + (r.main && !r.missing && f(r) ? 1 : 0), 0);
+export const DOORS: Door[] = [
   { to: { t: 'videos' }, sign: '映', name: 'Videos', things: [reel, tape], n: (l) => inView(l, (r) => r.video).toLocaleString() },
   { to: { t: 'images' }, sign: '画', name: 'Images', things: [picture], n: (l) => inView(l, (r) => !r.video).toLocaleString() },
   { to: { t: 'continue' }, sign: '続', name: 'Continue watching', things: [glass, tape], n: (l) => inView(l, (r) => r.resume > 5 && (!r.dur || r.resume < r.dur * 0.95)).toLocaleString() },
@@ -68,7 +68,7 @@ const DOORS: Door[] = [
 ];
 
 /** The shelves behind a door. */
-const inside = (things: Thing[], i: number, pairs: string[][]) => `<svg class="hm-inside" viewBox="0 0 160 320" preserveAspectRatio="xMidYMax slice">${[0, 1, 2, 3].map((row) => `<rect y="${72 + row * 80}" width="160" height="8" class="ws-plank"/>${
+export const inside = (things: Thing[], i: number, pairs: string[][]) => `<svg class="hm-inside" viewBox="0 0 160 320" preserveAspectRatio="xMidYMax slice">${[0, 1, 2, 3].map((row) => `<rect y="${72 + row * 80}" width="160" height="8" class="ws-plank"/>${
   [-50, 0, 50].map((x, col) => { const [a, b] = pairs[((row * 3 + col) * 5 + i) % pairs.length]; return `<g transform="translate(${80 + x} ${72 + row * 80})">${things[(row + col) % things.length](a, b)}</g>`; }).join('')}`).join('')}</svg>`;
 
 export function Home({ lib, lit, world, worlds, surprise, asking, unlock, work, update, setUpdate, go, leave, say }: {

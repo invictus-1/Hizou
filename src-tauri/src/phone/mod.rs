@@ -1,0 +1,340 @@
+//! Hizou on the phone: starting up, and the commands only the phone has. Everything else is the
+//! same code as on the PC.
+
+mod bring;
+pub mod order;
+pub mod stage;
+
+use crate::db::{self, Lib};
+use crate::library::{self, Res};
+use crate::{eye, gate, player, secure, tags, vault};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, OnceLock};
+use tauri::plugin::PluginHandle;
+use tauri::{AppHandle, Emitter, Manager, State, Wry};
+
+/// PhonePlugin.kt, for what only Android can do.
+static ANDROID: OnceLock<PluginHandle<Wry>> = OnceLock::new();
+static APP: OnceLock<AppHandle> = OnceLock::new();
+
+fn ask(what: &str, args: Value) -> Res<Value> {
+    ANDROID.get().ok_or("Hizou is still starting.")?.run_mobile_plugin::<Value>(what, args).map_err(|e| e.to_string())
+}
+
+/// `ask`, without waiting for it.
+fn tell(what: &'static str, args: Value) {
+    std::thread::spawn(move || drop(ask(what, args)));
+}
+
+/// Locks, and closes what's open. Whatever is on screen goes first.
+pub fn put_away(app: &AppHandle) {
+    let lib = app.state::<Lib>();
+    let player = player::get(app);
+    if let Some(p) = &player {
+        p.hush();
+        p.forget();
+    }
+    lib.inside.store(false, Ordering::SeqCst);
+    if lib.has_pin.load(Ordering::Relaxed) {
+        lib.unlocked.store(false, Ordering::Relaxed);
+    }
+    let _ = app.emit("locked", lib.gate_shut());
+    if let Some(p) = player {
+        p.close_all(app);
+    }
+}
+
+pub fn hide_now(app: &AppHandle) {
+    put_away(app);
+    tell("leave", json!({}));
+}
+
+/// Opens the encrypted library with the keys the password gave.
+pub fn open_vault(_: &AppHandle, lib: &Lib, keys: Arc<vault::Keys>) -> Res<()> {
+    if let Err(e) = lib.enter(keys.clone(), false) {
+        if !db::damaged(&e) || lib.opens_backup(&keys) != Some(true) {
+            return Err(e);
+        }
+        // Only favourites, plays and the like can be missing from a backup. Better than no library.
+        lib.enter_restored(keys)?;
+    }
+    settle(lib);
+    let (dir, keys) = (lib.dir.clone(), lib.keys());
+    std::thread::spawn(move || Lib::daily_backup(&dir, keys));
+    Ok(())
+}
+
+/// Where the covers are.
+fn settle(lib: &Lib) {
+    *lib.pictures.write().unwrap_or_else(|e| e.into_inner()) = bring::place(lib).map(|p| p.join("library").join("media"));
+}
+
+/* ---------- leaving and coming back ---------- */
+
+/// When Hizou went out of sight. 0 while it's there.
+static AWAY: AtomicI64 = AtomicI64::new(0);
+
+/// Minutes until the gates shut by themselves after leaving. 0: at once. -1: never.
+fn patience(lib: &Lib) -> i64 {
+    lib.meta("phone_patience").and_then(|v| v.parse().ok()).unwrap_or(1)
+}
+
+fn shut_if_late(app: &AppHandle) {
+    let (lib, since) = (app.state::<Lib>(), AWAY.load(Ordering::SeqCst));
+    if since == 0 || !lib.has_gate.load(Ordering::SeqCst) || lib.gate_shut() {
+        return;
+    }
+    let wait = patience(&lib);
+    // A clock that went back counts as late.
+    let gone = db::now() - since;
+    if wait >= 0 && (gone >= wait * 60_000 || gone < 0) {
+        put_away(app);
+    }
+}
+
+/// Kotlin says when Hizou goes out of sight, and waits for this before it shows it again.
+#[no_mangle]
+pub extern "system" fn Java_app_hizou_library_Native_away(_: jni::JNIEnv, _: jni::objects::JClass, away: jni::sys::jboolean) {
+    let Some(app) = APP.get() else { return };
+    if away == 0 {
+        shut_if_late(app);
+        AWAY.store(0, Ordering::SeqCst);
+        return;
+    }
+    AWAY.store(db::now(), Ordering::SeqCst);
+    if let Some(p) = player::get(app) {
+        let _ = p.control(app, "pause", "yes");
+    }
+    shut_if_late(app);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        // Android may stop this with the app. Then it's looked at when Hizou comes back.
+        while AWAY.load(Ordering::SeqCst) != 0 {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            shut_if_late(&app);
+        }
+    });
+}
+
+/// A call, another app's sound, or headphones that were pulled out.
+#[no_mangle]
+pub extern "system" fn Java_app_hizou_library_Native_hush(_: jni::JNIEnv, _: jni::objects::JClass) {
+    if let Some((app, p)) = APP.get().and_then(|a| Some((a, player::get(a)?))) {
+        let _ = p.control(app, "pause", "yes");
+    }
+}
+
+/* ---------- commands ---------- */
+
+/// What the first screen needs to know.
+#[tauri::command(async)]
+fn phone_start(lib: State<Lib>) -> Res<Value> {
+    let files = ask("access", json!({}))?;
+    let from = bring::place(&lib);
+    Ok(json!({ "access": files["on"], "places": files["places"], "patience": patience(&lib), "new": library::is_empty(&lib) && from.is_none(),
+        "from": from.as_ref().map(|p| p.to_string_lossy().into_owned()), "there": from.is_none_or(|p| p.join("files").is_dir()) }))
+}
+
+/// Android's own screen, where Hizou is allowed to read folders.
+#[tauri::command(async)]
+fn phone_allow() -> Res<()> {
+    ask("allow", json!({})).map(|_| ())
+}
+
+/// The folders in a folder, and whether each is a vault.
+#[tauri::command(async)]
+fn phone_folders(path: String) -> Res<Value> {
+    let at = Path::new(&path);
+    let mut all: Vec<(String, PathBuf)> = std::fs::read_dir(at)
+        .map_err(|_| "This folder can't be opened.")?
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+        .filter(|f| !f.0.starts_with('.'))
+        .collect();
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
+    all.sort_by_cached_key(|f| f.0.to_lowercase());
+    all.sort_by(|a, b| order::natural(&wide(&a.0), &wide(&b.0)));
+    let up = at.parent().map(|p| p.to_string_lossy().into_owned());
+    Ok(json!({ "path": path, "up": up, "vault": bring::is_vault(at), "folders": all.into_iter().map(|(name, p)| json!({ "name": name, "path": p.to_string_lossy(), "vault": bring::is_vault(&p) })).collect::<Vec<_>>() }))
+}
+
+/// Opens a vault from the PC with its password.
+#[tauri::command(async)]
+fn phone_bring(app: AppHandle, lib: State<Lib>, path: String, password: String) -> Res<()> {
+    if lib.busy.swap(true, Ordering::SeqCst) {
+        return Err("Hizou is still busy with the last job. Try again when it's done.".into());
+    }
+    if let Some(p) = player::get(&app) {
+        p.close_all(&app);
+    }
+    let done = bring::bring(&lib, Path::new(&path), &password);
+    lib.busy.store(false, Ordering::SeqCst);
+    done?;
+    settle(&lib);
+    lib.inside.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn phone_patience(lib: State<Lib>, minutes: i64) -> Res<()> {
+    lib.set_meta("phone_patience", Some(&minutes.clamp(-1, 60).to_string()))
+}
+
+/// The library as on the PC, but only with what's really on the phone.
+#[tauri::command(async)]
+fn library(lib: State<Lib>) -> Res<tauri::ipc::Response> {
+    loop {
+        let all = library::open(&lib);
+        let mut v = library::everything(&lib, all)?;
+        let here = bring::here(&lib)?;
+        let rows = match v["rows"].take() {
+            Value::Array(rows) => rows,
+            _ => Vec::new(),
+        };
+        v["away"] = rows.iter().filter(|r| !r[0].as_i64().is_some_and(|f| here.contains(&f))).count().into();
+        v["rows"] = library::in_order(there(rows, |f| here.contains(&f))).into();
+        if library::open(&lib) == all {
+            return Ok(tauri::ipc::Response::new(v.to_string()));
+        }
+    }
+}
+
+/// The rows whose file is here. If an item's first file isn't, another copy of it stands in.
+fn there(rows: Vec<Value>, here: impl Fn(i64) -> bool) -> Vec<Value> {
+    let mut rows: Vec<Value> = rows.into_iter().filter(|r| r[0].as_i64().is_some_and(&here)).collect();
+    let mut led: std::collections::HashSet<i64> = rows.iter().filter(|r| r[3] == 1).filter_map(|r| r[1].as_i64()).collect();
+    for r in &mut rows {
+        if r[1].as_i64().is_some_and(|i| led.insert(i)) {
+            r[3] = 1.into();
+        }
+        r[11] = 0.into(); // "missing" was about the PC
+    }
+    rows
+}
+
+#[tauri::command(async)]
+fn lock(app: AppHandle, lib: State<Lib>) {
+    if lib.has_pin.load(Ordering::Relaxed) {
+        lib.unlocked.store(false, Ordering::Relaxed);
+    }
+    if let Some(p) = player::get(&app) {
+        p.close_all(&app);
+    }
+}
+
+#[tauri::command(async)]
+fn play(app: AppHandle, queue: Vec<i64>, at: usize, from: Option<f64>) -> Res<()> {
+    let p = player::start(&app)?;
+    // One video at a time for now.
+    p.forget();
+    p.open(&app, queue, at, from, player::Place::Front)
+}
+
+#[tauri::command(async)]
+fn player_do(app: AppHandle, what: String, value: Option<String>) -> Res<()> {
+    player::get(&app).ok_or("Nothing is playing.")?.control(&app, &what, &value.unwrap_or_default())
+}
+
+#[tauri::command(async)]
+fn player_tracks(app: AppHandle) -> Option<String> {
+    player::get(&app)?.tracks()
+}
+
+/// Upright, sideways, or as the phone is held.
+#[tauri::command(async)]
+fn phone_turn(way: String) -> Res<()> {
+    ask("turn", json!({ "way": way })).map(|_| ())
+}
+
+/// Light or dark signs in the status bar, to go with the theme.
+#[tauri::command(async)]
+fn phone_bars(light: bool, hidden: bool) -> Res<()> {
+    ask("bars", json!({ "light": light, "hidden": hidden })).map(|_| ())
+}
+
+#[tauri::command(async)]
+fn phone_leave() -> Res<()> {
+    ask("leave", json!({})).map(|_| ())
+}
+
+/// Answers nothing but the gate while that's shut.
+fn gated(handler: impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static) -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+    const ALSO: [&str; 3] = ["phone_bars", "phone_leave", "phone_turn"];
+    move |invoke| {
+        let what = invoke.message.command();
+        if !ALSO.contains(&what) && gate::refuses(&invoke.message.webview_ref().state::<Lib>(), what) {
+            invoke.resolver.reject("The gates are shut.");
+            return true;
+        }
+        handler(invoke)
+    }
+}
+
+/// The only page the webview may show: Hizou itself.
+fn allowed(url: &tauri::Url) -> bool {
+    url.scheme() == "tauri" || (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost"))
+}
+
+#[tauri::mobile_entry_point]
+pub fn run() {
+    tauri::Builder::default()
+        .manage(player::Slot::default())
+        .register_asynchronous_uri_scheme_protocol("vault", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || responder.respond(secure::answer(&app.state::<Lib>(), &request)));
+        })
+        .plugin(tauri::plugin::Builder::<Wry, ()>::new("navigation-guard").on_navigation(|_, url| allowed(url)).build())
+        .plugin(
+            tauri::plugin::Builder::<Wry, ()>::new("phone")
+                .setup(|_, api| {
+                    let _ = ANDROID.set(api.register_android_plugin("app.hizou.library", "PhonePlugin")?);
+                    Ok(())
+                })
+                .build(),
+        )
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?.join("library");
+            let lib = match Lib::open(&dir) {
+                Err(e) if db::damaged(&e) => Lib::restore(&dir),
+                lib => lib,
+            };
+            app.manage(lib?);
+            secure::serve_from(app.handle());
+            let _ = eye::ENGINE.set(stage::ENGINE.into());
+            let _ = APP.set(app.handle().clone());
+            let config = app.config().app.windows.iter().find(|w| w.label == "main").cloned().ok_or("no window")?;
+            tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+            Ok(())
+        })
+        .invoke_handler(gated(tauri::generate_handler![
+            gate::gate_shut,
+            gate::gate_enter,
+            gate::gate_close,
+            phone_start,
+            phone_allow,
+            phone_folders,
+            phone_bring,
+            phone_patience,
+            phone_turn,
+            phone_bars,
+            phone_leave,
+            library,
+            lock,
+            play,
+            player_do,
+            player_tracks,
+            library::unlock,
+            library::details,
+            library::count_o,
+            library::set_favorite,
+            library::set_title,
+            library::stats,
+            tags::tags,
+            tags::tag_items,
+        ]))
+        .run(tauri::generate_context!())
+        .expect("error while running Hizou");
+}

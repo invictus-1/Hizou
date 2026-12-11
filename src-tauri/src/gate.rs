@@ -95,6 +95,8 @@ pub fn gate_enter(app: AppHandle, lib: State<Lib>, password: String) -> Result<(
             return Err(e);
         }
     }
+    // (What was copied to a phone is only ever read there.)
+    #[cfg(desktop)]
     let _ = crate::secure::mend_keys(&lib, &password);
     lib.inside.store(true, Ordering::SeqCst);
     Ok(())

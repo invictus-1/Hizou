@@ -7,7 +7,11 @@
 
 use crate::db::{self, Lib, SRC_HIZOU};
 use crate::mpv::{Ev, Mpv};
-use crate::{library, thumbs, win};
+#[cfg(mobile)]
+use crate::phone::stage as win;
+#[cfg(desktop)]
+use crate::win;
+use crate::{library, thumbs};
 use rusqlite::params;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -106,7 +110,32 @@ pub fn get(app: &AppHandle) -> Option<Arc<Player>> {
     app.state::<Slot>().0.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// Creates the engine. On the phone the stage is a Surface that comes and goes (phone/stage.rs).
+#[cfg(mobile)]
+pub fn start(app: &AppHandle) -> Result<Arc<Player>, String> {
+    let slot = app.state::<Slot>();
+    // Two taps at once mustn't start two.
+    let mut slot = slot.0.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(p) = &*slot {
+        return Ok(p.clone());
+    }
+    let dll = PathBuf::from(win::ENGINE);
+    let mpv = Mpv::load(&dll)?;
+    win::configure(&mpv, &app.state::<Lib>().dir);
+    mpv.initialize()?;
+    mpv.serve(crate::secure::PROTOCOL, crate::secure::stream);
+    let mpv = Arc::new(mpv);
+    win::begin(mpv.clone());
+    let thumbs = thumbs::spawn(mpv.clone(), dll);
+    let player = Arc::new(Player { mpv, stage: 0, parent: 0, thumbs, now: Mutex::default(), autoplay: AtomicBool::new(app.state::<Lib>().meta("autoplay").is_some()) });
+    *slot = Some(player.clone());
+    let (app, p) = (app.clone(), player.clone());
+    std::thread::spawn(move || p.watch(&app));
+    Ok(player)
+}
+
 /// Creates the stage and the engine. Call on the main thread.
+#[cfg(desktop)]
 pub fn start(app: &AppHandle) -> Result<Arc<Player>, String> {
     if let Some(p) = get(app) {
         return Ok(p);
@@ -129,6 +158,7 @@ pub fn start(app: &AppHandle) -> Result<Arc<Player>, String> {
     Ok(player)
 }
 
+#[cfg(desktop)]
 fn configure(m: &Mpv, stage: isize, script: &Path, data: &Path) {
     let path = |p: &Path| p.to_string_lossy().trim_start_matches(r"\\?\").replace('\\', "/");
     m.opt("wid", &stage.to_string());
@@ -455,6 +485,10 @@ impl Player {
             )
         };
         if let Ok(v) = info {
+            // On the phone the page draws the controls.
+            #[cfg(mobile)]
+            let _ = app.emit("player", v);
+            #[cfg(desktop)]
             let _ = self.mpv.command(&["script-message-to", "player", "hz-info", &v.to_string()]);
         }
     }
@@ -506,6 +540,9 @@ impl Player {
         let _ = app.run_on_main_thread(move || {
             win::enable_interface(p.parent, p.stage, true);
             win::hide_stage(p.stage);
+            #[cfg(mobile)]
+            let _ = (full, a.emit("player", ()));
+            #[cfg(desktop)]
             if let Some(w) = a.get_webview_window("main") {
                 if full {
                     let _ = w.set_fullscreen(false);
@@ -597,9 +634,59 @@ impl Player {
         }
     }
 
+    /// Tells the page where the video is, a few times a second.
+    #[cfg(mobile)]
+    fn report(self: &Arc<Self>, app: &AppHandle, at_end: &mut bool) {
+        if !self.playing() {
+            *at_end = false;
+            return;
+        }
+        let yes = |p: &str| self.mpv.get_prop(p).as_deref() == Some("yes");
+        let num = |p: &str| self.mpv.get_prop(p).and_then(|v| v.parse::<f64>().ok());
+        let (paused, end) = (yes("pause"), yes("eof-reached"));
+        win::playing(app, !paused && !end);
+        let (pos, dur) = { let n = self.now(); (n.pos, n.dur) };
+        let _ = app.emit("player-time", serde_json::json!({ "pos": pos, "dur": dur, "paused": paused, "end": end, "busy": yes("paused-for-cache") || yes("seeking"),
+            "w": num("dwidth"), "h": num("dheight"), "speed": num("speed") }));
+        if end && !std::mem::replace(at_end, end) {
+            self.ended(app);
+        }
+        *at_end = end;
+    }
+
+    /// The sound and subtitle tracks, as mpv lists them.
+    #[cfg(mobile)]
+    pub fn tracks(&self) -> Option<String> {
+        self.mpv.get_prop("track-list")
+    }
+
+    /// What the page's controls ask for. Nothing but this gets to the engine.
+    #[cfg(mobile)]
+    pub fn control(self: &Arc<Self>, app: &AppHandle, what: &str, value: &str) -> Result<(), String> {
+        let number = || value.parse::<f64>().ok().filter(|n| n.is_finite()).ok_or("not a number".to_string());
+        match what {
+            "pause" => {
+                if value == "no" && self.mpv.get_prop("eof-reached").as_deref() == Some("yes") {
+                    self.mpv.command(&["seek", "0", "absolute"])?;
+                }
+                self.mpv.set_prop("pause", if value == "no" { "no" } else { "yes" })
+            }
+            "seek" => self.mpv.command(&["seek", &number()?.to_string(), "absolute+exact"])?,
+            "scrub" => self.mpv.command(&["seek", &number()?.to_string(), "absolute+keyframes"])?,
+            "speed" => self.mpv.set_prop("speed", &number()?.clamp(0.25, 4.0).to_string()),
+            "aid" | "sid" if value == "no" || value.parse::<u32>().is_ok() => self.mpv.set_prop(what, value),
+            "fill" => self.mpv.set_prop("panscan", if value == "yes" { "1" } else { "0" }),
+            "close" | "next" | "prev" | "o" | "o-undo" | "autoplay" => self.message(app, &[format!("hz-{what}")]),
+            _ => return Err(format!("Not something the player does: {what}")),
+        }
+        Ok(())
+    }
+
     /// The engine's event loop, on its own thread.
     fn watch(self: Arc<Self>, app: &AppHandle) {
         let (mut last, mut last_save) = (Instant::now(), Instant::now());
+        #[cfg(mobile)]
+        let mut at_end = false;
         loop {
             let ev = self.mpv.wait(0.25);
             let elapsed = last.elapsed().as_secs_f64();
@@ -607,6 +694,8 @@ impl Player {
                 last = Instant::now();
                 // A long gap means the PC was asleep, not that someone was watching.
                 self.tick(app, elapsed.min(1.0), &mut last_save);
+                #[cfg(mobile)]
+                self.report(app, &mut at_end);
             }
             match ev {
                 Ev::Shutdown => return,
@@ -674,6 +763,7 @@ impl Player {
                 library::changed(app, item);
                 self.tell(app, false);
             }
+            #[cfg(desktop)]
             Some("hz-fullscreen") => {
                 if let Some(w) = app.get_webview_window("main") {
                     let on = !w.is_fullscreen().unwrap_or(false);

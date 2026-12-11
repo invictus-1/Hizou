@@ -1,0 +1,81 @@
+// A made-up phone and library, to look at the phone's pages in a browser (npm run dev:phone). The app
+// never has this: main.tsx only loads it from the dev server.
+//
+//   ?new       nothing has been brought yet         ?gate   there's a password ("test")
+//   ?n=20000   how many files                        ?theme=shrine
+const ask = new URLSearchParams(location.search), N = Number(ask.get('n') ?? 600), DAY = 864e5, NOW = Date.UTC(2026, 11, 1);
+let fresh = ask.has('new'), shut = ask.has('gate'), access = !fresh, callbacks = 0;
+const ears = new Map<string, Set<number>>(), heard = new Map<number, (e: unknown) => void>();
+if (ask.has('theme')) localStorage.setItem('hizou.theme', JSON.stringify(ask.get('theme')));
+const emit = (event: string, payload: unknown) => ears.get(event)?.forEach((id) => heard.get(id)?.({ event, id, payload }));
+
+const folders = [[1, 1, null, 'Library', 'E:\\Library'], [2, 1, 1, 'Films', 'E:\\Library\\Films'], [3, 1, 1, 'Gallery', 'E:\\Library\\Gallery'], [4, 1, 3, 'Chapter 10', 'E:\\Library\\Gallery\\Chapter 10'], [5, 1, 3, 'Chapter 2', 'E:\\Library\\Gallery\\Chapter 2']];
+const rnd = (i: number, n: number) => ((Math.imul(i + 1, 0x9e3779b1) >>> 0) / 2 ** 32) * n;
+const SHAPES = [[1200, 1800], [1920, 1080], [1000, 1000], [2400, 1600], [900, 2000]];
+/** id, item, kind, main, folder, name, title, size, modified, created, added, missing, w, h, dur, plays, played, o, fav, resume, watched, media, real, sealed, ord */
+const rows = Array.from({ length: N }, (_, i) => {
+  const video = i % 4 === 0, [w, h] = video ? (i % 12 ? [1920, 1080] : [1080, 1920]) : SHAPES[Math.floor(rnd(i, 5))], t = NOW - rnd(i * 7, 900) * DAY, dur = video ? 60 + rnd(i, 3000) : 0;
+  return [i + 1, i + 1, video ? 0 : 1, 1, video ? 2 : 3 + (i % 3), video ? `Film ${i + 1}.mp4` : `Page ${i + 1}.jpg`, i % 9 ? null : `A day out, part ${i + 1}`, 1e6 + rnd(i, 9e8), t, t, t, 0, w, h, dur, i % 5 ? 0 : 3, i % 5 ? 0 : t + DAY, i % 11 ? 0 : 2, i % 7 ? 0 : 1, video && i % 16 === 0 ? dur * 0.4 : 0, 0, video ? 5 : 1, null, 2, i];
+});
+const TAGS = ['mountain', 'river', 'lantern', 'blue sky', 'forest', 'night', 'train', 'cat', 'window', 'snow', 'garden', 'umbrella', 'sea', 'tea', 'red door', 'autumn'].map((n, i) => [i + 1, n, i % 8 === 2 ? 1 : 0, i === 4 ? 1 : 0, 0]);
+const tagged = rows.map((_, i) => TAGS.flatMap((t, k) => ((i * 7 + k * 3) % 11 < 3 ? [t[0] as number] : [])));
+
+function tagBytes() {
+  const head = new TextEncoder().encode(JSON.stringify(TAGS).replace(/]$/, '') + ' '.repeat((4 - ((JSON.stringify(TAGS).length) % 4)) % 4) + ']'), n = N + 2, ids = tagged.flat();
+  const out = new ArrayBuffer(8 + head.length + n * 4 + ids.length * 4), v = new DataView(out);
+  v.setUint32(0, head.length, true); new Uint8Array(out, 4, head.length).set(head); v.setUint32(4 + head.length, n, true);
+  const at = new Uint32Array(out, 8 + head.length, n); let sum = 0;
+  for (let i = 1; i <= N; i++) { at[i] = sum; sum += tagged[i - 1].length; }
+  at[N + 1] = sum; new Uint32Array(out, 8 + head.length + n * 4).set(ids);
+  return out;
+}
+
+/* ---------- a video that only counts ---------- */
+let queue: number[] = [], at = 0, pos = 0, paused = false, speed = 1, autoplay = false;
+const film = () => rows[queue[at] - 1];
+const tell = (resumed = false) => { const r = film(); emit('player-tabs', [{ id: 1, file: r[0], on: true }]); emit('player', { title: r[6] ?? r[5], plays: r[15], o: r[17], index: at + 1, total: queue.length, marks: [{ t: (r[14] as number) * 0.3, name: 'The bridge' }], resumed, autoplay }); };
+const load = () => { const r = film(); pos = r[19] as number; paused = false; tell(pos > 5); };
+setInterval(() => {
+  if (!queue.length) return;
+  const r = film(), dur = r[14] as number;
+  if (!paused) pos = Math.min(dur, pos + 0.25 * speed);
+  emit('player-time', { pos, dur, paused, end: pos >= dur, busy: false, w: r[12], h: r[13], speed });
+}, 250);
+const changed = (r: unknown[]) => emit('rows', [[...r]]);
+const player = (what: string, value: string | null) => {
+  if (what === 'pause') paused = value === 'yes'; else if (what === 'seek' || what === 'scrub') pos = Number(value); else if (what === 'speed') speed = Number(value);
+  else if (what === 'close') { queue = []; emit('player', null); } else if (what === 'next') { at++; load(); } else if (what === 'prev') { at--; load(); }
+  else if (what === 'o') { const r = film(); (r[17] as number)++; changed(r); tell(); } else if (what === 'autoplay') { autoplay = !autoplay; tell(); }
+};
+
+const TREE: Record<string, string[]> = { '/storage/emulated/0': ['DCIM', 'Download', 'Hizou backup', 'Movies', 'Pictures'], '/storage/emulated/0/Download': ['Old things'] };
+const commands: Record<string, (a: any) => unknown> = {
+  gate_shut: () => shut,
+  gate_enter: ({ password }) => { if (password !== 'test') throw "That's not it."; shut = false; },
+  gate_close: () => { shut = true; emit('locked', true); },
+  phone_start: () => ({ access, places: [{ path: '/storage/emulated/0', name: 'This phone' }, ...(ask.has('card') ? [{ path: '/storage/1234-ABCD', name: 'SD card' }] : [])], patience: 1, new: fresh, from: fresh ? null : '/storage/emulated/0/Hizou backup', there: true }),
+  phone_allow: () => { access = true; },
+  phone_folders: ({ path }) => ({ path, up: path.replace(/\/[^/]+$/, ''), vault: path.endsWith('backup'), folders: (TREE[path] ?? []).map((name) => ({ name, path: `${path}/${name}`, vault: name.endsWith('backup') })) }),
+  phone_bring: async ({ password }) => { await new Promise((r) => setTimeout(r, 900)); if (password !== 'test') throw "That's not it."; fresh = false; },
+  phone_patience: () => null, phone_turn: () => null, phone_bars: () => null, phone_leave: () => null, lock: () => null, unlock: () => { throw 'Wrong PIN.'; },
+  library: () => ({ locked: false, hasPin: false, hasGate: true, sealed: true, ffmpeg: false, stashDir: null, roots: [{ id: 1, path: 'E:\\Library', private: false, videos: true, images: true }], rows, folders, collections: [{ id: 1, name: 'Best of' }], smart: [], collectionItems: [[1, 3], [1, 5], [1, 6]], away: 42 }),
+  tags: tagBytes,
+  details: ({ file }) => ({ path: `E:\\Library\\${rows[file - 1][5]}`, plays: [NOW], os: [], markers: rows[file - 1][2] ? [] : [{ id: 1, title: 'The bridge', at: 60 }], urls: [], copies: [], tags: tagged[file - 1].map((t) => [t, 0.8, null]), info: { vcodec: 'h264', acodec: 'aac', fps: 29.97, bitrate: null, details: null, date: null } }),
+  set_favorite: ({ item, on }) => { rows[item - 1][18] = on ? 1 : 0; changed(rows[item - 1]); },
+  set_title: ({ item, title }) => { rows[item - 1][6] = title || null; changed(rows[item - 1]); },
+  count_o: ({ item, up }) => { (rows[item - 1][17] as number) += up ? 1 : -1; changed(rows[item - 1]); },
+  tag_items: ({ items, name, on }) => { const t = TAGS.find((x) => x[1] === name)![0] as number; for (const i of items) tagged[i - 1] = on ? [...tagged[i - 1], t] : tagged[i - 1].filter((x) => x !== t); return t; },
+  play: ({ queue: q, at: a }) => { queue = q; at = a; setTimeout(load, 250); },
+  player_do: ({ what, value }) => player(what, value),
+  player_tracks: () => JSON.stringify([{ id: 1, type: 'video' }, { id: 1, type: 'audio', lang: 'ja', selected: true }, { id: 2, type: 'audio', lang: 'en' }, { id: 1, type: 'sub', lang: 'en', title: 'Full' }]),
+  'plugin:event|listen': ({ event, handler }) => { (ears.get(event) ?? ears.set(event, new Set()).get(event)!).add(handler); return handler; },
+  'plugin:event|unlisten': ({ event, eventId }) => { ears.get(event)?.delete(eventId); },
+};
+Object.assign(window, {
+  __TAURI_INTERNALS__: {
+    transformCallback: (f: (e: unknown) => void) => { heard.set(++callbacks, f); return callbacks; },
+    invoke: async (cmd: string, args: any) => { (window as any).asked = [...((window as any).asked ?? []).slice(-200), [cmd, args]]; if (!commands[cmd]) throw `No such command: ${cmd}`; return commands[cmd](args ?? {}); },
+  },
+  __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+});
+export {};

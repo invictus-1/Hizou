@@ -258,7 +258,7 @@ export function inPageOrder(lib: Library, rows: Row[]) {
 export const coverUrl = (lib: Library, r: Row) => (r.media & 1 ? `${sealed ? VAULT + '/media' : 'https://media.hizou.example'}/cover/${r.item}.jpg?${r.w}x${r.h}-${r.modified}` : r.video ? null : fileUrl(lib, r));
 export const mediaUrl = (path: string) => `${sealed ? VAULT + '/media' : 'https://media.hizou.example'}/${path}`;
 /** With encryption on, every picture comes from secure.rs. */
-const VAULT = 'http://vault.localhost';
+const VAULT: string = import.meta.env.VITE_VAULT ?? 'http://vault.localhost'; // another one only for looking at the phone's pages in a browser
 let sealed = false;
 export function fileUrl(lib: Library, r: Row) {
   if (sealed) return `${VAULT}/file/${r.id}?${r.modified}`;
@@ -276,8 +276,10 @@ export const bytes = (n: number) => {
   const i = n < 1024 ? 0 : Math.min(4, Math.floor(Math.log2(n) / 10));
   return `${(n / 1024 ** i).toFixed(i > 1 && n / 1024 ** i < 100 ? 1 : 0)} ${['B', 'KB', 'MB', 'GB', 'TB'][i]}`;
 };
-const day = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-const minute = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+/** Dates go with the words around them, and those are English for now. */
+export const WORDS = navigator.languages.find((l) => l.startsWith('en')) ?? 'en';
+const day = new Intl.DateTimeFormat(WORDS, { year: 'numeric', month: 'short', day: 'numeric' });
+const minute = new Intl.DateTimeFormat(WORDS, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 export const date = (ms: number) => (ms ? day.format(ms) : '');
 export const dateTime = (ms: number) => minute.format(ms);
 export const many = (n: number, one: string, more = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : more}`;

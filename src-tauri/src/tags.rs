@@ -7,6 +7,7 @@
 //! A `tags` row is never deleted. Removing a tag blocks it and renaming leaves the old name pointing
 //! at the new one, so the tagger follows both from then on.
 
+#[cfg(desktop)]
 use crate::ai;
 use crate::db::{err, Lib};
 use crate::library::{list, visible, Res};
@@ -48,6 +49,7 @@ fn unpack(blob: &[u8]) -> impl Iterator<Item = Found> + '_ {
 
 /// Saves what the tagger found, with each video's length. An answer with an error is kept as
 /// "nothing", so a broken file isn't tried again every time.
+#[cfg(desktop)]
 pub fn save(lib: &Lib, answers: &[(ai::Answer, Option<f64>)]) -> Res<()> {
     let mut db = lib.db();
     let tx = db.transaction().map_err(err)?;
@@ -235,7 +237,10 @@ pub fn tag_again(app: tauri::AppHandle, lib: State<Lib>, items: Option<Vec<i64>>
         }
         tx.commit().map_err(err)?;
     }
-    crate::tagger::set_tagger(app, true)
+    #[cfg(desktop)]
+    return crate::tagger::set_tagger(app, true);
+    #[cfg(mobile)]
+    Ok(drop(app))
 }
 
 /// Renames a tag. If the new name is taken, the two become one.

@@ -280,6 +280,13 @@ fn spread_keys(lib: &Lib) {
 }
 
 /// The space left for us on a folder's drive. None if it can't be reached.
+#[cfg(not(windows))]
+fn free(_: &Path) -> Option<u64> {
+    None
+}
+
+/// The space left for us on a folder's drive. None if it can't be reached.
+#[cfg(windows)]
 fn free(dir: &Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt;
     let at = dir.ancestors().find(|d| d.is_dir())?;
@@ -880,7 +887,10 @@ pub fn remove_originals(lib: &Lib, owner: isize, for_good: bool, go: &Go) -> Res
             if still(f, was)? { go.push(f) } else { sum.sorry(format!("{} {CHANGED}", f.path.display())) }
         }
         let paths: Vec<PathBuf> = go.iter().map(|f| f.path.clone()).collect();
+        #[cfg(windows)]
         crate::files::to_bin(owner, &paths);
+        #[cfg(not(windows))]
+        let _ = (owner, paths);
         for f in go {
             if f.path.exists() {
                 sum.sorry(format!("Windows didn't delete {}", f.path.display()));
@@ -1297,6 +1307,13 @@ pub fn back_up(lib: &Lib, to: &Path, go: &Go) -> Res<Sum> {
         let own = db::connect(&lib.dir.join("library.vdb"), Some(&vfs))?;
         own.execute_batch("pragma busy_timeout=5000;").map_err(err)?;
         db::copy_db(&own, &to.join("library/library.vdb"))?;
+        // What the tagger found. It can all be made again, but not on a phone.
+        let found = lib.dir.join("auto.vdb");
+        if found.is_file() {
+            let auto = db::connect(&found, Some(&vfs))?;
+            auto.execute_batch("pragma busy_timeout=5000;").map_err(err)?;
+            db::copy_db(&auto, &to.join("library/auto.vdb"))?;
+        }
     }
     for kind in ["cover", "art", "preview", "sprite", "marker"] {
         let (from, out) = (lib.dir.join("media").join(kind), to.join("library/media").join(kind));
@@ -1405,7 +1422,7 @@ pub fn adopt(lib: &Lib) -> Res<usize> {
 
 fn take_in(db: &mut Connection, blob: &str, m: &Meta) -> Res<bool> {
     let path = Path::new(&m.path);
-    let (Some(dir), Some(name)) = (path.parent().map(|d| d.to_string_lossy().into_owned()), path.file_name().map(|n| n.to_string_lossy().into_owned())) else { return Ok(false) };
+    let Some((dir, name)) = db::halves(&m.path).filter(|h| !h.1.is_empty()) else { return Ok(false) };
     let Some(kind) = crate::scan::kind_of(&name) else { return Ok(false) };
     let tx = db.transaction().map_err(err)?;
     // Encrypted only just now, while the folder was being looked through.
@@ -1709,7 +1726,10 @@ pub fn vault_confirm(app: AppHandle, lib: State<Lib>, recovery: String) -> Res<(
     done?;
     *held(&PENDING) = None;
     if let Some(w) = app.get_webview_window("main") {
+        #[cfg(desktop)]
         crate::folderhost::forget_pictures(&w);
+        #[cfg(mobile)]
+        drop(w);
     }
     let _ = Lib::daily_backup(&lib.dir, lib.keys());
     start(&app, "tidy", |lib, go| tidy(lib, &|w, a, b| (go.say)(w, [a, b, 0, 0]), go.stop).map(|_| Sum::default()))
@@ -1764,7 +1784,10 @@ pub fn vault_encrypt(app: AppHandle) -> Res<()> {
 #[tauri::command(async)]
 pub fn vault_remove_originals(app: AppHandle, window: WebviewWindow, lib: State<Lib>, password: String, for_good: bool) -> Res<()> {
     gate::check(&lib, &password)?;
+    #[cfg(desktop)]
     let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    #[cfg(mobile)]
+    let owner = (window, 0).1;
     start(&app, "remove", move |lib, go| remove_originals(lib, owner, for_good, go))
 }
 
@@ -1817,7 +1840,10 @@ pub fn vault_off(app: AppHandle, lib: State<Lib>, password: String) -> Res<()> {
         turn_off(lib, &|w, a, b| (go.say)(w, [a, b, 0, 0]))?;
         // Pictures come from their folders again, which the page has to be loaded for.
         if let Some(w) = window {
+            #[cfg(desktop)]
             crate::folderhost::start(&w);
+            #[cfg(mobile)]
+            drop(w);
         }
         Ok(Sum::default())
     });
@@ -1904,6 +1930,94 @@ mod tests {
     fn done(s: Set) {
         drop(s.lib);
         let _ = std::fs::remove_dir_all(s.base);
+    }
+
+    /// The PC's side of it, then the phone's, on one PC: the backup is copied and the original vault is gone.
+    #[test]
+    fn a_backup_opens_on_the_phone() {
+        use crate::bring::{bring, here, is_vault, place};
+        let s = set("phone");
+        on(&s, ONLY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        let copy = s.base.join("copy");
+        back_up(&s.lib, &copy, &QUIET).unwrap();
+        remove_originals(&s.lib, 0, true, &QUIET).unwrap();
+        std::fs::rename(s.base.join("vault"), s.base.join("vault gone")).unwrap();
+        let before = {
+            let mut all = vec![];
+            everything(&copy, &mut all);
+            all.into_iter().map(|p| (std::fs::read(&p).unwrap(), p)).collect::<Vec<_>>()
+        };
+
+        let phone = Lib::open(&s.base.join("phone")).unwrap();
+        assert!(is_vault(&copy) && !is_vault(&s.base) && !phone.gate_shut());
+        assert_eq!(bring(&phone, &copy, "a bad password").unwrap_err(), "That's not it.");
+        assert!(bring(&phone, &s.base, "a good password").is_err());
+        assert!(!db::is_sealed(&phone.dir) && place(&phone).is_none(), "a wrong password changes nothing");
+        bring(&phone, &copy, "a good password").unwrap();
+        assert_eq!((n(&phone, "select count(*) from files"), n(&phone, "select count(*) from plays"), n(&phone, "select count(*) from auto.words")), (3, 1, 1));
+        assert_eq!(place(&phone).unwrap(), copy);
+        assert_eq!(here(&phone).unwrap().len(), 3);
+        for i in 1..=3 {
+            let mut f = open(&phone, i).unwrap();
+            let (m, b) = (f.meta.clone(), f.all().unwrap());
+            assert_eq!((b.len() as u64, vault::hex(ring::digest::digest(&ring::digest::SHA256, &b).as_ref())), (m.size, m.sha256));
+        }
+        assert!(phone.picture("cover/2.jpg").is_none());
+        *phone.pictures.write().unwrap() = Some(copy.join("library/media"));
+        assert_eq!(phone.picture("cover/2.jpg").unwrap(), b"cover 2");
+        phone.db().execute("update items set favorite=1 where id=1", []).unwrap();
+
+        // Only some of the files were copied.
+        let blob: String = phone.db().query_row("select blob from files where id=2", [], |r| r.get(0)).unwrap();
+        let one = blob_path(&phone.db(), &blob).unwrap();
+        std::fs::rename(&one, s.base.join("aside")).unwrap();
+        assert_eq!(here(&phone).unwrap(), HashSet::from([1, 3]));
+        std::fs::rename(s.base.join("aside"), &one).unwrap();
+
+        // Closed and opened again
+        let dir = phone.dir.clone();
+        drop(phone);
+        let phone = Lib::open(&dir).unwrap();
+        assert!(phone.waiting() && phone.gate_shut());
+        phone.enter(gate::check(&phone, "a good password").unwrap().unwrap(), false).unwrap();
+        assert_eq!((n(&phone, "select count(*) from items where favorite"), here(&phone).unwrap().len()), (1, 3));
+
+        // Brought again: the PC's library takes over. One that can't be read changes nothing.
+        let (good, at) = (std::fs::read(copy.join("library/library.vdb")).unwrap(), copy.join("library/library.vdb"));
+        std::fs::write(&at, vec![7u8; 9000]).unwrap();
+        assert!(bring(&phone, &copy, "a good password").is_err());
+        assert_eq!(n(&phone, "select count(*) from items where favorite"), 1);
+        std::fs::write(&at, good).unwrap();
+        bring(&phone, &copy, &REC.to_lowercase()).unwrap();
+        assert_eq!((n(&phone, "select count(*) from items where favorite"), n(&phone, "select count(*) from files")), (0, 3));
+
+        // Something goes wrong at the very last step: the old one is still there and still open.
+        phone.db().execute("update items set favorite=1 where id=2", []).unwrap();
+        let blocked = phone.dir.join("backups").join(KEY_FILE);
+        std::fs::remove_file(&blocked).unwrap();
+        std::fs::create_dir_all(blocked.join("x")).unwrap();
+        assert!(bring(&phone, &copy, "a good password").is_err());
+        assert_eq!((n(&phone, "select count(*) from items where favorite"), n(&phone, "select count(*) from files")), (1, 3));
+        std::fs::remove_dir_all(&blocked).unwrap();
+        bring(&phone, &copy, "a good password").unwrap();
+
+        // Nothing in the copied folder was touched.
+        for (b, p) in before {
+            assert!(std::fs::read(&p).unwrap() == b, "{}", p.display());
+        }
+        let mut all = vec![];
+        everything(&phone.dir, &mut all);
+        assert!(!all.iter().any(|p| p.ends_with("library.db") || p.components().any(|c| c.as_os_str() == "arriving" || c.as_os_str() == "before")));
+
+        // Just the files, without a library: each says itself what it is.
+        std::fs::rename(copy.join("library"), s.base.join("library gone")).unwrap();
+        let bare = Lib::open(&s.base.join("bare")).unwrap();
+        bring(&bare, &copy, REC).unwrap();
+        assert_eq!((n(&bare, "select count(*) from files where original=0"), here(&bare).unwrap().len()), (3, 3));
+        assert_eq!(n(&bare, "select count(*) from folders"), 2);
+        drop((phone, bare));
+        done(s);
     }
 
     #[test]

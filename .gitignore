@@ -17,3 +17,17 @@ Hizou Setup.exe
 *.key
 # this one belongs to the made-up vault the tests open, and protects nothing
 !tests/vault-1/vault.key
+
+# Android: build output, and what android/build.ps1 fills in
+dist-phone/
+/android/.gradle
+/android/.kotlin
+/android/build
+/android/tauri.path
+/android/app/build
+/android/app/src/main/jniLibs
+/android/app/src/main/java/app/hizou/library/generated
+/android/local.properties
+*.jks
+*.keystore
+*.pass

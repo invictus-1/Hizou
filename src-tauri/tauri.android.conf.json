@@ -1,0 +1,18 @@
+{
+  "build": { "beforeBuildCommand": null, "frontendDist": "../dist-phone" },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "url": "index.html",
+        "title": "Hizou",
+        "transparent": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' http://vault.localhost data:; media-src http://vault.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://vault.localhost; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'"
+    }
+  },
+  "bundle": { "active": false, "resources": null }
+}

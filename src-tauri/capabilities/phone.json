@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "phone",
+  "description": "The phone's page hears what happens, and gets nothing else from Tauri",
+  "windows": ["main"],
+  "platforms": ["android"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

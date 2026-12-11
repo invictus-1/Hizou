@@ -49,7 +49,7 @@ pub fn visible(open: bool) -> &'static str {
 }
 
 /// Adds each row's place when sorted by name, so the UI never has to compare 200,000 names.
-fn in_order(mut rows: Vec<Value>) -> Vec<Value> {
+pub fn in_order(mut rows: Vec<Value>) -> Vec<Value> {
     use rayon::prelude::*;
     let mut names: Vec<(Vec<u16>, usize)> = rows
         .iter()
@@ -86,7 +86,7 @@ pub fn library(lib: State<Lib>) -> Res<tauri::ipc::Response> {
     }
 }
 
-fn everything(lib: &Lib, all: bool) -> Res<Value> {
+pub fn everything(lib: &Lib, all: bool) -> Res<Value> {
     let see = visible(all);
     let stash = lib.meta("stash_dir");
     let db = lib.db();
@@ -424,6 +424,7 @@ pub fn unlock(lib: State<Lib>, pin: String) -> Res<()> {
     Ok(())
 }
 
+#[cfg(windows)]
 #[tauri::command(async)]
 pub fn show_in_folder(lib: State<Lib>, file: i64) -> Res<()> {
     use std::os::windows::process::CommandExt;

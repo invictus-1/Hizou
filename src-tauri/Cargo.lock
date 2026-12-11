@@ -1574,6 +1574,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "image",
+ "jni",
  "md-5",
  "minisign-verify",
  "ort",

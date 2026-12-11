@@ -39,6 +39,10 @@ impl Default for WindowState {
 struct Saved(Mutex<WindowState>);
 
 fn file<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    // A test has a window of its own, and leaves the real one's place alone.
+    if let Some(dir) = std::env::var_os("HIZOU_DATA") {
+        return Some(PathBuf::from(dir).join("window.json"));
+    }
     app.path().app_config_dir().ok().map(|d| d.join("window.json"))
 }
 

@@ -341,7 +341,16 @@ pub fn rename_flushed(from: &Path, to: &Path) -> io::Result<()> {
     OpenOptions::new().write(true).open(to)?.sync_all()
 }
 
+#[cfg(not(windows))]
+pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    if to.exists() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    rename_flushed(from, to)
+}
+
 /// The same, but never in another file's place, also not one that got there a moment ago.
+#[cfg(windows)]
 pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     let wide = |p: &Path| -> Vec<u16> { std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()).as_os_str().encode_wide().chain([0]).collect() };

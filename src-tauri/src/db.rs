@@ -53,6 +53,8 @@ pub struct Lib {
     /// gates are shut.
     pub key_file: Mutex<Option<vault::KeyFile>>,
     db: Mutex<Connection>,
+    /// On the phone: where the covers of a vault from the PC are.
+    pub pictures: RwLock<Option<PathBuf>>,
 }
 
 /// What an ordinary library.db says when the real one is encrypted, so that an older Hizou asks for
@@ -111,6 +113,7 @@ impl Lib {
             sealed: AtomicBool::new(sealed),
             keys: RwLock::new(None),
             db: Mutex::new(db),
+            pictures: RwLock::new(None),
         };
         if !sealed {
             lib.settle()?;
@@ -220,7 +223,9 @@ impl Lib {
     /// A cover, preview or sprite, whether it's encrypted or not.
     pub fn picture(&self, rel: &str) -> Option<Vec<u8>> {
         if let Some(k) = self.keys() {
-            if let Ok(b) = std::fs::read(self.media(&format!("{rel}.{PICTURE}"))) {
+            let name = format!("{rel}.{PICTURE}");
+            let elsewhere = || self.pictures.read().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|p| std::fs::read(p.join(&name)).ok());
+            if let Some(b) = std::fs::read(self.media(&name)).ok().or_else(elsewhere) {
                 return vault::open_picture(&k, rel, &b);
             }
         }
@@ -314,7 +319,7 @@ pub fn connect(file: &Path, vfs: Option<&str>) -> Result<Connection, String> {
 }
 
 /// Stands in for an encrypted library that isn't open yet.
-fn blank() -> Result<Connection, String> {
+pub fn blank() -> Result<Connection, String> {
     let db = Connection::open_in_memory().map_err(err)?;
     upgrade(&db, None)?;
     attach_auto(&db, ":memory:")?;
@@ -519,20 +524,43 @@ pub fn ensure_folder(db: &Connection, root_id: i64, root: &str, path: &str) -> r
     if let Ok(id) = db.query_row("select id from folders where path=?1", [path], |r| r.get(0)) {
         return Ok(id);
     }
-    let p = Path::new(path);
-    let parent = match p.parent() {
-        Some(up) if path.len() > root.len() => Some(ensure_folder(db, root_id, root, &up.to_string_lossy())?),
+    let parts = halves(path);
+    let parent = match &parts {
+        Some((up, _)) if path.len() > root.len() => Some(ensure_folder(db, root_id, root, up)?),
         _ => None,
     };
-    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string());
+    let name = parts.map(|p| p.1).filter(|n| !n.is_empty()).unwrap_or_else(|| path.to_string());
     db.execute("insert into folders(root_id,parent_id,path,name) values(?1,?2,?3,?4)", params![root_id, parent, path, name])?;
     Ok(db.last_insert_rowid())
 }
 
-/// Is `path` the folder `root` or inside it? (Windows paths: case doesn't matter.)
+/// The folder something is in, and its name there.
+pub fn halves(path: &str) -> Option<(String, String)> {
+    if cfg!(windows) {
+        let p = Path::new(path);
+        return Some((p.parent()?.to_string_lossy().into_owned(), p.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned())));
+    }
+    split(path)
+}
+
+/// `halves` on the phone, where a library from the PC still has Windows' paths in it.
+fn split(path: &str) -> Option<(String, String)> {
+    let sep = separator(path);
+    let at = path.trim_end_matches(sep).rfind(sep)?;
+    // "C:\" and "/" keep theirs.
+    let top = at == 0 || (at == 2 && path.as_bytes()[1] == b':');
+    Some((path[..at + usize::from(top)].into(), path[at + 1..].trim_end_matches(sep).into()))
+}
+
+fn separator(path: &str) -> char {
+    if path.starts_with('/') { '/' } else { '\\' }
+}
+
+/// Is `path` the folder `root` or inside it? Case doesn't matter, as on Windows.
 pub fn within(path: &str, root: &str) -> bool {
-    let (p, r) = (path.to_lowercase(), root.trim_end_matches('\\').to_lowercase());
-    p == r || p.strip_prefix(&r).is_some_and(|rest| rest.starts_with('\\'))
+    let sep = separator(root);
+    let (p, r) = (path.to_lowercase(), root.trim_end_matches(sep).to_lowercase());
+    p == r || p.strip_prefix(&r).is_some_and(|rest| rest.starts_with(sep))
 }
 
 #[cfg(test)]
@@ -578,5 +606,15 @@ mod tests {
         assert!(within(r"E:\Videos", r"E:\Videos\"));
         assert!(within(r"E:\x", r"E:\"));
         assert!(!within(r"E:\Videos2", r"E:\Videos"));
+        assert!(within("/storage/emulated/0/DCIM/Camera", "/storage/emulated/0/DCIM") && !within("/storage/emulated/0/DCIM2", "/storage/emulated/0/DCIM"));
+    }
+    #[test]
+    fn the_phone_splits_paths_as_windows_does() {
+        for p in [r"C:\Videos\Anime\one two.mp4", r"C:\one.mp4", r"C:\Videos", r"\\nas\share\deep\one.mp4", r"C:\漢字\é.png"] {
+            assert_eq!(split(p), halves(p), "{p}");
+        }
+        assert_eq!(split("/storage/a.jpg"), Some(("/storage".into(), "a.jpg".into())));
+        assert_eq!(split("/a.jpg"), Some(("/".into(), "a.jpg".into())));
+        assert_eq!((split(r"C:\"), split("/")), (None, None));
     }
 }

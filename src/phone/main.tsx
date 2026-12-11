@@ -1,0 +1,21 @@
+import ReactDOM from 'react-dom/client';
+import '@fontsource/ibm-plex-sans/400.css';
+import '@fontsource/ibm-plex-sans/500.css';
+import '@fontsource/ibm-plex-sans/600.css';
+import '@fontsource/ibm-plex-mono/400.css';
+import '@fontsource/ibm-plex-mono/500.css';
+import '../styles/tokens.css';
+import '../styles/themes.css';
+import '../../installer/ui/worlds.css';
+import '../styles/components.css';
+import '../styles/app.css';
+import Phone from './Phone';
+import './phone.css';
+import './rest';
+
+// A long press is Hizou's own here.
+window.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// Only for looking at it in a browser.
+const ready = import.meta.env.DEV ? import('../../tests/phone-mock') : null;
+Promise.resolve(ready).then(() => ReactDOM.createRoot(document.getElementById('root')!).render(<Phone />));
