@@ -23,3 +23,14 @@ Commit your changes, then:
 1. Run `npm run release -- 1.2.3`. It sets the version, builds and checks `release/Hizou-Setup-1.2.3.exe`, and commits.
 2. Test that setup and sign it, which makes `Hizou-Setup-1.2.3.exe.sig` beside it. The signing key is locked with a password and never in this repository. Keep a backup of it: without it, installed copies can't accept new updates.
 3. Run `npm run release -- 1.2.3 "What changed"`, or with a file that has the notes. It checks the signature and publishes.
+
+## Android
+
+You also need Android Studio (its SDK, NDK and Java) and the Rust target `aarch64-linux-android`. Put the engine (libmpv with FFmpeg, built with [mpv-android](https://github.com/mpv-android/mpv-android)'s build scripts) in `vendor/android/arm64-v8a/`. Then, in PowerShell:
+
+```
+.\android\build.ps1             # a test build, "Hizou test", which sits beside the real app
+.\android\build.ps1 -Release    # the release, signed with the Android release key
+```
+
+The release key never goes in this repository: `%USERPROFILE%\.hizou-release\android-release.jks` (PKCS12, alias `hizou`), with its password in `android-release.pass` beside it, or wherever `HIZOU_ANDROID_KEYSTORE` points. Keep a backup of both files: an update only installs over an APK signed with the same key. Attach the APK to the release of the same version as `Hizou-<version>.apk`.

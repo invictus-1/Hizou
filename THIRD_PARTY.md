@@ -10,6 +10,16 @@ Hizou's own code is under the GPLv3 with additional terms (see `LICENSE` and `AD
 | Rust and JavaScript libraries | built into the app and the setup | Each one's own, all in `licenses/libraries.txt` |
 | IBM Plex Sans and IBM Plex Mono | built into the app and the setup | SIL OFL 1.1 (`installer/ui/fonts/OFL.txt`) |
 
+The Android app (`Hizou-<version>.apk`) ships:
+
+| Component | Where | License |
+| --- | --- | --- |
+| **libmpv** 0.42 with **FFmpeg** 9.1, built with [mpv-android](https://github.com/mpv-android/mpv-android)'s build scripts, the same build as Dōga's | `libmpv.so`, `libav*.so`, `libsw*.so` | GPL-2.0-or-later and LGPL-2.1-or-later. Sources: [mpv](https://github.com/mpv-player/mpv), [FFmpeg](https://ffmpeg.org) |
+| **LLVM libc++** from the Android NDK | `libc++_shared.so` | Apache-2.0 with LLVM exception |
+| **AndroidX** (WebKit, AppCompat, Activity, Lifecycle) and the **Kotlin** standard library | built into the app | Apache-2.0 |
+| Rust and JavaScript libraries | built into the app | Each one's own, all in `licenses/libraries-android.txt` |
+| IBM Plex Sans and IBM Plex Mono | built into the app | SIL OFL 1.1 |
+
 The tagger downloads these models the first time it's used, from the [models-1](https://github.com/invictus-1/Hizou/releases/tag/models-1) release:
 
 | Model | File | License |

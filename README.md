@@ -5,11 +5,11 @@
 # Hizou 秘蔵
 
 **All your images and videos in one fast, beautiful, private app.**<br>
-A free, open-source alternative to Eagle and Stash for Windows.
+A free, open-source alternative to Eagle and Stash for Windows and Android.
 
-### [⬇ Download for Windows](https://github.com/invictus-1/Hizou/releases/latest)
+### [⬇ Download for Windows or Android](https://github.com/invictus-1/Hizou/releases/latest)
 
-Free · No account · Nothing leaves your PC
+Free · No account · Nothing leaves your device
 
 **Want the whole suite?** [Get Seikatsu](https://github.com/invictus-1/Seikatsu/releases/latest): one installer for every app, and it keeps them up to date.
 
@@ -58,9 +58,9 @@ Free · No account · Nothing leaves your PC
 | **Your files** | Stay where they are | Stay where they are | Copied into its library |
 | **Automatic tags** | From the picture itself, built in | From file names and online databases | Through plugins |
 | **Price** | Free, open source | Free, open source | Paid once |
-| **Runs on** | Windows | Windows, macOS, Linux, Docker | Windows, macOS |
+| **Runs on** | Windows, Android | Windows, macOS, Linux, Docker | Windows, macOS |
 
-Both are great at things Hizou doesn't do. Stash looks up performers and studios, and works from your phone. Eagle saves from your browser and opens lots of design formats.
+Both are great at things Hizou doesn't do. Stash looks up performers and studios, and its library opens in your phone's browser. Eagle saves from your browser and opens lots of design formats.
 
 ## Install
 
@@ -69,6 +69,20 @@ Both are great at things Hizou doesn't do. Stash looks up performers and studios
 3. Pick your folders, or bring over your Stash library.
 
 Made for Windows 11. It should also run on 64-bit Windows 10. Automatic tagging is optional and downloads about 1 GB the first time.
+
+## On your phone
+
+Hizou for Android keeps your phone's photos and videos private, the same way as on your PC.
+
+- **Your phone's own folders.** For each one, choose: leave it as it is, add an encrypted copy, or keep it only in Hizou and remove the originals. Originals go to Android's bin first if you like, where they stay for 30 days.
+- **Your PC's library.** Copy an encrypted vault from your PC to the phone, and Hizou opens it with your password. On the phone it's only read, never changed.
+- **The same gates.** A password with a recovery key, and the worlds you know from the PC.
+
+To install it, open `Hizou-<version>.apk` from the [latest release](https://github.com/invictus-1/Hizou/releases/latest) on your phone. Your browser or file manager asks once whether it may install apps. It needs Android 9 or newer on a 64-bit phone.
+
+Hizou asks for **All files access**, so it can read your folders and keep its encrypted ones. It has **no internet permission at all**, so nothing can leave the phone. That also means it can't look for updates. To update, install the newer APK over it, and your library stays. Screenshots and the recent-apps preview of Hizou stay blank.
+
+Still to come: your PC's library over your home Wi-Fi, and editing pictures.
 
 ## Good to know
 
@@ -80,7 +94,7 @@ Made for Windows 11. It should also run on 64-bit Windows 10. Automatic tagging 
 - **What if Hizou breaks or an update goes wrong?** Every vault folder has a small program in it, Hizou Rescue, that gets your files out with your password or recovery key, without Hizou. How the files are stored is [written down](docs/vault-format.md) too. A vault is still only one copy, so back it up to another drive. There's a button for that.
 - **What doesn't it protect from?** A virus that watches your PC while Hizou is open. Files you deleted before can sometimes be recovered for a while, and Windows keeps small previews of pictures it has shown.
 - **Why don't videos play when the mouse is over them?** Those short clips need ffmpeg, a free program. To add it, type `winget install Gyan.FFmpeg` in Windows Terminal and restart Hizou. Automatic tags for videos and covers for a few rare picture formats, such as AVIF, need it too.
-- **Does it run in the background?** No. When you close it, it's closed.
+- **Does it run in the background?** No. When you close it, it's closed. On Android, a long job like encrypting goes on with a notice until it's done.
 
 ## Part of the 生活 Suite
 
