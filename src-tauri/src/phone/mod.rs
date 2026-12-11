@@ -350,6 +350,7 @@ pub fn run() {
             secure::vault_encrypt,
             edit::edit_source,
             edit::edit_save,
+            edit::edit_save_text,
             edit::edit_older,
             edit::edit_older_picture,
             edit::edit_bring_back,

@@ -1,0 +1,85 @@
+// Run from the scratchpad beside pd.mjs and own2.mjs (the phone helpers); kept here as a record.
+// Editing on the phone, with real taps and swipes, on a made-up picture in "Hizou test photos/Edit".
+import { execFileSync } from 'node:child_process';
+import { look, ok, end, T, sleep, adb, open } from './own2.mjs'; import { front, shot, swipe, key, raw } from './pd.mjs';
+const D = T + '/Edit', HERE = 'C:/Users/chris/AppData/Local/Temp/claude/s/713938069152/scratchpad/', PY = 'C:/Users/chris/Downloads/生活 Suite/Hizou/tests/edit-pics.py';
+const env = { ...process.env, MSYS_NO_PATHCONV: '1' };
+execFileSync('python', ['-I', PY, HERE + 'epics']);
+adb('shell', `mkdir -p "${D}"`);
+execFileSync('C:/Users/chris/AppData/Local/Android/Sdk/platform-tools/adb.exe', ['-s', 'R5CTC0LT7HY', 'push', HERE + 'epics/sea.jpg', D + '/edit-me.jpg'], { env, stdio: 'ignore' });
+const sum = () => adb('shell', `sha256sum "${D}/edit-me.jpg"`).slice(0, 64);
+const size = () => { execFileSync('C:/Users/chris/AppData/Local/Android/Sdk/platform-tools/adb.exe', ['-s', 'R5CTC0LT7HY', 'pull', D + '/edit-me.jpg', HERE + 'epics/pulled.jpg'], { env, stdio: 'ignore' }); return execFileSync('python', ['-I', PY, '--size', HERE + 'epics/pulled.jpg']).toString().trim(); };
+const was = sum();
+const p = await open();
+if (await p.run(`return !!document.querySelector('input[type=password]')`)) {
+  for (const pw of ['moon rabbit 12', 'paper lantern 7']) {
+    await p.fill('input[type=password]', pw); await p.run(`document.querySelector('input[type=password]').form?.requestSubmit() ?? document.querySelector('input[type=password]').closest('div').querySelector('button')?.click()`); await sleep(2500);
+    if (!(await p.run(`return !!document.querySelector('input[type=password]')`))) break;
+  }
+}
+for (let i = 0; i < 4; i++) { if (!(await p.run(`return !!document.querySelector('.ph-viewer,.ph-player,.ph-sheet,.hz-editor')`))) break; key('KEYCODE_BACK'); await sleep(600); }
+await look(p);
+const id = await p.run(`const l=await window.__TAURI_INTERNALS__.invoke('library'); return l.rows.find(r=>r[5]==='edit-me.jpg')?.[0]`);
+ok('the picture is in the library', !!id, String(id));
+const where = (sel) => p.run(`const e=document.querySelector(${JSON.stringify(sel)}); if(!e) return null; const b=e.getBoundingClientRect(); return [b.x*devicePixelRatio,b.y*devicePixelRatio,b.width*devicePixelRatio,b.height*devicePixelRatio]`);
+try {
+  // To the pictures, then this one.
+  if (await p.run(`return !!document.querySelector('.hm-door')`)) { await p.press('.hm-door:nth-child(2)'); await sleep(1800); }
+  await p.until(`document.querySelector('.ph-cell')`);
+  for (let i = 0; i < 40 && !(await p.run(`return !!document.querySelector('[data-file="${id}"]')`)); i++) { await p.run(`(document.querySelector('.ph-scroll,.ph-wall')||document.scrollingElement).scrollBy(0, innerHeight*0.8)`); await sleep(250); }
+  await p.run(`document.querySelector('[data-file="${id}"]').scrollIntoView({block:'center'})`); await sleep(400);
+  await p.press(`[data-file="${id}"]`); await p.until(`document.querySelector('.ph-viewer')`); await sleep(900);
+  ok('the viewer has an Edit button', await p.run(`return !!document.querySelector('.ph-vbar [aria-label="Edit"]')`));
+  await p.press('.ph-vbar [aria-label="Edit"]');
+  await p.until(`document.querySelector('.hz-editor canvas.hz-editor-pic')?.width > 0`); await sleep(500);
+  shot('e1-editor');
+  await p.press('.hz-editor [aria-label="Turn right"]'); await sleep(300);
+  await p.press('Square'); await sleep(400);
+  // A real drag on a crop corner.
+  const c = await where('.hz-crop-se');
+  swipe(c[0] + c[2] / 2, c[1] + c[3] / 2, c[0] - 150, c[1] - 150, 400); await sleep(400);
+  ok('dragging a corner makes the crop smaller', (await p.run(`return document.querySelector('.hz-crop-size').textContent`)) !== '800 × 800', await p.run(`return document.querySelector('.hz-crop-size').textContent`));
+  shot('e2-crop');
+  await p.press('Light and colour'); await sleep(400);
+  const s = await where('.hz-slider input');
+  swipe(s[0] + s[2] / 2, s[1] + s[3] / 2, s[0] + s[2] * 0.8, s[1] + s[3] / 2, 400); await sleep(400);
+  const v = await p.run(`return document.querySelector('.hz-slider-value').textContent`);
+  ok('a finger moves the brightness', v.startsWith('+'), v);
+  shot('e3-light');
+  await p.press('Draw'); await sleep(400);
+  const r = await where('.hz-editor-pic');
+  swipe(r[0] + r[2] * 0.2, r[1] + r[3] * 0.3, r[0] + r[2] * 0.8, r[1] + r[3] * 0.7, 500); await sleep(400);
+  ok('a finger draws', (await p.run(`return document.querySelectorAll('.hz-marks-svg [data-mark]').length`)) > 0);
+  shot('e4-draw');
+  await p.press('.hz-editor-bar .gz-btn-primary');
+  await p.until(`!document.querySelector('.hz-editor')`, 30000); await sleep(1500);
+  const [w, h] = size().split('x').map(Number);
+  ok('saved, turned and square', w === h && sum() !== was, `${w}x${h}`);
+  ok('the old one is kept', (await p.invoke('edit_older', { id })).length === 1);
+  ok('nothing else in the folder', adb('shell', `ls "${D}"`).trim() === 'edit-me.jpg', adb('shell', `ls -a "${D}"`));
+  shot('e5-saved');
+
+  // Earlier versions in the details, and bringing it back.
+  await p.press('.ph-vbar [aria-label="Details"]'); await p.until(`document.querySelector('.hz-older img')`, 20000);
+  await p.run(`document.querySelector('.hz-older').scrollIntoView({block:'center'})`); await sleep(500);
+  shot('e6-earlier');
+  await p.press('.hz-older .gz-btn'); await sleep(3000);
+  ok('bringing it back puts the old one in place', sum() === was);
+  for (let i = 0; i < 3 && (await p.run(`return !!document.querySelector('.ph-sheet')`)); i++) { key('KEYCODE_BACK'); await sleep(700); }
+
+  // Back with changes asks first; back again keeps editing.
+  await p.press('.ph-vbar [aria-label="Edit"]');
+  await p.until(`document.querySelector('.hz-editor canvas.hz-editor-pic')?.width > 0`); await sleep(400);
+  await p.press('.hz-editor [aria-label="Turn left"]'); await sleep(300);
+  key('KEYCODE_BACK'); await sleep(500);
+  ok('the back button asks first', await p.run(`return !!document.querySelector('.hz-editor [role=dialog]')`));
+  shot('e7-leave');
+  key('KEYCODE_BACK'); await sleep(500);
+  ok('back again keeps editing', await p.run(`return !!document.querySelector('.hz-editor') && !document.querySelector('.hz-editor [role=dialog]')`));
+  key('KEYCODE_BACK'); await sleep(500);
+  await p.press('Leave'); await sleep(600);
+  ok('leave closes it, the viewer stays', await p.run(`return !document.querySelector('.hz-editor') && !!document.querySelector('.ph-viewer')`));
+  ok('nothing saved', sum() === was && (await p.invoke('edit_older', { id })).length === 1);
+} catch (e) { ok('ran through', false, e.message); try { if (front()) shot('e-failed'); } catch {} }
+console.log('errors', p.errors.filter((e) => !/^(info|verbose)/.test(e)).slice(0, 6));
+p.close(); end();

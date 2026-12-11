@@ -111,7 +111,9 @@ export function Editor({ row, phone, onClose, onSaved, say }: { row: Row; phone?
     try {
       const was = extOf(row.name), ext = WRITES.includes(was) ? was : 'jpg';
       const bytes = await encode(src.el, edits, ext);
-      await invoke('edit_save', bytes, { headers: { file: String(row.id), ext } });
+      // The phone's page can't send bytes as they are, so there they go as text.
+      if (phone) await invoke('edit_save_text', { id: row.id, ext, data: await asText(bytes) });
+      else await invoke('edit_save', bytes, { headers: { file: String(row.id), ext } });
       say(ext === was ? 'Saved. The picture as it was is kept for 30 days.' : `Saved as a .${ext} file. The picture as it was is kept for 30 days.`);
       onSaved();
       onClose();
@@ -259,6 +261,14 @@ export function Editor({ row, phone, onClose, onSaved, say }: { row: Row; phone?
     </div>
   );
 }
+
+/** Base64, without a slow loop over every byte. */
+const asText = (bytes: Uint8Array) => new Promise<string>((ok, no) => {
+  const r = new FileReader();
+  r.onload = () => ok(String(r.result).slice(String(r.result).indexOf(',') + 1));
+  r.onerror = () => no(r.error);
+  r.readAsDataURL(new Blob([bytes as BlobPart]));
+});
 
 /** -100 to 100, 0 in the middle. A double-click puts it back to 0. */
 function Slider({ icon, label: name, value, onChange }: { icon: IconName; label: string; value: number; onChange: (v: number) => void }) {

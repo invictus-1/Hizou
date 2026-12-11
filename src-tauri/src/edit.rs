@@ -422,6 +422,16 @@ pub async fn edit_save(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) 
     tauri::async_runtime::spawn_blocking(move || save(&app.state::<Lib>(), id, bytes, &ext)).await.map_err(err)?
 }
 
+#[cfg_attr(not(mobile), allow(dead_code))]
+/// The same on the phone, where the page can't send bytes as they are: they come as base64 text.
+#[tauri::command(async)]
+pub fn edit_save_text(lib: State<Lib>, id: i64, ext: String, data: String) -> Res<i64> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "The picture didn't arrive whole.".to_string())?;
+    drop(data);
+    save(&lib, id, bytes, &ext)
+}
+
 #[tauri::command(async)]
 pub fn edit_older(lib: State<Lib>, id: i64) -> Res<Vec<Older>> {
     older(&lib, id)
