@@ -317,7 +317,7 @@ pub fn free(dir: &Path) -> Option<u64> {
 }
 
 /// Where new encrypted files go. Makes the folder the first time.
-fn vault_dir(lib: &Lib) -> Res<(i64, PathBuf)> {
+pub fn vault_dir(lib: &Lib) -> Res<(i64, PathBuf)> {
     let id = lib.meta("vault_dir").and_then(|v| v.parse::<i64>().ok()).ok_or("Choose a folder for the encrypted files first.")?;
     let dir = vault_dirs(&lib.db()).into_iter().find(|d| d.0 == id).ok_or("Choose a folder for the encrypted files first.")?.1;
     if !dir.is_dir() {
@@ -332,7 +332,7 @@ fn vault_dir(lib: &Lib) -> Res<(i64, PathBuf)> {
 }
 
 const RESCUE: &str = "Hizou Rescue.exe";
-const READ_ONLY: &str = "That folder came from your PC, and Hizou only reads it here.";
+pub const READ_ONLY: &str = "That folder came from your PC, and Hizou only reads it here.";
 
 /// The program that opens the files without Hizou goes where the files are.
 fn leave_rescue(dir: &Path) {
@@ -565,7 +565,7 @@ pub fn tidy(lib: &Lib, say: &dyn Fn(&str, u64, u64), stop: &dyn Fn() -> bool) ->
     }
     // Covers and previews.
     let mut all = Vec::new();
-    for kind in ["cover", "art", "preview", "sprite", "marker"] {
+    for kind in db::MEDIA {
         for p in list(&format!("media/{kind}")) {
             let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
             if name.ends_with(".partial") {
@@ -628,7 +628,7 @@ fn decrypt_library(lib: &Lib, say: &dyn Fn(&str, u64, u64)) -> Res<()> {
         }
     }
     let vfs = vfs::register(&keys)?;
-    for kind in ["cover", "art", "preview", "sprite", "marker"] {
+    for kind in db::MEDIA {
         let all: Vec<PathBuf> = std::fs::read_dir(lib.dir.join("media").join(kind)).into_iter().flatten().flatten().map(|e| e.path()).collect();
         for (n, p) in all.iter().enumerate() {
             let Some(name) = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(&format!(".{}", db::PICTURE))) else { continue };
@@ -899,6 +899,14 @@ fn encrypt_one(lib: &Lib, keys: &Keys, vault_id: i64, dir: &Path, f: &File, go: 
     saved
 }
 
+/// Encrypts one file now, such as one that was just edited in a folder with encrypted copies.
+pub fn encrypt_now(lib: &Lib, id: i64) -> Res<()> {
+    let keys = lib.keys().ok_or("Encryption isn't on.")?;
+    let (vault_id, dir) = vault_dir(lib)?;
+    let f = files(lib, "f.id=?1 and f.blob is null and f.missing=0", [id])?.pop().ok_or("Nothing to encrypt.")?;
+    encrypt_one(lib, &keys, vault_id, &dir, &f, &mut |_| true)
+}
+
 /// Half-written files from a time Hizou was cut off.
 fn clear_partial(dir: &Path) {
     for d in std::fs::read_dir(dir.join("files")).into_iter().flatten().flatten() {
@@ -1101,11 +1109,12 @@ fn sweep(dir: &Path) {
 }
 
 /// `sweep`, everywhere Hizou may have been writing one.
-fn sweep_all(lib: &Lib) {
-    let mut dirs: Vec<String> = lib.meta("exporting").into_iter().collect();
+pub(crate) fn sweep_all(lib: &Lib) {
+    let mut dirs: Vec<String> = lib.meta("exporting").into_iter().chain(lib.meta("editing")).collect();
     dirs.extend(lib.db().prepare("select d.path from folders d join roots r on r.id=d.root_id where r.guard>0").and_then(|mut s| s.query_map([], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()).unwrap_or_default());
     dirs.iter().for_each(|d| sweep(Path::new(d)));
     let _ = lib.set_meta("exporting", None);
+    let _ = lib.set_meta("editing", None);
 }
 
 /// Makes a folder ordinary again: every file back where it was, and the encrypted copies gone.
@@ -1441,7 +1450,7 @@ pub fn back_up(lib: &Lib, to: &Path, go: &Go) -> Res<Sum> {
             db::copy_db(&auto, &to.join("library/auto.vdb"))?;
         }
     }
-    for kind in ["cover", "art", "preview", "sprite", "marker"] {
+    for kind in db::MEDIA {
         let (from, out) = (lib.dir.join("media").join(kind), to.join("library/media").join(kind));
         std::fs::create_dir_all(&out).map_err(io)?;
         for e in std::fs::read_dir(from).into_iter().flatten().flatten() {
@@ -2055,6 +2064,7 @@ pub fn wake(app: &AppHandle) {
     if count_run(&lib).is_ok() {
         let _ = empty_trash(&lib, false);
     }
+    crate::edit::forget_old(&lib);
     let _ = start(app, "tidy", |lib, go| {
         sweep_all(lib);
         spread_keys(lib);

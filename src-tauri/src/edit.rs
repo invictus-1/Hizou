@@ -1,0 +1,696 @@
+//! Saving an edited picture, and bringing an older version back.
+//!
+//! Nothing gets lost on the way. The picture as it was is put away first and read back, then the
+//! new one is written under a temporary name and renamed into its place, then the library is told.
+//! Cut off before the rename, the next start sweeps up the temporary file (secure.rs). Cut off
+//! after it, the next look through the folders finds a changed file (scan.rs).
+//!
+//! The picture as it was is kept for 30 days, as an older version:
+//! - when only Hizou has it ("Keep them only in Hizou"), its encrypted file goes to the vault's bin,
+//!   marked as replaced (secure.rs), and the new picture is encrypted straight away;
+//! - otherwise in `media/older`, named `<file>.<time>.<ext>`, encrypted like the covers when
+//!   Maximum security is on. In a folder with encrypted copies, the copy follows the new picture.
+//!
+//! The page does the editing and sends the finished picture (src/edit). Hizou writes JPEG, PNG and
+//! WebP. Anything else is saved as JPEG under the same name.
+use crate::db::{self, Lib, HAS_COVER, HAS_PREVIEW, HAS_SPRITE, IMAGE, TRIED};
+use crate::{exif, library, secure, vault};
+use rusqlite::{params, Connection};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use tauri::State;
+
+type Res<T> = Result<T, String>;
+
+fn err(e: impl ToString) -> String {
+    e.to_string()
+}
+
+/// How long an older version is kept.
+const KEPT: i64 = 30 * 24 * 3600 * 1000;
+/// Larger than any photo a phone takes today.
+const MOST: usize = 400 << 20;
+/// What Hizou writes as it is.
+const WRITES: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+const OLDER: &str = "older";
+const BUSY: &str = "Hizou is busy with the vault. Try again when it's done.";
+
+fn ext_of(name: &str) -> String {
+    name.rsplit_once('.').map(|x| x.1.to_ascii_lowercase()).unwrap_or_default()
+}
+
+fn jpeg(ext: &str) -> bool {
+    matches!(ext, "jpg" | "jpeg" | "jfif" | "jpe")
+}
+
+/// One picture, as the library knows it.
+struct Pic {
+    id: i64,
+    item: i64,
+    folder: i64,
+    dir: PathBuf,
+    name: String,
+    root: String,
+    blob: Option<String>,
+    guard: i64,
+    private: bool,
+    kind: i64,
+    from_pc: bool,
+}
+
+fn pic(lib: &Lib, id: i64) -> Res<Pic> {
+    let sql = format!(
+        "select f.item_id,f.folder_id,d.path,f.name,r.path,f.blob,r.guard,r.private,i.kind,{} from files f join items i on i.id=f.item_id join folders d on d.id=f.folder_id join roots r on r.id=d.root_id where f.id=?1 and f.missing=0",
+        db::pc_root("r")
+    );
+    lib.db()
+        .query_row(&sql, [id], |r| {
+            Ok(Pic {
+                id,
+                item: r.get(0)?,
+                folder: r.get(1)?,
+                dir: PathBuf::from(r.get::<_, String>(2)?),
+                name: r.get(3)?,
+                root: r.get(4)?,
+                blob: r.get(5)?,
+                guard: r.get(6)?,
+                private: r.get(7)?,
+                kind: r.get(8)?,
+                from_pc: r.get(9)?,
+            })
+        })
+        .map_err(|_| "That picture isn't in the library any more.".to_string())
+}
+
+/// Whether this picture may be changed at all.
+fn may(lib: &Lib, p: &Pic) -> Res<()> {
+    if p.kind != IMAGE {
+        return Err("Only pictures can be edited.".into());
+    }
+    if p.private && !lib.unlocked.load(Ordering::Relaxed) {
+        return Err("Unlock your private folders first.".into());
+    }
+    if p.from_pc || p.blob.as_deref().is_some_and(|b| b.starts_with(&format!("{}/", db::FROM_PC))) {
+        return Err(secure::READ_ONLY.into());
+    }
+    Ok(())
+}
+
+/// The picture as it is now, whole, for the editor.
+pub fn source(lib: &Lib, id: i64) -> Res<Vec<u8>> {
+    let p = pic(lib, id)?;
+    may(lib, &p)?;
+    let (path, sealed) = library::reach(lib, id)?;
+    let bytes = if sealed.is_some() { secure::open(lib, id)?.all().map_err(err)? } else { std::fs::read(&path).map_err(|e| format!("Couldn't read {}: {e}", path.display()))? };
+    if bytes.len() > MOST {
+        return Err("This picture is too large to edit.".into());
+    }
+    Ok(bytes)
+}
+
+/// Is `bytes` a whole picture of the kind `ext` says?
+fn proper(bytes: &[u8], ext: &str) -> Res<()> {
+    use image::ImageFormat as F;
+    let want = match ext {
+        e if jpeg(e) => F::Jpeg,
+        "png" => F::Png,
+        "webp" => F::WebP,
+        _ => return Err(format!("Hizou can't save .{ext} files.")),
+    };
+    if bytes.len() > MOST {
+        return Err("The edited picture is too large.".into());
+    }
+    let r = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(err)?;
+    if r.format() != Some(want) {
+        return Err("The edited picture didn't come out right, so nothing was saved.".into());
+    }
+    let (w, h) = r.into_dimensions().map_err(|_| "The edited picture didn't come out right, so nothing was saved.".to_string())?;
+    if w == 0 || h == 0 {
+        return Err("The edited picture is empty.".into());
+    }
+    Ok(())
+}
+
+/// Saves `bytes` (a picture of the kind `ext`) as the new version of picture `id`, keeping the old
+/// one for 30 days. Returns the new file's modified time.
+pub fn save(lib: &Lib, id: i64, bytes: Vec<u8>, ext: &str) -> Res<i64> {
+    let ext = ext.to_ascii_lowercase();
+    proper(&bytes, &ext)?;
+    let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
+    if secure::running() {
+        return Err(BUSY.into());
+    }
+    let p = pic(lib, id)?;
+    may(lib, &p)?;
+    let (path, sealed) = library::reach(lib, id)?;
+    // A JPEG keeps its camera, date taken and so on.
+    let bytes = if jpeg(&ext) && jpeg(&ext_of(&p.name)) {
+        let old = if sealed.is_some() { secure::open(lib, id).ok().and_then(|mut s| s.all().ok()) } else { std::fs::read(&path).ok() };
+        let size = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok()).unwrap_or((0, 0));
+        exif::carry(old.as_deref().and_then(exif::jpeg_exif), bytes, exif::Keep::All, size.0, size.1)
+    } else {
+        bytes
+    };
+    let name = new_name(lib, &p, &ext)?;
+    if sealed.is_some() { in_vault(lib, &p, &bytes, &name) } else { in_place(lib, &p, &path, &bytes, &name) }
+}
+
+/// The same name, unless the kind of file changes. Then another one if that's taken.
+fn new_name(lib: &Lib, p: &Pic, ext: &str) -> Res<String> {
+    let old = ext_of(&p.name);
+    if old == ext || (jpeg(&old) && jpeg(ext)) {
+        return Ok(p.name.clone());
+    }
+    let stem = p.name.rsplit_once('.').map_or(p.name.as_str(), |x| x.0);
+    let name = format!("{stem}.{ext}");
+    let db = lib.db();
+    let known: bool = db.query_row("select exists(select 1 from files where folder_id=?1 and name=?2)", params![p.folder, name], |r| r.get(0)).map_err(err)?;
+    if !known && !p.dir.join(&name).exists() {
+        return Ok(name);
+    }
+    crate::scan::another_name(&db, p.folder, &p.dir.to_string_lossy(), &name)
+}
+
+/// A picture in a folder: the old one is put away, the new one takes its place.
+fn in_place(lib: &Lib, p: &Pic, path: &Path, bytes: &[u8], name: &str) -> Res<i64> {
+    // Through a link, the real file is changed and the link stays.
+    let real = if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink()) { std::fs::canonicalize(path).map_err(err)? } else { path.to_path_buf() };
+    // Its encrypted copy is the older version, if it's exactly this picture. Otherwise a copy of it is kept.
+    let copied = p.blob.is_some() && secure::same_as(lib, p.id, &real);
+    if !copied {
+        keep(lib, p.id, &real)?;
+    }
+    let to = if name == p.name { real.clone() } else { real.with_file_name(name) };
+    let tmp = vault::unfinished(&to)?;
+    lib.set_meta("editing", Some(&to.parent().unwrap_or(Path::new("")).to_string_lossy()))?;
+    let written = (|| {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        // Over the old one, in one step.
+        vault::rename_flushed(&tmp, &to)
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        let _ = lib.set_meta("editing", None);
+        return Err(format!("Couldn't save {}: {e}", to.display()));
+    }
+    let _ = lib.set_meta("editing", None);
+    if to != real {
+        // It's kept, so the one with the old kind of file can go.
+        let _ = std::fs::remove_file(&real);
+    }
+    let m = std::fs::metadata(&to).map_err(err)?;
+    let mtime = ms(m.modified());
+    {
+        let mut db = lib.db();
+        let tx = db.transaction().map_err(err)?;
+        // The encrypted copy is of the picture before. It waits in the vault's bin.
+        secure::retire(&tx, p.id, true)?;
+        tx.execute("update files set name=?2,size=?3,mtime=?4,btime=?5,original=1,missing=0 where id=?1", params![p.id, name, m.len() as i64, mtime, created(&m)]).map_err(err)?;
+        made_again(&tx, p)?;
+        tx.commit().map_err(err)?;
+    }
+    // In a folder with encrypted copies, the copy follows.
+    if p.guard == secure::COPY && lib.keys().is_some() {
+        let _ = secure::encrypt_now(lib, p.id);
+    }
+    #[cfg(mobile)]
+    crate::phone::own::known(&[to.clone(), real.clone()]);
+    Ok(mtime)
+}
+
+/// A picture only Hizou has: the new one is encrypted, the old encrypted one goes to the vault's bin.
+fn in_vault(lib: &Lib, p: &Pic, bytes: &[u8], name: &str) -> Res<i64> {
+    let keys = lib.keys().ok_or("The vault is shut.")?;
+    let (vault_id, dir) = secure::vault_dir(lib)?;
+    if secure::free(&dir).is_some_and(|n| n < bytes.len() as u64 + (64 << 20)) {
+        return Err("The drive with the vault is full.".into());
+    }
+    let now = db::now();
+    let meta = vault::Meta { path: p.dir.join(name).to_string_lossy().into_owned(), root: p.root.clone(), size: 0, mtime: now, btime: Some(now), sha256: String::new() };
+    let (made, meta) = vault::seal_bytes(&keys, bytes, meta, &dir)?;
+    let at = vault::place(&dir, &made);
+    let blob = format!("{vault_id}/{made}");
+    let saved = vault::check(&keys, &at, &mut |_| true).and_then(|m| if m == meta { Ok(()) } else { Err("The edited picture couldn't be encrypted properly, so nothing was saved.".into()) }).and_then(|_| {
+        let mut db = lib.db();
+        let tx = db.transaction().map_err(err)?;
+        secure::retire(&tx, p.id, true)?;
+        tx.execute("update files set blob=?2,name=?3,size=?4,mtime=?5,btime=?5,original=0,missing=0 where id=?1", params![p.id, blob, name, bytes.len() as i64, now]).map_err(err)?;
+        made_again(&tx, p)?;
+        tx.commit().map_err(err)
+    });
+    if let Err(e) = saved {
+        // Made just now, and nothing knows of it.
+        let _ = std::fs::remove_file(&at);
+        return Err(e);
+    }
+    Ok(now)
+}
+
+/// Its details, cover and automatic tags are made again. Its own tags, favorite and history stay.
+fn made_again(tx: &Connection, p: &Pic) -> Res<()> {
+    tx.execute("update files set oshash=null,md5=null,phash=null,dur=null,w=null,h=null where id=?1", [p.id]).map_err(err)?;
+    let shared: bool = tx.query_row("select exists(select 1 from files where item_id=?1 and id<>?2)", [p.item, p.id], |r| r.get(0)).map_err(err)?;
+    let item = if shared {
+        // Its copies stay as they were. The edited one gets an entry of its own, with the same tags.
+        tx.execute("insert into items(kind,title,details,date,code,director,added,favorite,organized,rating) select kind,title,details,date,code,director,added,favorite,organized,rating from items where id=?1", [p.item]).map_err(err)?;
+        let new = tx.last_insert_rowid();
+        tx.execute("insert into item_tags(item_id,tag_id,src) select ?2,tag_id,src from item_tags where item_id=?1", [p.item, new]).map_err(err)?;
+        tx.execute("insert into not_tags(item_id,tag_id) select ?2,tag_id from not_tags where item_id=?1", [p.item, new]).map_err(err)?;
+        tx.execute("update files set item_id=?2,main=1 where id=?1", [p.id, new]).map_err(err)?;
+        tx.execute("update files set main=1 where id=(select min(id) from files where item_id=?1) and not exists(select 1 from files where item_id=?1 and main=1)", [p.item]).map_err(err)?;
+        new
+    } else {
+        p.item
+    };
+    tx.execute("update items set media=media&~?2 where id=?1", params![item, HAS_COVER | HAS_PREVIEW | HAS_SPRITE | TRIED]).map_err(err)?;
+    for sql in ["delete from auto.found where item_id=?1", "delete from auto.prints where item_id=?1", "delete from auto.alike where a=?1 or b=?1"] {
+        tx.execute(sql, [item]).map_err(err)?;
+    }
+    Ok(())
+}
+
+fn ms(t: std::io::Result<std::time::SystemTime>) -> i64 {
+    t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64)
+}
+
+fn created(m: &std::fs::Metadata) -> Option<i64> {
+    m.created().ok().map(|t| ms(Ok(t)))
+}
+
+/* ---------- older versions ---------- */
+
+/// Keeps a copy of the picture at `path` as an older version of file `id`, and reads it back.
+fn keep(lib: &Lib, id: i64, path: &Path) -> Res<()> {
+    let plain = std::fs::read(path).map_err(|e| format!("Couldn't read {}: {e}", path.display()))?;
+    let ext = ext_of(&path.file_name().unwrap_or_default().to_string_lossy());
+    let ext = if ext.is_empty() || !ext.bytes().all(|b| b.is_ascii_alphanumeric()) { "bin".to_string() } else { ext };
+    std::fs::create_dir_all(lib.media(OLDER)).map_err(err)?;
+    let mut at = db::now();
+    let rel = loop {
+        let rel = format!("{OLDER}/{id}.{at}.{ext}");
+        let sealed = lib.media(&format!("{rel}.{}", db::PICTURE));
+        if !lib.media(&rel).exists() && !sealed.exists() {
+            break rel;
+        }
+        at += 1;
+    };
+    // With Maximum security on, it's never on the disk as it is.
+    match lib.keys() {
+        Some(k) => vault::write_whole(&lib.media(&format!("{rel}.{}", db::PICTURE)), &vault::seal_picture(&k, &rel, &plain)?)?,
+        None => vault::write_whole(&lib.media(&rel), &plain)?,
+    }
+    if lib.picture(&rel).as_deref() != Some(&plain[..]) {
+        return Err("The picture as it was couldn't be kept, so nothing was changed.".into());
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct Older {
+    /// "v:<blob>" for one in the vault's bin, "k:<name>" for one in `media/older`.
+    key: String,
+    at: i64,
+    ext: String,
+}
+
+/// The older versions of picture `id`, newest first.
+pub fn older(lib: &Lib, id: i64) -> Res<Vec<Older>> {
+    let p = pic(lib, id)?;
+    may(lib, &p)?;
+    let mut all: Vec<Older> = Vec::new();
+    {
+        let db = lib.db();
+        let mut st = db.prepare("select blob,at from vault_trash where file_id=?1 and replaced=1 and at>0").map_err(err)?;
+        let rows = st.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).map_err(err)?;
+        for (blob, at) in rows.flatten() {
+            if secure::blob_path(&db, &blob).is_some_and(|p| p.is_file()) {
+                all.push(Older { key: format!("v:{blob}"), at, ext: String::new() });
+            }
+        }
+    }
+    for (name, at, ext) in kept(lib).into_iter().filter(|k| k.0.starts_with(&format!("{id}."))) {
+        all.push(Older { key: format!("k:{name}"), at, ext });
+    }
+    all.sort_by_key(|o| -o.at);
+    Ok(all)
+}
+
+/// Everything in `media/older`: its name (without the sealed ending), time and kind.
+fn kept(lib: &Lib) -> Vec<(String, i64, String)> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(lib.media(OLDER)).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        let name = n.strip_suffix(&format!(".{}", db::PICTURE)).unwrap_or(&n).to_string();
+        let mut parts = name.split('.');
+        let (Some(_), Some(at), Some(ext), None) = (parts.next().and_then(|i| i.parse::<i64>().ok()), parts.next().and_then(|a| a.parse::<i64>().ok()), parts.next(), parts.next()) else { continue };
+        let ext = ext.to_string();
+        out.push((name, at, ext));
+    }
+    out
+}
+
+/// An older version's picture, and its kind.
+pub fn older_bytes(lib: &Lib, id: i64, key: &str) -> Res<(Vec<u8>, String)> {
+    let p = pic(lib, id)?;
+    may(lib, &p)?;
+    let gone = || "That older version isn't there any more.".to_string();
+    if let Some(blob) = key.strip_prefix("v:") {
+        let keys = lib.keys().ok_or("The vault is shut.")?;
+        let at = {
+            let db = lib.db();
+            let ours: bool = db.query_row("select exists(select 1 from vault_trash where blob=?1 and file_id=?2 and replaced=1)", params![blob, id], |r| r.get(0)).map_err(err)?;
+            if !ours {
+                return Err(gone());
+            }
+            secure::blob_path(&db, blob).ok_or_else(gone)?
+        };
+        let mut s = vault::Sealed::open(&keys, &at)?;
+        let ext = ext_of(&s.meta.path);
+        return Ok((s.all().map_err(err)?, ext));
+    }
+    let name = key.strip_prefix("k:").ok_or_else(gone)?;
+    let (_, _, ext) = kept(lib).into_iter().find(|k| k.0 == name && name.starts_with(&format!("{id}."))).ok_or_else(gone)?;
+    Ok((lib.picture(&format!("{OLDER}/{name}")).ok_or_else(gone)?, ext))
+}
+
+/// Brings an older version back. The picture as it is now becomes an older version itself.
+pub fn bring_back(lib: &Lib, id: i64, key: &str) -> Res<i64> {
+    let (bytes, ext) = older_bytes(lib, id, key)?;
+    let ext = if WRITES.contains(&ext.as_str()) { ext } else { return Err("Hizou can't put this kind of picture back. Save a copy of it instead.".into()) };
+    let mtime = save(lib, id, bytes, &ext)?;
+    // It's the picture now, so its older copy can go.
+    if let Some(name) = key.strip_prefix("k:") {
+        let _ = std::fs::remove_file(lib.media(&format!("{OLDER}/{name}")));
+        let _ = std::fs::remove_file(lib.media(&format!("{OLDER}/{name}.{}", db::PICTURE)));
+    }
+    Ok(mtime)
+}
+
+/// Deletes older versions that waited 30 days. (Those in the vault's bin go with it: secure.rs.)
+pub fn forget_old(lib: &Lib) {
+    let limit = db::now() - KEPT;
+    for e in std::fs::read_dir(lib.media(OLDER)).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        let at = n.split('.').nth(1).and_then(|a| a.parse::<i64>().ok());
+        if at.is_some_and(|a| a < limit) || n.ends_with(".partial") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/* ---------- for the page ---------- */
+
+#[tauri::command(async)]
+pub fn edit_source(lib: State<Lib>, id: i64) -> Res<tauri::ipc::Response> {
+    source(&lib, id).map(tauri::ipc::Response::new)
+}
+
+/// The finished picture comes as it is, with `file` and `ext` in the headers.
+#[tauri::command]
+pub async fn edit_save(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Res<i64> {
+    use tauri::Manager;
+    let head = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let id: i64 = head("file").and_then(|v| v.parse().ok()).ok_or("Which picture?")?;
+    let ext = head("ext").ok_or("What kind of picture?")?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("The picture didn't arrive.".into()) };
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || save(&app.state::<Lib>(), id, bytes, &ext)).await.map_err(err)?
+}
+
+#[tauri::command(async)]
+pub fn edit_older(lib: State<Lib>, id: i64) -> Res<Vec<Older>> {
+    older(&lib, id)
+}
+
+#[tauri::command(async)]
+pub fn edit_older_picture(lib: State<Lib>, id: i64, key: String) -> Res<tauri::ipc::Response> {
+    older_bytes(&lib, id, &key).map(|b| tauri::ipc::Response::new(b.0))
+}
+
+#[tauri::command(async)]
+pub fn edit_bring_back(lib: State<Lib>, id: i64, key: String) -> Res<i64> {
+    bring_back(&lib, id, &key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::secure::{Go, COPY, ONLY};
+    use crate::vault::KeyFile;
+    use std::sync::Arc;
+
+    const QUIET: Go = Go { say: &|_, _| {}, stop: &|| false };
+
+    /// A picture of one colour, in the kind `ext` says.
+    fn picture(ext: &str, shade: u8, w: u32) -> Vec<u8> {
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(w, 20, image::Rgb([shade, 100, 200])));
+        let mut out = std::io::Cursor::new(Vec::new());
+        let f = match ext {
+            "png" => image::ImageFormat::Png,
+            "bmp" => image::ImageFormat::Bmp,
+            "webp" => image::ImageFormat::WebP,
+            _ => image::ImageFormat::Jpeg,
+        };
+        img.write_to(&mut out, f).unwrap();
+        out.into_inner()
+    }
+
+    struct Set {
+        base: PathBuf,
+        lib: Lib,
+        pics: PathBuf,
+    }
+
+    fn set(name: &str) -> Set {
+        let base = std::env::temp_dir().join(format!("hizou-edit-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let pics = base.join("pics");
+        std::fs::create_dir_all(&pics).unwrap();
+        std::fs::write(pics.join("sea.png"), picture("png", 10, 30)).unwrap();
+        std::fs::write(pics.join("old.bmp"), picture("bmp", 20, 30)).unwrap();
+        std::fs::write(pics.join("clip.mp4"), vec![1u8; 5000]).unwrap();
+        let lib = Lib::open(&base.join("data")).unwrap();
+        lib.db().execute("insert into roots(path) values(?1)", [pics.to_string_lossy()]).unwrap();
+        scan(&lib);
+        lib.db().execute_batch(&format!("update items set media={TRIED}|1; insert into tags(name) values('beach'); insert into item_tags(item_id,tag_id) select item_id,1 from files where name='sea.png'; update items set favorite=1;")).unwrap();
+        Set { base, lib, pics }
+    }
+    fn scan(lib: &Lib) -> crate::scan::Summary {
+        crate::scan::run(lib, &|_, _, _| {}).unwrap()
+    }
+    fn id(lib: &Lib, name: &str) -> i64 {
+        lib.db().query_row("select id from files where name=?1", [name], |r| r.get(0)).unwrap()
+    }
+    fn n(lib: &Lib, sql: &str) -> i64 {
+        lib.db().query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+    fn on(s: &Set, guard: i64) -> Arc<vault::Keys> {
+        let (file, keys) = KeyFile::create("a good password", "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01").unwrap();
+        let keys = Arc::new(keys);
+        secure::encrypt_library(&s.lib, &file, keys.clone()).unwrap();
+        secure::tidy(&s.lib, &|_, _, _| {}, &|| false).unwrap();
+        secure::use_dir(&s.lib, &s.base.join("vault")).unwrap();
+        s.lib.db().execute("update roots set guard=?1", [guard]).unwrap();
+        keys
+    }
+    /// Every file in `media/older`, as it is on the disk.
+    fn kept_files(s: &Set) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(s.lib.media(OLDER)).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn an_edit_takes_the_place_and_the_old_one_is_kept() {
+        let s = set("plain");
+        let sea = id(&s.lib, "sea.png");
+        let (before, after) = (std::fs::read(s.pics.join("sea.png")).unwrap(), picture("png", 99, 40));
+        save(&s.lib, sea, after.clone(), "png").unwrap();
+        assert_eq!(std::fs::read(s.pics.join("sea.png")).unwrap(), after);
+        // The same entry, with its tags and favorite. Its cover and details are made again.
+        assert_eq!(n(&s.lib, &format!("select count(*) from item_tags t join files f on f.item_id=t.item_id where f.id={sea}")), 1);
+        assert_eq!(n(&s.lib, &format!("select i.favorite+(i.media&{HAS_COVER})+coalesce(f.w,0) from files f join items i on i.id=f.item_id where f.id={sea}")), 1);
+        assert_eq!(n(&s.lib, &format!("select size from files where id={sea}")), after.len() as i64);
+        let old = older(&s.lib, sea).unwrap();
+        assert_eq!(old.len(), 1);
+        assert_eq!(older_bytes(&s.lib, sea, &old[0].key).unwrap(), (before.clone(), "png".into()));
+        // Nothing left over, and looking through the folders finds nothing new.
+        assert_eq!(std::fs::read_dir(&s.pics).unwrap().count(), 3);
+        assert_eq!(scan(&s.lib), crate::scan::Summary::default());
+
+        // Bringing it back keeps the edited one.
+        bring_back(&s.lib, sea, &old[0].key).unwrap();
+        assert_eq!(std::fs::read(s.pics.join("sea.png")).unwrap(), before);
+        let old = older(&s.lib, sea).unwrap();
+        assert_eq!(old.len(), 1);
+        assert_eq!(older_bytes(&s.lib, sea, &old[0].key).unwrap().0, after);
+    }
+
+    #[test]
+    fn another_kind_of_file_is_saved_as_jpeg() {
+        let s = set("kind");
+        std::fs::write(s.pics.join("old.jpg"), b"someone else's").unwrap();
+        scan(&s.lib);
+        let bmp = id(&s.lib, "old.bmp");
+        let before = std::fs::read(s.pics.join("old.bmp")).unwrap();
+        save(&s.lib, bmp, picture("jpg", 5, 30), "jpg").unwrap();
+        assert!(!s.pics.join("old.bmp").exists());
+        assert_eq!(std::fs::read(s.pics.join("old.jpg")).unwrap(), b"someone else's");
+        assert!(s.pics.join("old (2).jpg").is_file());
+        assert_eq!(n(&s.lib, &format!("select count(*) from files where id={bmp} and name='old (2).jpg'")), 1);
+        let old = older(&s.lib, bmp).unwrap();
+        assert_eq!(older_bytes(&s.lib, bmp, &old[0].key).unwrap(), (before, "bmp".into()));
+        assert_eq!(scan(&s.lib), crate::scan::Summary::default());
+        // Hizou can't write that one back.
+        assert!(bring_back(&s.lib, bmp, &old[0].key).is_err());
+    }
+
+    #[test]
+    fn what_isnt_a_proper_picture_is_refused() {
+        let s = set("refused");
+        let (sea, clip) = (id(&s.lib, "sea.png"), id(&s.lib, "clip.mp4"));
+        let before = std::fs::read(s.pics.join("sea.png")).unwrap();
+        assert!(save(&s.lib, sea, b"not a picture".to_vec(), "png").is_err());
+        assert!(save(&s.lib, sea, picture("jpg", 1, 10), "png").is_err());
+        assert!(save(&s.lib, sea, picture("png", 1, 10), "gif").is_err());
+        assert!(save(&s.lib, clip, picture("png", 1, 10), "png").is_err());
+        s.lib.db().execute("update roots set private=1", []).unwrap();
+        s.lib.unlocked.store(false, Ordering::Relaxed);
+        assert!(save(&s.lib, sea, picture("png", 1, 10), "png").is_err());
+        assert!(older(&s.lib, sea).is_err());
+        assert_eq!(std::fs::read(s.pics.join("sea.png")).unwrap(), before);
+        assert!(kept_files(&s).is_empty());
+    }
+
+    #[test]
+    fn with_maximum_security_the_old_one_is_kept_encrypted() {
+        let s = set("sealed");
+        on(&s, 0);
+        let sea = id(&s.lib, "sea.png");
+        let before = std::fs::read(s.pics.join("sea.png")).unwrap();
+        save(&s.lib, sea, picture("png", 77, 30), "png").unwrap();
+        let files = kept_files(&s);
+        assert_eq!(files.len(), 1);
+        assert!(files[0].ends_with(".hzp"));
+        assert!(!std::fs::read(s.lib.media(&format!("{OLDER}/{}", files[0]))).unwrap().windows(4).any(|w| w == &before[..4]));
+        let old = older(&s.lib, sea).unwrap();
+        assert_eq!(older_bytes(&s.lib, sea, &old[0].key).unwrap().0, before);
+    }
+
+    #[test]
+    fn an_encrypted_copy_follows_the_edit() {
+        let s = set("copy");
+        on(&s, COPY);
+        assert_eq!(secure::encrypt(&s.lib, &QUIET).unwrap().done, 3);
+        let sea = id(&s.lib, "sea.png");
+        let old_blob: String = s.lib.db().query_row("select blob from files where id=?1", [sea], |r| r.get(0)).unwrap();
+        let after = picture("png", 55, 30);
+        save(&s.lib, sea, after, "png").unwrap();
+        // The encrypted copy of what it was is the older version: no other copy is made.
+        assert!(kept_files(&s).is_empty());
+        let old = older(&s.lib, sea).unwrap();
+        assert_eq!(old.len(), 1);
+        assert_eq!(old[0].key, format!("v:{old_blob}"));
+        // And the new one has its own encrypted copy already.
+        let blob: String = s.lib.db().query_row("select blob from files where id=?1", [sea], |r| r.get(0)).unwrap();
+        assert_ne!(blob, old_blob);
+        assert!(secure::same_as(&s.lib, sea, &s.pics.join("sea.png")));
+    }
+
+    #[test]
+    fn a_picture_only_hizou_has_stays_that_way() {
+        let s = set("only");
+        on(&s, ONLY);
+        assert_eq!(secure::encrypt(&s.lib, &QUIET).unwrap().done, 3);
+        assert_eq!(secure::remove_originals(&s.lib, 0, true, &QUIET).unwrap().done, 3);
+        let sea = id(&s.lib, "sea.png");
+        let before = source(&s.lib, sea).unwrap();
+        let after = picture("webp", 33, 30);
+        save(&s.lib, sea, after.clone(), "webp").unwrap();
+        // Nothing appears in the folder, and the name says what it is now.
+        assert!(!s.pics.join("sea.png").exists() && !s.pics.join("sea.webp").exists());
+        assert_eq!(n(&s.lib, &format!("select count(*) from files where id={sea} and name='sea.webp' and original=0 and blob is not null")), 1);
+        assert_eq!(source(&s.lib, sea).unwrap(), after);
+        assert!(kept_files(&s).is_empty());
+        let old = older(&s.lib, sea).unwrap();
+        assert_eq!(older_bytes(&s.lib, sea, &old[0].key).unwrap(), (before.clone(), "png".into()));
+        bring_back(&s.lib, sea, &old[0].key).unwrap();
+        assert_eq!(source(&s.lib, sea).unwrap(), before);
+        assert_eq!(older(&s.lib, sea).unwrap().len(), 2);
+        assert_eq!(scan(&s.lib).added, 0);
+        assert!(!s.pics.join("sea.png").exists());
+    }
+
+    #[test]
+    fn cut_off_anywhere_nothing_is_lost() {
+        let s = set("cut");
+        let sea = id(&s.lib, "sea.png");
+        let before = std::fs::read(s.pics.join("sea.png")).unwrap();
+        // After the old one was kept: only an extra older version.
+        keep(&s.lib, sea, &s.pics.join("sea.png")).unwrap();
+        assert_eq!(scan(&s.lib), crate::scan::Summary::default());
+        assert_eq!(std::fs::read(s.pics.join("sea.png")).unwrap(), before);
+        // Half-way through writing: swept up the next time.
+        let half = vault::unfinished(&s.pics.join("sea.png")).unwrap();
+        std::fs::write(&half, b"half").unwrap();
+        s.lib.set_meta("editing", Some(&s.pics.to_string_lossy())).unwrap();
+        secure::sweep_all(&s.lib);
+        assert!(!half.exists());
+        assert_eq!(std::fs::read_dir(&s.pics).unwrap().count(), 3);
+        // After the new one took its place, before the library was told: it's found as changed.
+        std::fs::write(s.pics.join("sea.png"), picture("png", 1, 50)).unwrap();
+        assert_eq!(scan(&s.lib).changed, 1);
+        assert_eq!(older_bytes(&s.lib, sea, &older(&s.lib, sea).unwrap()[0].key).unwrap().0, before);
+    }
+
+    #[test]
+    fn older_versions_go_after_30_days() {
+        let s = set("days");
+        let sea = id(&s.lib, "sea.png");
+        save(&s.lib, sea, picture("png", 2, 30), "png").unwrap();
+        let name = kept_files(&s).pop().unwrap();
+        forget_old(&s.lib);
+        assert_eq!(kept_files(&s).len(), 1);
+        let old = format!("{sea}.{}.png", db::now() - KEPT - 1000);
+        std::fs::rename(s.lib.media(&format!("{OLDER}/{name}")), s.lib.media(&format!("{OLDER}/{old}"))).unwrap();
+        forget_old(&s.lib);
+        assert!(kept_files(&s).is_empty());
+    }
+
+    #[test]
+    fn a_copy_keeps_its_entry_and_the_edited_one_its_tags() {
+        let s = set("twin");
+        std::fs::copy(s.pics.join("sea.png"), s.pics.join("twin.png")).unwrap();
+        scan(&s.lib);
+        // (Hizou knows them as the same picture.)
+        s.lib.db().execute_batch("update files set item_id=(select item_id from files where name='sea.png') where name='twin.png'").unwrap();
+        let (sea, twin) = (id(&s.lib, "sea.png"), id(&s.lib, "twin.png"));
+        save(&s.lib, sea, picture("png", 3, 30), "png").unwrap();
+        assert_ne!(n(&s.lib, &format!("select item_id from files where id={sea}")), n(&s.lib, &format!("select item_id from files where id={twin}")));
+        for f in [sea, twin] {
+            assert_eq!(n(&s.lib, &format!("select count(*) from item_tags t join files f on f.item_id=t.item_id where f.id={f}")), 1);
+            assert_eq!(n(&s.lib, &format!("select main from files where id={f}")), 1);
+        }
+    }
+
+    #[test]
+    fn a_jpeg_keeps_its_photo_information() {
+        let s = set("exif");
+        // A JPEG with an APP1 "Exif" block: Make = "HizouCam".
+        let mut tiff = b"II*\x00\x08\x00\x00\x00\x01\x00\x0f\x01\x02\x00\x09\x00\x00\x00\x1a\x00\x00\x00\x00\x00\x00\x00HizouCam\x00".to_vec();
+        tiff.resize(tiff.len(), 0);
+        let plain = picture("jpg", 4, 30);
+        let with = [&plain[..2], &[0xFF, 0xE1], &((tiff.len() + 8) as u16).to_be_bytes(), b"Exif\0\0", &tiff, &plain[2..]].concat();
+        std::fs::write(s.pics.join("cam.jpg"), &with).unwrap();
+        scan(&s.lib);
+        let cam = id(&s.lib, "cam.jpg");
+        save(&s.lib, cam, picture("jpg", 9, 30), "jpg").unwrap();
+        let now = std::fs::read(s.pics.join("cam.jpg")).unwrap();
+        assert!(now.windows(8).any(|w| w == b"HizouCam"));
+    }
+}

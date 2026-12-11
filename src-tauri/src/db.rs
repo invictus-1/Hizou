@@ -320,6 +320,8 @@ impl Lib {
 
 /// How an encrypted picture's name goes on.
 pub const PICTURE: &str = "hzp";
+/// The folders of `media`: covers and the like, and older versions of edited pictures (edit.rs).
+pub const MEDIA: [&str; 6] = ["cover", "art", "preview", "sprite", "marker", "older"];
 pub const GONE: &str = "The encrypted library is missing.";
 
 pub fn ext(sealed: bool) -> &'static str {

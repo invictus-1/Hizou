@@ -4,6 +4,8 @@
 #![cfg_attr(mobile, allow(dead_code))]
 
 mod db;
+mod edit;
+mod exif;
 mod eye;
 mod gate;
 mod import;

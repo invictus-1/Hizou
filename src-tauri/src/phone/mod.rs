@@ -8,7 +8,7 @@ pub mod stage;
 
 use crate::db::{self, Lib};
 use crate::library::{self, Res};
-use crate::{eye, gate, player, secure, tags, vault};
+use crate::{edit, eye, gate, player, secure, tags, vault};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -348,6 +348,11 @@ pub fn run() {
             secure::vault_confirm,
             secure::vault_guard,
             secure::vault_encrypt,
+            edit::edit_source,
+            edit::edit_save,
+            edit::edit_older,
+            edit::edit_older_picture,
+            edit::edit_bring_back,
             secure::vault_remove_originals,
             secure::vault_put_back,
             secure::vault_check,

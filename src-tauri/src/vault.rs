@@ -509,7 +509,7 @@ pub fn open_held(path: &Path) -> io::Result<File> {
 }
 
 /// Reads into `buf` until it's full or the file ends.
-fn fill(f: &mut impl Read, buf: &mut [u8]) -> io::Result<usize> {
+fn fill(f: &mut (impl Read + ?Sized), buf: &mut [u8]) -> io::Result<usize> {
     let mut n = 0;
     while n < buf.len() {
         match f.read(&mut buf[n..]) {
@@ -532,7 +532,13 @@ pub fn seal_file(keys: &Keys, from: &Path, root: &str, dir: &Path, go: &mut dyn 
     let name = format!("{}.{EXT}", hex(&id));
     let to = place(dir, &name);
     let tmp = to.with_extension("partial");
-    let sealed = seal_into(keys, &id, from, root, &tmp, go);
+    let sealed = (|| {
+        let read = |e| io_err("Couldn't read", from, e);
+        let mut src = open_held(from).map_err(read)?;
+        let info = src.metadata().map_err(read)?;
+        let meta = Meta { path: from.to_string_lossy().into_owned(), root: root.into(), size: info.len(), mtime: ms(info.modified()).unwrap_or(0), btime: ms(info.created()), sha256: "0".repeat(64) };
+        seal_into(keys, &id, &mut src, meta, from, &tmp, go)
+    })();
     match sealed.and_then(|m| rename_flushed(&tmp, &to).map(|_| m).map_err(|e| io_err("Couldn't write to", dir, e))) {
         Ok(m) => Ok((name, m)),
         Err(e) => {
@@ -543,12 +549,28 @@ pub fn seal_file(keys: &Keys, from: &Path, root: &str, dir: &Path, go: &mut dyn 
     }
 }
 
-fn seal_into(keys: &Keys, id: &[u8; 16], from: &Path, root: &str, tmp: &Path, go: &mut dyn FnMut(u64) -> bool) -> Res<Meta> {
+/// A picture that only exists in memory, such as an edited one: `meta` says where it belongs.
+pub fn seal_bytes(keys: &Keys, plain: &[u8], mut meta: Meta, dir: &Path) -> Res<(String, Meta)> {
+    let id: [u8; 16] = random()?;
+    let name = format!("{}.{EXT}", hex(&id));
+    let to = place(dir, &name);
+    let tmp = to.with_extension("partial");
+    meta.size = plain.len() as u64;
+    let at = PathBuf::from(&meta.path);
+    let sealed = seal_into(keys, &id, &mut io::Cursor::new(plain), meta, &at, &tmp, &mut |_| true);
+    match sealed.and_then(|m| rename_flushed(&tmp, &to).map(|_| m).map_err(|e| io_err("Couldn't write to", dir, e))) {
+        Ok(m) => Ok((name, m)),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            let _ = std::fs::remove_file(&to);
+            Err(e)
+        }
+    }
+}
+
+fn seal_into(keys: &Keys, id: &[u8; 16], src: &mut dyn Read, mut meta: Meta, from: &Path, tmp: &Path, go: &mut dyn FnMut(u64) -> bool) -> Res<Meta> {
     let read = |e| io_err("Couldn't read", from, e);
     let write = |e| io_err("Couldn't write", tmp, e);
-    let mut src = open_held(from).map_err(read)?;
-    let info = src.metadata().map_err(read)?;
-    let mut meta = Meta { path: from.to_string_lossy().into_owned(), root: root.into(), size: info.len(), mtime: ms(info.modified()).unwrap_or(0), btime: ms(info.created()), sha256: "0".repeat(64) };
     let len = (FIXED + serde_json::to_vec(&meta).map_err(|e| e.to_string())?.len() + TAG).div_ceil(BLOCK) * BLOCK;
     if let Some(d) = tmp.parent() {
         std::fs::create_dir_all(d).map_err(write)?;
@@ -564,7 +586,7 @@ fn seal_into(keys: &Keys, id: &[u8; 16], from: &Path, root: &str, tmp: &Path, go
     let mut cooked = Vec::with_capacity(SEALED * MANY);
     let (mut chunk, mut done) = (0u64, 0u64);
     loop {
-        let n = fill(&mut src, &mut buf).map_err(read)?;
+        let n = fill(src, &mut buf).map_err(read)?;
         if n == 0 {
             break;
         }
