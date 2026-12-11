@@ -76,6 +76,7 @@ pub fn pc_root(roots: &str) -> String {
 
 /// Makes everything that's added from now on be numbered from `PHONE`. What holds the place belongs to
 /// a folder that isn't shown.
+#[cfg(any(mobile, test))]
 pub fn number_high(db: &Connection) -> Result<(), String> {
     db.execute_batch(&format!(
         "begin;
