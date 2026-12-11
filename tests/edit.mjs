@@ -98,7 +98,9 @@ try {
   // Leaving with changes asks first.
   await open(names.find((n) => n.startsWith('plant')));
   await h.key('e', 'KeyE', 69); await editorReady();
-  await h.key('r', 'KeyR', 82); await sleep(150);
+  await h.key('r', 'KeyR', 82); await h.key('r', 'KeyR', 82); await sleep(150);
+  await h.key('z', 'KeyZ', 90, 2); await sleep(200);
+  check('two quick turns undo one at a time', await h.run(`const c=document.querySelector('.hz-editor-pic'); return c.width > c.height`));
   await h.key('Escape', 'Escape', 27); await sleep(300);
   check('leaving asks first', await h.run(`return document.querySelector('.hz-editor [role=dialog]')?.textContent.includes('Leave without saving')`));
   await h.shot(work + '/6-leave.png');

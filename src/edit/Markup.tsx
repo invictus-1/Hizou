@@ -13,6 +13,7 @@ export function MarksLayer(p: {
   img: ImageRect; toScreen: DOMMatrix; imgW: number; imgH: number; src: string;
   marks: Mark[]; tool: Tool | null; color: string; step: 0 | 1 | 2;
   onAdd: (m: Mark) => void; onRemove: (id: number) => void;
+  /** Hizou: the light and colour filter, so a blur shows the colours it's saved with. */ tint?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<Mark | null>(null);
@@ -118,7 +119,7 @@ export function MarksLayer(p: {
         </defs>
         <g clipPath="url(#hz-marks-clip)">
           <g transform={matrix}>
-            {all.map((m) => <MarkView key={m.id} m={m} src={p.src} w={p.imgW} h={p.imgH} />)}
+            {all.map((m) => <MarkView key={m.id} m={m} src={p.src} w={p.imgW} h={p.imgH} tint={p.tint} />)}
           </g>
         </g>
       </svg>
@@ -158,11 +159,11 @@ function PaintView({ p, id }: { p: Paint; id: number }) {
   );
 }
 
-function MarkView({ m, src, w, h }: { m: Mark; src: string; w: number; h: number }) {
+function MarkView({ m, src, w, h, tint }: { m: Mark; src: string; w: number; h: number; tint?: string }) {
   if (m.kind === 'blur') {
     const r = box(m.a, m.b);
     return (
-      <g data-mark={m.id}>
+      <g data-mark={m.id} style={tint ? { filter: tint } : undefined}>
         <image href={src} x={0} y={0} width={w} height={h} preserveAspectRatio="none" clipPath={`url(#hz-blur-clip-${m.id})`} filter={`url(#hz-blur-${m.id})`} data-mark={m.id} />
         <rect x={r.x} y={r.y} width={r.w} height={r.h} fill="transparent" data-mark={m.id} className="hz-marks-blurbox" />
       </g>

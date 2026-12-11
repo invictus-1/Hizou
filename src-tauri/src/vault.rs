@@ -556,6 +556,8 @@ pub fn seal_bytes(keys: &Keys, plain: &[u8], mut meta: Meta, dir: &Path) -> Res<
     let to = place(dir, &name);
     let tmp = to.with_extension("partial");
     meta.size = plain.len() as u64;
+    // Room for the checksum, which is filled in at the end (as seal_file does).
+    meta.sha256 = "0".repeat(64);
     let at = PathBuf::from(&meta.path);
     let sealed = seal_into(keys, &id, &mut io::Cursor::new(plain), meta, &at, &tmp, &mut |_| true);
     match sealed.and_then(|m| rename_flushed(&tmp, &to).map(|_| m).map_err(|e| io_err("Couldn't write to", dir, e))) {

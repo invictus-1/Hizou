@@ -21,6 +21,7 @@ for (let i = 0; i < 4; i++) { if (!(await p.run(`return !!document.querySelector
 await look(p);
 const id = await p.run(`const l=await window.__TAURI_INTERNALS__.invoke('library'); return l.rows.find(r=>r[5]==='edit-me.jpg')?.[0]`);
 ok('the picture is in the library', !!id, String(id));
+const had = (await p.invoke('edit_older', { id })).length;
 const where = (sel) => p.run(`const e=document.querySelector(${JSON.stringify(sel)}); if(!e) return null; const b=e.getBoundingClientRect(); return [b.x*devicePixelRatio,b.y*devicePixelRatio,b.width*devicePixelRatio,b.height*devicePixelRatio]`);
 try {
   // To the pictures, then this one.
@@ -55,7 +56,7 @@ try {
   await p.until(`!document.querySelector('.hz-editor')`, 30000); await sleep(1500);
   const [w, h] = size().split('x').map(Number);
   ok('saved, turned and square', w === h && sum() !== was, `${w}x${h}`);
-  ok('the old one is kept', (await p.invoke('edit_older', { id })).length === 1);
+  ok('the old one is kept', (await p.invoke('edit_older', { id })).length === had + 1);
   ok('nothing else in the folder', adb('shell', `ls "${D}"`).trim() === 'edit-me.jpg', adb('shell', `ls -a "${D}"`));
   shot('e5-saved');
 
@@ -79,7 +80,7 @@ try {
   key('KEYCODE_BACK'); await sleep(500);
   await p.press('Leave'); await sleep(600);
   ok('leave closes it, the viewer stays', await p.run(`return !document.querySelector('.hz-editor') && !!document.querySelector('.ph-viewer')`));
-  ok('nothing saved', sum() === was && (await p.invoke('edit_older', { id })).length === 1);
+  ok('nothing saved', sum() === was && (await p.invoke('edit_older', { id })).length === had + 1);
 } catch (e) { ok('ran through', false, e.message); try { if (front()) shot('e-failed'); } catch {} }
 console.log('errors', p.errors.filter((e) => !/^(info|verbose)/.test(e)).slice(0, 6));
 p.close(); end();

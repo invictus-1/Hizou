@@ -313,6 +313,7 @@ pub fn run() {
             secure::serve_from(app.handle());
             player::find_engine(app.handle());
             if !app.state::<Lib>().waiting() {
+                edit::tidy_up(&app.state::<Lib>());
                 std::thread::spawn(|| Lib::daily_backup(&data_dir(), None));
             }
             let config = app.config().app.windows.iter().find(|w| w.label == "main").cloned().expect("main window config");

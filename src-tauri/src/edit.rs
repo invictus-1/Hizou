@@ -32,7 +32,6 @@ const KEPT: i64 = 30 * 24 * 3600 * 1000;
 /// Larger than any photo a phone takes today.
 const MOST: usize = 400 << 20;
 /// What Hizou writes as it is.
-const WRITES: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
 const OLDER: &str = "older";
 const BUSY: &str = "Hizou is busy with the vault. Try again when it's done.";
 
@@ -137,6 +136,12 @@ fn proper(bytes: &[u8], ext: &str) -> Res<()> {
 pub fn save(lib: &Lib, id: i64, bytes: Vec<u8>, ext: &str) -> Res<i64> {
     let ext = ext.to_ascii_lowercase();
     proper(&bytes, &ext)?;
+    put(lib, id, bytes, &ext, true)
+}
+
+/// Puts `bytes` in the place of picture `id`. An edited one gets the photo information of the one it
+/// replaces; one brought back is written exactly as it was kept.
+fn put(lib: &Lib, id: i64, bytes: Vec<u8>, ext: &str, edited: bool) -> Res<i64> {
     let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
     if secure::running() {
         return Err(BUSY.into());
@@ -145,14 +150,14 @@ pub fn save(lib: &Lib, id: i64, bytes: Vec<u8>, ext: &str) -> Res<i64> {
     may(lib, &p)?;
     let (path, sealed) = library::reach(lib, id)?;
     // A JPEG keeps its camera, date taken and so on.
-    let bytes = if jpeg(&ext) && jpeg(&ext_of(&p.name)) {
+    let bytes = if edited && jpeg(ext) && jpeg(&ext_of(&p.name)) {
         let old = if sealed.is_some() { secure::open(lib, id).ok().and_then(|mut s| s.all().ok()) } else { std::fs::read(&path).ok() };
         let size = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok()).unwrap_or((0, 0));
         exif::carry(old.as_deref().and_then(exif::jpeg_exif), bytes, exif::Keep::All, size.0, size.1)
     } else {
         bytes
     };
-    let name = new_name(lib, &p, &ext)?;
+    let name = new_name(lib, &p, ext)?;
     if sealed.is_some() { in_vault(lib, &p, &bytes, &name) } else { in_place(lib, &p, &path, &bytes, &name) }
 }
 
@@ -182,6 +187,10 @@ fn in_place(lib: &Lib, p: &Pic, path: &Path, bytes: &[u8], name: &str) -> Res<i6
         keep(lib, p.id, &real)?;
     }
     let to = if name == p.name { real.clone() } else { real.with_file_name(name) };
+    // Through a link, the real folder may have a file of that name that the library doesn't know.
+    if to != real && std::fs::symlink_metadata(&to).is_ok() {
+        return Err(format!("There's already a file called {} beside the one this links to, so nothing was saved.", to.file_name().unwrap_or_default().to_string_lossy()));
+    }
     let tmp = vault::unfinished(&to)?;
     lib.set_meta("editing", Some(&to.parent().unwrap_or(Path::new("")).to_string_lossy()))?;
     let written = (|| {
@@ -251,7 +260,9 @@ fn in_vault(lib: &Lib, p: &Pic, bytes: &[u8], name: &str) -> Res<i64> {
     Ok(now)
 }
 
-/// Its details, cover and automatic tags are made again. Its own tags, favorite and history stay.
+/// Its details, cover and automatic tags are made again. Its own tags, favorite and history stay. When
+/// other files share its entry, the edited one becomes a picture of its own: tags and favorite go with
+/// it, while plays and the rest stay with the copies that didn't change.
 fn made_again(tx: &Connection, p: &Pic) -> Res<()> {
     tx.execute("update files set oshash=null,md5=null,phash=null,dur=null,w=null,h=null where id=?1", [p.id]).map_err(err)?;
     let shared: bool = tx.query_row("select exists(select 1 from files where item_id=?1 and id<>?2)", [p.item, p.id], |r| r.get(0)).map_err(err)?;
@@ -381,14 +392,24 @@ pub fn older_bytes(lib: &Lib, id: i64, key: &str) -> Res<(Vec<u8>, String)> {
 /// Brings an older version back. The picture as it is now becomes an older version itself.
 pub fn bring_back(lib: &Lib, id: i64, key: &str) -> Res<i64> {
     let (bytes, ext) = older_bytes(lib, id, key)?;
-    let ext = if WRITES.contains(&ext.as_str()) { ext } else { return Err("Hizou can't put this kind of picture back. Save a copy of it instead.".into()) };
-    let mtime = save(lib, id, bytes, &ext)?;
+    // Exactly as it was kept: any kind of picture, with its own photo information.
+    let mtime = put(lib, id, bytes, &ext.to_ascii_lowercase(), false)?;
     // It's the picture now, so its older copy can go.
     if let Some(name) = key.strip_prefix("k:") {
         let _ = std::fs::remove_file(lib.media(&format!("{OLDER}/{name}")));
         let _ = std::fs::remove_file(lib.media(&format!("{OLDER}/{name}.{}", db::PICTURE)));
     }
     Ok(mtime)
+}
+
+/// When a library opens: older versions past their 30 days go, and a picture that was being written
+/// when Hizou was stopped is cleared away. (An encrypted library does this once it's open: secure.rs.)
+pub fn tidy_up(lib: &Lib) {
+    forget_old(lib);
+    if let Some(dir) = lib.meta("editing") {
+        secure::sweep(Path::new(&dir));
+        let _ = lib.set_meta("editing", None);
+    }
 }
 
 /// Deletes older versions that waited 30 days. (Those in the vault's bin go with it: secure.rs.)
@@ -554,10 +575,14 @@ mod tests {
         assert!(s.pics.join("old (2).jpg").is_file());
         assert_eq!(n(&s.lib, &format!("select count(*) from files where id={bmp} and name='old (2).jpg'")), 1);
         let old = older(&s.lib, bmp).unwrap();
-        assert_eq!(older_bytes(&s.lib, bmp, &old[0].key).unwrap(), (before, "bmp".into()));
+        assert_eq!(older_bytes(&s.lib, bmp, &old[0].key).unwrap(), (before.clone(), "bmp".into()));
         assert_eq!(scan(&s.lib), crate::scan::Summary::default());
-        // Hizou can't write that one back.
-        assert!(bring_back(&s.lib, bmp, &old[0].key).is_err());
+        // It comes back exactly as it was, as a BMP again.
+        bring_back(&s.lib, bmp, &old[0].key).unwrap();
+        assert_eq!(std::fs::read(s.pics.join("old (2).bmp")).unwrap(), before);
+        assert!(!s.pics.join("old (2).jpg").exists());
+        assert_eq!(n(&s.lib, &format!("select count(*) from files where id={bmp} and name='old (2).bmp'")), 1);
+        assert_eq!(scan(&s.lib), crate::scan::Summary::default());
     }
 
     #[test]
@@ -659,6 +684,18 @@ mod tests {
     }
 
     #[test]
+    fn a_library_without_a_vault_is_tidied_too() {
+        let s = set("tidy");
+        let half = vault::unfinished(&s.pics.join("sea.png")).unwrap();
+        std::fs::write(&half, b"half").unwrap();
+        s.lib.set_meta("editing", Some(&s.pics.to_string_lossy())).unwrap();
+        tidy_up(&s.lib);
+        assert!(!half.exists());
+        assert_eq!(s.lib.meta("editing"), None);
+        assert_eq!(std::fs::read_dir(&s.pics).unwrap().count(), 3);
+    }
+
+    #[test]
     fn older_versions_go_after_30_days() {
         let s = set("days");
         let sea = id(&s.lib, "sea.png");
@@ -702,5 +739,8 @@ mod tests {
         save(&s.lib, cam, picture("jpg", 9, 30), "jpg").unwrap();
         let now = std::fs::read(s.pics.join("cam.jpg")).unwrap();
         assert!(now.windows(8).any(|w| w == b"HizouCam"));
+        // Brought back, it's byte for byte what it was: no second block of photo information.
+        bring_back(&s.lib, cam, &older(&s.lib, cam).unwrap()[0].key).unwrap();
+        assert_eq!(std::fs::read(s.pics.join("cam.jpg")).unwrap(), with);
     }
 }

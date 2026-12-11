@@ -22,7 +22,7 @@ const LIGHT: Array<{ k: keyof Adjust; icon: IconName; label: string }> = [
   { k: 'b', icon: 'brightness', label: 'Brightness' }, { k: 'c', icon: 'contrast', label: 'Contrast' },
   { k: 's', icon: 'saturation', label: 'Saturation' }, { k: 'w', icon: 'temperature', label: 'Warmth' },
 ];
-/** Kinds Hizou writes back as they are. Others are saved as JPEG (edit.rs keeps the same rule). */
+/** Kinds Hizou writes back as they are. Others are saved as JPEG (edit.rs takes only these from the page). */
 const WRITES = ['jpg', 'jpeg', 'png', 'webp'];
 /** The picture on the screen is drawn from a copy this size at most, so sliding stays smooth. */
 const PREVIEW = 2400;
@@ -74,13 +74,14 @@ export function Editor({ row, phone, onClose, onSaved, say }: { row: Row; phone?
     return () => { on = false; if (url) URL.revokeObjectURL(url); };
   }, [row.id]);
 
-  /** Changes in a row with the same `key` (one slider, one crop drag) are taken back together. */
-  const apply = (fn: (e: Edits) => Edits, key = 'step') => {
+  /** Changes in a row with the same `key` (one slider, one crop drag) are taken back together. Without
+      one, each change is taken back on its own. */
+  const apply = (fn: (e: Edits) => Edits, key?: string) => {
     setEdits((prev) => {
       const n = fn(prev), h = past.current, now = Date.now();
       if (n === prev) return prev;
-      if (key !== h.key || now - h.at > 700) h.undo.push(prev);
-      h.key = key; h.at = now; h.redo = [];
+      if (!key || key !== h.key || now - h.at > 700) h.undo.push(prev);
+      h.key = key ?? ''; h.at = now; h.redo = [];
       return n;
     });
   };
@@ -205,7 +206,7 @@ export function Editor({ row, phone, onClose, onSaved, say }: { row: Row; phone?
               <canvas ref={canvas} className="hz-editor-pic" style={{ ...rect, filter: hasAdjust(edits.adj) ? 'url(#hz-adjust)' : undefined }} />
               {toScreen && (tab === 'markup' || edits.marks.length > 0) && (
                 <MarksLayer img={rect} toScreen={toScreen} imgW={src.w} imgH={src.h} src={src.url} marks={edits.marks} tool={tab === 'markup' ? tool : null}
-                  color={color} step={step} onAdd={addMark} onRemove={removeMark} />
+                  color={color} step={step} onAdd={addMark} onRemove={removeMark} tint={hasAdjust(edits.adj) ? 'url(#hz-adjust)' : undefined} />
               )}
               {cropping && <CropOverlay img={rect} rect={edits.crop ?? FULL} ratio={ratioOf(ratio)} imgAspect={aspect()} pixels={pixels} onChange={setCrop} />}
             </>

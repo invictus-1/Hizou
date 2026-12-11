@@ -1098,7 +1098,7 @@ fn count_files(dir: &Path) -> usize {
 }
 
 /// Ordinary copies that were never finished, from a time Hizou was cut off. Other apps could read them.
-fn sweep(dir: &Path) {
+pub(crate) fn sweep(dir: &Path) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
         let middle = n.strip_prefix(vault::UNFINISHED).and_then(|n| n.strip_suffix(".partial"));

@@ -319,6 +319,7 @@ pub fn run() {
             let lib = lib?;
             if !lib.waiting() {
                 db::number_high(&lib.db())?;
+                edit::tidy_up(&lib);
             }
             app.manage(lib);
             secure::serve_from(app.handle());
