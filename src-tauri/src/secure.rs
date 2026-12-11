@@ -219,7 +219,7 @@ fn place_key(lib: &Lib, at: &Path, ours: bool) -> Res<()> {
 
 /// Where else this vault's key file is.
 fn other_keys(lib: &Lib) -> Vec<PathBuf> {
-    let mut all: Vec<PathBuf> = vault_dirs(&lib.db()).into_iter().map(|d| d.1).collect();
+    let mut all: Vec<PathBuf> = vault_dirs(&lib.db()).into_iter().filter(|d| d.0 != db::FROM_PC).map(|d| d.1).collect();
     all.extend(lib.meta("vault_backup").map(PathBuf::from));
     all.into_iter().filter(|d| d.is_dir()).map(|d| d.join(KEY_FILE)).collect()
 }
@@ -281,8 +281,12 @@ fn spread_keys(lib: &Lib) {
 
 /// The space left for us on a folder's drive. None if it can't be reached.
 #[cfg(not(windows))]
-fn free(_: &Path) -> Option<u64> {
-    None
+fn free(dir: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let at = dir.ancestors().find(|d| d.is_dir())?;
+    let c = std::ffi::CString::new(at.as_os_str().as_bytes()).ok()?;
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    (unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0).then(|| s.f_bavail as u64 * s.f_frsize as u64)
 }
 
 /// The space left for us on a folder's drive. None if it can't be reached.
@@ -305,10 +309,14 @@ fn vault_dir(lib: &Lib) -> Res<(i64, PathBuf)> {
     }
     // Another drive can have got its letter.
     key_fits(&gate::key_file(lib)?, &dir.join(KEY_FILE), true)?;
+    if id == db::FROM_PC {
+        return Err(READ_ONLY.into());
+    }
     Ok((id, dir))
 }
 
 const RESCUE: &str = "Hizou Rescue.exe";
+const READ_ONLY: &str = "That folder came from your PC, and Hizou only reads it here.";
 
 /// The program that opens the files without Hizou goes where the files are.
 fn leave_rescue(dir: &Path) {
@@ -321,6 +329,9 @@ fn leave_rescue(dir: &Path) {
 fn use_dir(lib: &Lib, dir: &Path) -> Res<()> {
     if !dir.is_absolute() {
         return Err("That folder can't be used.".into());
+    }
+    if vault_dirs(&lib.db()).iter().any(|d| d.0 == db::FROM_PC && (db::within(&dir.to_string_lossy(), &d.1.to_string_lossy()) || db::within(&d.1.to_string_lossy(), &dir.to_string_lossy()))) {
+        return Err(READ_ONLY.into());
     }
     let inside: Option<String> = {
         let db = lib.db();
@@ -562,6 +573,9 @@ fn turn_off(lib: &Lib, say: &dyn Fn(&str, u64, u64)) -> Res<()> {
 /// Only once every file is back: then the library follows.
 fn decrypt_library(lib: &Lib, say: &dyn Fn(&str, u64, u64)) -> Res<()> {
     let Some(keys) = lib.keys() else { return Err("Encryption isn't on.".into()) };
+    if vault_dirs(&lib.db()).iter().any(|d| d.0 == db::FROM_PC) {
+        return Err("The library from your PC is encrypted, so encryption stays on.".into());
+    }
     adopt(lib)?;
     empty_trash(lib, false)?;
     if let Some(d) = vault_dirs(&lib.db()).into_iter().find(|d| !d.1.is_dir()) {
@@ -683,7 +697,7 @@ fn to_do(lib: &Lib, ready: bool) -> String {
     let videos = media::tool("ffmpeg").is_some();
     let made = HAS_COVER | HAS_PREVIEW | HAS_SPRITE;
     let made = format!("(i.media&{TRIED}<>0 or (i.kind=1 and i.media&1<>0 and f.w is not null) or (i.kind=0 and ({} or (i.media&{made}={made} and f.dur is not null))))", u8::from(!videos));
-    format!("r.guard>0 and (r.videos or r.images) and f.missing=0 and f.blob is null{} and {}{made} order by i.kind, f.added, f.id", seen(lib), if ready { "" } else { "not " })
+    format!("r.guard>0 and (r.videos or r.images) and not {} and f.missing=0 and f.blob is null{} and {}{made} order by i.kind, f.added, f.id", db::pc_root("r"), seen(lib), if ready { "" } else { "not " })
 }
 
 /// While private folders are hidden, nothing is done to them and nothing said about them.
@@ -698,10 +712,11 @@ fn locked(lib: &Lib, f: &File) -> bool {
 
 /// The same for what waits in the vault's bin.
 fn seen_bin(lib: &Lib) -> &'static str {
+    // (0 is the folder from the PC: db::FROM_PC)
     if lib.unlocked.load(Ordering::Relaxed) {
-        ""
+        " and blob not like '0/%'"
     } else {
-        " and file_id not in (select f.id from files f join folders d on d.id=f.folder_id join roots r on r.id=d.root_id where r.private=1)"
+        " and blob not like '0/%' and file_id not in (select f.id from files f join folders d on d.id=f.folder_id join roots r on r.id=d.root_id where r.private=1)"
     }
 }
 
@@ -864,7 +879,7 @@ fn stamp(p: &Path) -> Option<(u64, i64)> {
 /// encrypted copy once more, from the disk, and only goes if they're the same to the last byte.
 pub fn remove_originals(lib: &Lib, owner: isize, for_good: bool, go: &Go) -> Res<Sum> {
     let keys = lib.keys().ok_or("Encryption isn't on.")?;
-    let todo = files(lib, &format!("r.guard=2 and f.blob is not null and f.original=1 and f.missing=0{} order by d.path,f.name", seen(lib)), [])?;
+    let todo = files(lib, &format!("r.guard=2 and f.blob is not null and f.original=1 and f.missing=0 and not {}{} order by d.path,f.name", db::pc_root("r"), seen(lib)), [])?;
     let total = [todo.len() as u64, todo.iter().map(|f| f.size as u64).sum::<u64>()];
     let mut sum = Sum::default();
     type Waiting<'a> = Vec<(&'a File, Option<(u64, i64)>)>;
@@ -991,6 +1006,9 @@ fn count_files(dir: &Path) -> usize {
 pub fn put_back(lib: &Lib, root: i64, go: &Go) -> Res<Sum> {
     let keys = lib.keys().ok_or("Encryption isn't on.")?;
     let todo = files(lib, "r.id=?1 and f.blob is not null order by d.path,f.name", [root])?;
+    if todo.iter().any(|f| db::from_pc(&f.blob)) || lib.db().query_row(&format!("select {} from roots r where id=?1", db::pc_root("r")), [root], |r| r.get(0)).map_err(err)? {
+        return Err(READ_ONLY.into());
+    }
     let total = [todo.len() as u64, todo.iter().map(|f| f.size as u64).sum::<u64>()];
     if let Some(d) = todo.first().and_then(|f| Path::new(&f.root).ancestors().last()).filter(|d| !d.is_dir()) {
         return Err(format!("The drive {} isn't there. Connect it, or select the files and use \"Save a copy\" to put them somewhere else.", d.display()));
@@ -1042,8 +1060,8 @@ fn named(path: &str, e: String) -> String {
 }
 
 fn name_of(lib: &Lib, blob: &str) -> String {
-    let sql = "select d.path||'\\'||f.name from files f join folders d on d.id=f.folder_id where f.blob=?1 or f.id=(select file_id from vault_trash where blob=?1) limit 1";
-    lib.db().query_row(sql, [blob], |r| r.get(0)).unwrap_or_default()
+    let sql = format!("select {} from files f join folders d on d.id=f.folder_id where f.blob=?1 or f.id=(select file_id from vault_trash where blob=?1) limit 1", db::WHOLE);
+    lib.db().query_row(&sql, [blob], |r| r.get(0)).unwrap_or_default()
 }
 
 /// False if there's no room.
@@ -1112,7 +1130,7 @@ fn put_back_one(lib: &Lib, keys: &Keys, f: &File, go: &mut dyn FnMut(u64) -> boo
     }
     // (empty_trash takes it off the list if another entry still needs it.)
     let db = lib.db();
-    if !in_use(&db, &f.blob)? && std::fs::remove_file(at).is_ok() {
+    if !db::from_pc(&f.blob) && !in_use(&db, &f.blob)? && std::fs::remove_file(at).is_ok() {
         db.execute("delete from vault_trash where blob=?1", [&f.blob]).map_err(err)?;
     }
     Ok(true)
@@ -1224,7 +1242,7 @@ pub fn check_all(lib: &Lib, go: &Go) -> Res<Sum> {
                 sum.stopped = true;
                 return Ok(sum);
             }
-            Err(e) => match spare.as_ref().filter(|_| at.ancestors().nth(3).is_some_and(|d| d.is_dir())).and_then(|s| repair(&keys, at, s)) {
+            Err(e) => match spare.as_ref().filter(|_| !db::from_pc(blob) && at.ancestors().nth(3).is_some_and(|d| d.is_dir())).and_then(|s| repair(&keys, at, s)) {
                 Some(()) => sum.repaired += 1,
                 None => {
                     let e = named(&name_of(lib, blob), e);
@@ -1369,8 +1387,13 @@ pub fn back_up(lib: &Lib, to: &Path, go: &Go) -> Res<Sum> {
 /// Files in the vault that the library doesn't know: it came from an older backup, or is new. Each
 /// says itself what it is, so they're filled in again. Returns how many.
 pub fn adopt(lib: &Lib) -> Res<usize> {
+    adopt_from(lib, false)
+}
+
+/// On the phone, the folder from the PC is gone through once, if it came without a library.
+pub fn adopt_from(lib: &Lib, pc: bool) -> Res<usize> {
     let Some(keys) = lib.keys() else { return Ok(0) };
-    let dirs = vault_dirs(&lib.db());
+    let dirs: Vec<_> = vault_dirs(&lib.db()).into_iter().filter(|d| pc || d.0 != db::FROM_PC).collect();
     // By the file's own name, which is never used twice: one vault folder can have several addresses.
     let mut known: HashMap<String, String> = {
         let db = lib.db();
@@ -1493,7 +1516,7 @@ pub fn empty_trash(lib: &Lib, all: bool) -> Res<usize> {
     let limit = if all { i64::MAX } else { now() - KEPT };
     let old: Vec<String> = db.prepare(&format!("select blob from vault_trash where at<?1{}", if all { seen_bin(lib) } else { "" })).map_err(err)?.query_map([limit], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
     let mut n = 0;
-    for b in old {
+    for b in old.into_iter().filter(|b| !db::from_pc(b)) {
         let Some(p) = blob_path(&db, &b) else { continue };
         // Not while its drive is away: it would come back as a file nobody knows.
         if std::fs::remove_file(&p).is_ok() || (!p.exists() && p.ancestors().nth(3).is_some_and(|d| d.is_dir())) {
@@ -1932,6 +1955,104 @@ mod tests {
         let _ = std::fs::remove_dir_all(s.base);
     }
 
+    /// The phone's own files and the PC's, side by side in one library.
+    #[test]
+    fn the_phones_own_files_stay() {
+        use crate::bring::{bring, here};
+        let s = set("phone-own");
+        on(&s, ONLY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        let copy = s.base.join("copy");
+        back_up(&s.lib, &copy, &QUIET).unwrap();
+        let state = |dir: &Path| {
+            let mut all = vec![];
+            everything(dir, &mut all);
+            all.sort();
+            all.into_iter().map(|p| (std::fs::read(&p).unwrap(), p)).collect::<Vec<_>>()
+        };
+        let before = state(&copy);
+
+        // A phone with photos of its own, and one video that's on the PC too. Then the PC's vault comes.
+        let dcim = s.base.join("dcim");
+        std::fs::create_dir_all(&dcim).unwrap();
+        std::fs::write(dcim.join("mine.png"), b"a photo").unwrap();
+        std::fs::write(dcim.join("clip.mp4"), vec![9u8; 80_000]).unwrap();
+        std::fs::write(dcim.join("same.mp4"), vec![1u8; 200_000]).unwrap();
+        let phone = Lib::open(&s.base.join("phone")).unwrap();
+        db::number_high(&phone.db()).unwrap();
+        assert!(crate::library::is_empty(&phone));
+        phone.db().execute("insert into roots(path) values(?1)", [dcim.to_string_lossy()]).unwrap();
+        assert_eq!(scan(&phone).added, 3);
+        let own = "select count(*) from files f join folders d on d.id=f.folder_id where d.path like '%dcim' and f.missing=0";
+        let id = n(&phone, "select item_id from files where name='mine.png'");
+        assert!(id > db::PHONE);
+        phone.db().execute_batch(&format!("update items set media={TRIED}|1; update items set favorite=1 where id={id}; insert into plays(item_id,at) values({id},7); insert into tags(name) values('sea'); insert into item_tags(item_id,tag_id) select {id},id from tags where name='sea';")).unwrap();
+        let mine = |p: &Lib| {
+            assert_eq!(n(p, own), 3);
+            assert_eq!(n(p, &format!("select count(*) from items i join plays l on l.item_id=i.id join item_tags x on x.item_id=i.id join tags t on t.id=x.tag_id where i.id={id} and i.favorite=1 and t.name='sea'")), 1);
+            assert_eq!((n(p, "select count(*) from files where missing=0"), here(p).unwrap().len()), (6, 6));
+            assert_eq!(n(p, "select count(*) from (select item_id from files group by item_id having sum(main)<>1)"), 0);
+            assert_eq!(n(p, "select count(*) from pragma_foreign_key_check"), 0);
+        };
+        bring(&phone, &copy, "a good password").unwrap();
+        mine(&phone);
+        assert_eq!(scan(&phone), crate::scan::Summary::default(), "the PC's folders aren't looked for");
+
+        // Nothing goes into the PC's folder, and its files aren't the phone's to change.
+        assert!(encrypt(&phone, &QUIET).is_err() && use_dir(&phone, &copy).is_err() && use_dir(&phone, &copy.join("x")).is_err());
+        use_dir(&phone, &s.base.join("own")).unwrap();
+        phone.db().execute(&format!("update roots set guard=2 where id>{}", db::PHONE), []).unwrap();
+        phone.db().execute("update items set media=65", []).unwrap();
+        assert_eq!(encrypt(&phone, &QUIET).unwrap(), Sum { done: 3, bytes: 280_007, ..Default::default() });
+        assert_eq!(remove_originals(&phone, 0, true, &QUIET).unwrap().done, 3);
+        assert!(!dcim.join("mine.png").exists() && s.pics.join("one.mp4").exists(), "only the phone's");
+        mine(&phone);
+        let pc = n(&phone, "select min(id) from roots");
+        assert_eq!(put_back(&phone, pc, &QUIET).unwrap_err(), READ_ONLY);
+        assert!(decrypt_library(&phone, &|_, _, _| {}).is_err());
+        phone.db().execute("insert into vault_trash select blob,id,1,0 from files where blob like '0/%' limit 1", []).unwrap();
+        phone.db().execute("update files set blob=null,missing=1 where blob in (select blob from vault_trash)", []).unwrap();
+        assert_eq!((empty_trash(&phone, false).unwrap(), empty_trash(&phone, true).unwrap()), (0, 0));
+
+        // A newer copy, opened with a new password: the encrypted ones still open.
+        let (file, _) = KeyFile::unlock_any(&[copy.join(KEY_FILE)], "a good password").unwrap().unwrap();
+        assert_eq!(state(&copy), before, "the folder from the PC is as it was");
+        let newer = file.with_password(&s.lib.keys().unwrap(), "another password").unwrap();
+        newer.write(&copy.join(KEY_FILE)).unwrap();
+        newer.write(&copy.join("library").join(KEY_FILE)).unwrap();
+        let before = state(&copy);
+        bring(&phone, &copy, "another password").unwrap();
+        mine(&phone);
+        let photo = n(&phone, "select id from files where name='mine.png'");
+        assert_eq!(open(&phone, photo).unwrap().all().unwrap(), b"a photo");
+        assert_eq!(KeyFile::read(&s.base.join("own").join(KEY_FILE)).unwrap(), newer);
+
+        // Another vault would lock the phone out of its own files, so it's refused and nothing changes.
+        let t = set("phone-other");
+        let (file, keys) = KeyFile::create("a good password", REC).unwrap();
+        encrypt_library(&t.lib, &file, Arc::new(keys)).unwrap();
+        use_dir(&t.lib, &t.base.join("vault")).unwrap();
+        t.lib.db().execute("update roots set guard=2", []).unwrap();
+        encrypt(&t.lib, &QUIET).unwrap();
+        back_up(&t.lib, &t.base.join("copy"), &QUIET).unwrap();
+        assert!(bring(&phone, &t.base.join("copy"), "a good password").unwrap_err().starts_with("This is a different vault"));
+        mine(&phone);
+        assert!(bring(&phone, &s.base.join("own"), "another password").is_err(), "its own folder isn't one from the PC");
+
+        // The library is lost: a copy without one, and the phone's files come back out of their folder.
+        std::fs::remove_dir_all(copy.join("library")).unwrap();
+        bring(&phone, &copy, "another password").unwrap();
+        mine(&phone);
+        let root = n(&phone, &format!("select max(id) from roots where id>{}", db::PHONE));
+        assert_eq!(put_back(&phone, root, &QUIET).unwrap().done, 3);
+        assert_eq!(std::fs::read(dcim.join("mine.png")).unwrap(), b"a photo");
+        let left: Vec<_> = before.into_iter().filter(|b| !b.1.starts_with(copy.join("library"))).collect();
+        assert_eq!(state(&copy), left, "the folder from the PC is as it was");
+        drop(phone);
+        done(t);
+        done(s);
+    }
+
     /// The PC's side of it, then the phone's, on one PC: the backup is copied and the original vault is gone.
     #[test]
     fn a_backup_opens_on_the_phone() {
@@ -1955,7 +2076,7 @@ mod tests {
         assert!(bring(&phone, &s.base, "a good password").is_err());
         assert!(!db::is_sealed(&phone.dir) && place(&phone).is_none(), "a wrong password changes nothing");
         bring(&phone, &copy, "a good password").unwrap();
-        assert_eq!((n(&phone, "select count(*) from files"), n(&phone, "select count(*) from plays"), n(&phone, "select count(*) from auto.words")), (3, 1, 1));
+        assert_eq!((n(&phone, "select count(*) from files where missing=0"), n(&phone, "select count(*) from plays"), n(&phone, "select count(*) from auto.words")), (3, 1, 1));
         assert_eq!(place(&phone).unwrap(), copy);
         assert_eq!(here(&phone).unwrap().len(), 3);
         for i in 1..=3 {
@@ -1990,7 +2111,7 @@ mod tests {
         assert_eq!(n(&phone, "select count(*) from items where favorite"), 1);
         std::fs::write(&at, good).unwrap();
         bring(&phone, &copy, &REC.to_lowercase()).unwrap();
-        assert_eq!((n(&phone, "select count(*) from items where favorite"), n(&phone, "select count(*) from files")), (0, 3));
+        assert_eq!((n(&phone, "select count(*) from items where favorite"), n(&phone, "select count(*) from files where missing=0")), (0, 3));
 
         // Something goes wrong at the very last step: the old one is still there and still open.
         phone.db().execute("update items set favorite=1 where id=2", []).unwrap();
@@ -1998,7 +2119,7 @@ mod tests {
         std::fs::remove_file(&blocked).unwrap();
         std::fs::create_dir_all(blocked.join("x")).unwrap();
         assert!(bring(&phone, &copy, "a good password").is_err());
-        assert_eq!((n(&phone, "select count(*) from items where favorite"), n(&phone, "select count(*) from files")), (1, 3));
+        assert_eq!((n(&phone, "select count(*) from items where favorite"), n(&phone, "select count(*) from files where missing=0")), (1, 3));
         std::fs::remove_dir_all(&blocked).unwrap();
         bring(&phone, &copy, "a good password").unwrap();
 
@@ -2008,14 +2129,14 @@ mod tests {
         }
         let mut all = vec![];
         everything(&phone.dir, &mut all);
-        assert!(!all.iter().any(|p| p.ends_with("library.db") || p.components().any(|c| c.as_os_str() == "arriving" || c.as_os_str() == "before")));
+        assert!(!db::ordinary(&phone.dir) && !all.iter().any(|p| p.components().any(|c| c.as_os_str() == "arriving" || c.as_os_str() == "before")));
 
         // Just the files, without a library: each says itself what it is.
         std::fs::rename(copy.join("library"), s.base.join("library gone")).unwrap();
         let bare = Lib::open(&s.base.join("bare")).unwrap();
         bring(&bare, &copy, REC).unwrap();
         assert_eq!((n(&bare, "select count(*) from files where original=0"), here(&bare).unwrap().len()), (3, 3));
-        assert_eq!(n(&bare, "select count(*) from folders"), 2);
+        assert_eq!(n(&bare, &format!("select count(*) from folders where root_id<{}", db::PHONE)), 2);
         drop((phone, bare));
         done(s);
     }

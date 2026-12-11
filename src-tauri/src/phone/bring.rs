@@ -3,15 +3,19 @@
 //! The encrypted files stay where they were put, and so do the covers, which are encrypted too.
 //! Only the library itself is copied into Hizou's own place, still encrypted, because it changes:
 //! favourites, plays, where you stopped. Nothing in the folder is ever written to or deleted.
+//!
+//! What the phone has of its own (its folders, and encrypted copies of what's in them) goes along into
+//! the library that arrives. The PC's part is replaced.
 
-use crate::db::{self, err, Lib};
+use crate::db::{self, err, Lib, FROM_PC, PHONE};
 use crate::library::Res;
 use crate::vault::{KeyFile, Keys, KEY_FILE};
 use crate::{gate, secure, vfs};
-use rusqlite::params;
-use std::collections::HashSet;
+use rusqlite::types::Value;
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard};
 
 /// Is this a folder Hizou can open? What it's called tells nothing, so it looks for the key.
 pub fn is_vault(dir: &Path) -> bool {
@@ -27,11 +31,16 @@ fn unlock(from: &Path, secret: &str) -> Res<Vec<(KeyFile, Keys)>> {
     if all.is_empty() { Err("That's not it.".into()) } else { Ok(all) }
 }
 
-/// Copies the library in `from` to `tmp` and points it at `from`. False if there's none there.
-fn copy_library(from: &Path, tmp: &Path, vfs: &str) -> Res<bool> {
-    let was = from.join("library").join("library.vdb");
-    if !was.is_file() {
-        return Ok(false);
+/// Copies the library in `from` to `tmp`, or makes one from the files if there's none there.
+fn copy_library(from: &Path, tmp: &Path, file: &KeyFile, keys: &Arc<Keys>) -> Res<()> {
+    let vfs = vfs::register(keys)?;
+    std::fs::create_dir_all(tmp.join("backups")).map_err(|e| e.to_string())?;
+    if !from.join("library").join("library.vdb").is_file() {
+        file.write(&tmp.join(KEY_FILE))?;
+        let new = Lib::open(tmp)?;
+        new.enter(keys.clone(), true)?;
+        point_at(&mut new.db(), from)?;
+        return secure::adopt_from(&new, true).map(|_| ());
     }
     for n in ["library.vdb", "auto.vdb"] {
         let f = from.join("library").join(n);
@@ -39,73 +48,196 @@ fn copy_library(from: &Path, tmp: &Path, vfs: &str) -> Res<bool> {
             std::fs::copy(&f, tmp.join(n)).map_err(|e| format!("Couldn't copy the library: {e}"))?;
         }
     }
-    std::fs::create_dir_all(tmp.join("backups")).map_err(|e| e.to_string())?;
     let broken = |_| "The library in this folder can't be read. Copy the folder from your PC again.".to_string();
     {
-        let db = db::connect(&tmp.join("library.vdb"), Some(vfs)).map_err(broken)?;
+        let db = db::connect(&tmp.join("library.vdb"), Some(&vfs)).map_err(broken)?;
         let ok: String = db.query_row("pragma quick_check(1)", [], |r| r.get(0)).map_err(|e| broken(err(e)))?;
         if ok != "ok" {
             return Err(broken(ok));
         }
     }
     // Also brings one from an older Hizou up to date.
-    let mut db = db::open_db(tmp, Some(vfs))?;
-    point_at(&mut db, from)?;
-    db.execute_batch("pragma wal_checkpoint(truncate); pragma auto.wal_checkpoint(truncate);").map_err(err)?;
-    Ok(true)
+    point_at(&mut db::open_db(tmp, Some(&vfs))?, from)
 }
 
 /// On the PC there can be several vault folders. The backup puts them together, so here it's one.
-fn point_at(db: &mut rusqlite::Connection, from: &Path) -> Res<()> {
+fn point_at(db: &mut Connection, from: &Path) -> Res<()> {
     let tx = db.transaction().map_err(err)?;
     tx.execute("delete from vaults", []).map_err(err)?;
-    tx.execute("insert into vaults(id,path) values(1,?1)", [from.to_string_lossy()]).map_err(err)?;
+    tx.execute("insert into vaults(id,path) values(?1,?2)", params![FROM_PC, from.to_string_lossy()]).map_err(err)?;
     for t in ["files", "vault_trash"] {
-        tx.execute(&format!("update or ignore {t} set blob='1/'||substr(blob,instr(blob,'/')+1) where blob is not null"), []).map_err(err)?;
+        tx.execute(&format!("update or ignore {t} set blob='{FROM_PC}/'||substr(blob,instr(blob,'/')+1) where blob is not null"), []).map_err(err)?;
     }
     // These are about the PC.
-    tx.execute("delete from meta where key in ('vault_backup','vault_backup_at','vault_newer','vault_checked','stash_dir','tagger')", []).map_err(err)?;
-    for (k, v) in [("vault_dir", "1"), ("phone_from", &from.to_string_lossy())] {
-        tx.execute("insert or replace into meta values(?1,?2)", params![k, v]).map_err(err)?;
-    }
+    tx.execute("delete from meta where key in ('vault_dir','vault_run','vault_backup','vault_backup_at','vault_newer','vault_checked','stash_dir','tagger')", []).map_err(err)?;
+    tx.execute("insert or replace into meta values('phone_from',?1)", [from.to_string_lossy()]).map_err(err)?;
     tx.commit().map_err(err)
 }
 
+/* ---------- what's the phone's own ---------- */
+
+/// Copies rows as they are. `other` has new numbers for some of one column, and `skip` is a column
+/// that gets numbers of its own.
+fn copy(from: &Connection, to: &Connection, table: &str, which: &str, skip: &str, other: (&str, &HashMap<i64, i64>)) -> Res<()> {
+    let mut st = from.prepare(&format!("select * from {table} where {which}")).map_err(err)?;
+    let names: Vec<String> = st.column_names().map(|n| n.to_string()).collect();
+    let kept: Vec<usize> = (0..names.len()).filter(|i| names[*i] != skip).collect();
+    let list = |f: &dyn Fn(usize) -> String| (0..kept.len()).map(f).collect::<Vec<_>>().join(",");
+    let mut put = to.prepare(&format!("insert into {table}({}) values({})", list(&|i| names[kept[i]].clone()), list(&|i| format!("?{}", i + 1)))).map_err(err)?;
+    let mut rows = st.query([]).map_err(err)?;
+    while let Some(r) = rows.next().map_err(err)? {
+        let mut all: Vec<Value> = kept.iter().map(|i| r.get(*i)).collect::<Result<_, _>>().map_err(err)?;
+        for (v, i) in all.iter_mut().zip(&kept) {
+            if let (true, Value::Integer(n)) = (names[*i] == other.0, &*v) {
+                *v = Value::Integer(*other.1.get(n).unwrap_or(n));
+            }
+        }
+        put.execute(params_from_iter(all)).map_err(err)?;
+    }
+    Ok(())
+}
+
+/// Does the phone have encrypted files of its own?
+fn has_own(db: &Connection) -> Res<bool> {
+    let sql = "select exists(select 1 from files where blob is not null and blob not like ?1||'/%') or exists(select 1 from vault_trash where blob not like ?1||'/%')";
+    db.query_row(sql, [FROM_PC], |r| r.get(0)).map_err(err)
+}
+
+/// The phone's folders go along into the library that just arrived, with everything known about what's
+/// in them. `same`: both are encrypted with the same keys, so encrypted copies can go along too.
+fn carry(from: &Connection, db: &mut Connection, same: bool) -> Res<()> {
+    db::number_high(db)?;
+    let to = db.transaction().map_err(err)?;
+    to.execute_batch("pragma defer_foreign_keys=on;").map_err(err)?;
+    let none = HashMap::new();
+    let plain = ("", &none);
+    if same {
+        copy(from, &to, "vaults", &format!("id<>{FROM_PC}"), "", plain)?;
+        copy(from, &to, "vault_trash", &format!("blob not like '{FROM_PC}/%'"), "", plain)?;
+    }
+    copy(from, &to, "roots", &format!("id>{PHONE}"), "", plain)?;
+    copy(from, &to, "folders", &format!("root_id>{PHONE}"), "", plain)?;
+    let mine = format!("folder_id in (select id from folders where root_id>{PHONE})");
+    copy(from, &to, "items", &format!("id>{PHONE} and id in (select item_id from files where {mine})"), "", plain)?;
+    // A video that's on the PC too shares that one's entry, which has a new library around it now.
+    let (mut moved, mut alone) = (HashMap::new(), Vec::new());
+    let shared: Vec<(i64, i64, Option<String>, i64)> = {
+        let mut st = from.prepare(&format!("select f.item_id,i.kind,f.oshash,f.size from files f join items i on i.id=f.item_id where f.item_id<{PHONE} and {mine} group by f.item_id")).map_err(err)?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)?
+    };
+    for (item, kind, hash, size) in shared {
+        let there: Option<i64> = to.query_row("select item_id from files where oshash=?1 and size=?2 limit 1", params![hash, size], |r| r.get(0)).optional().map_err(err)?;
+        let new = match there {
+            Some(i) => i,
+            None => {
+                let what: (Option<String>, i64, i64) = from.query_row("select title,added,favorite from items where id=?1", [item], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?;
+                to.execute("insert into items(kind,title,added,favorite) values(?1,?2,?3,?4)", params![kind, what.0, what.1, what.2]).map_err(err)?;
+                alone.push(item.to_string());
+                to.last_insert_rowid()
+            }
+        };
+        moved.insert(item, new);
+    }
+    copy(from, &to, "files", &mine, "", ("item_id", &moved))?;
+    // One main file for each, as always.
+    to.execute_batch(
+        &format!("update files set main=0 where id>{PHONE} and main=1 and exists(select 1 from files g where g.item_id=files.item_id and g.main=1 and g.id<>files.id and g.id<files.id);
+         update files set main=1 where id in (select min(id) from files where item_id>={PHONE} group by item_id having max(main)=0);"),
+    )
+    .map_err(err)?;
+    let theirs = format!("((item_id>{PHONE} and item_id in (select item_id from files where {mine})) or item_id in ({}))", alone.join(","));
+    for t in ["plays", "os", "markers"] {
+        copy(from, &to, t, &theirs, "id", ("item_id", &moved))?;
+    }
+    copy(from, &to, "urls", &theirs, "", ("item_id", &moved))?;
+    // Tags go by their names: their numbers are the PC's.
+    for (t, extra) in [("item_tags", "src"), ("not_tags", "0")] {
+        let mut st = from.prepare(&format!("select x.item_id,{extra},t.name,t.kind,t.blocked,t.favorite from {t} x join tags t on t.id=x.tag_id where {theirs}")).map_err(err)?;
+        let mut rows = st.query([]).map_err(err)?;
+        while let Some(r) = rows.next().map_err(err)? {
+            let (item, src, name): (i64, i64, String) = (r.get(0).map_err(err)?, r.get(1).map_err(err)?, r.get(2).map_err(err)?);
+            let (kind, blocked, favorite): (i64, i64, i64) = (r.get(3).map_err(err)?, r.get(4).map_err(err)?, r.get(5).map_err(err)?);
+            to.execute("insert or ignore into tags(name,kind,blocked,favorite) values(?1,?2,?3,?4)", params![name, kind, blocked, favorite]).map_err(err)?;
+            let tag: i64 = to.query_row("select coalesce(alias_of,id) from tags where name=?1", [&name], |r| r.get(0)).map_err(err)?;
+            let item = moved.get(&item).unwrap_or(&item);
+            if t == "item_tags" {
+                to.execute("insert or ignore into item_tags(item_id,tag_id,src) values(?1,?2,?3)", [*item, tag, src]).map_err(err)?;
+            } else {
+                to.execute("insert or ignore into not_tags(item_id,tag_id) values(?1,?2)", [*item, tag]).map_err(err)?;
+            }
+        }
+    }
+    let mut keep = vec!["phone_patience"];
+    if same {
+        keep.extend(["vault_dir", "vault_run", "vault_checked", "vault_newer", "vault_backup", "vault_backup_at"]);
+    } else {
+        // Nothing of the phone's is encrypted yet with these keys, and covers of before can't be read.
+        to.execute(&format!("update roots set guard=0 where id>{PHONE}"), []).map_err(err)?;
+        to.execute(&format!("update items set media=0 where id>{PHONE}"), []).map_err(err)?;
+    }
+    // Without one here, private folders would be there for everyone to see.
+    if to.query_row("select not exists(select 1 from meta where key='pin')", [], |r| r.get(0)).map_err(err)? {
+        keep.push("pin");
+    }
+    for k in keep {
+        let v: Option<String> = from.query_row("select value from meta where key=?1", [k], |r| r.get(0)).optional().map_err(err)?;
+        if let Some(v) = v {
+            to.execute("insert or replace into meta values(?1,?2)", params![k, v]).map_err(err)?;
+        }
+    }
+    to.commit().map_err(err)
+}
+
 /// Opens the vault in `from` with the password or the recovery key, and makes it the library here.
-/// One that was brought before is replaced.
+/// One that was brought before is replaced. The phone's own folders stay.
 pub fn bring(lib: &Lib, from: &Path, secret: &str) -> Res<()> {
     let ways = unlock(from, secret)?;
+    // The phone's own vault folder isn't one from the PC.
+    if secure::vault_dirs(&lib.db()).iter().any(|d| d.0 != FROM_PC && (db::within(&d.1.to_string_lossy(), &from.to_string_lossy()) || db::within(&from.to_string_lossy(), &d.1.to_string_lossy()))) {
+        return Err("That's where this phone keeps its own encrypted files. They're in Hizou already.".into());
+    }
     let tmp = lib.dir.join("arriving");
     let clear = || match std::fs::remove_dir_all(&tmp) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Couldn't clear {}: {e}", tmp.display())),
         _ => Ok(()),
     };
-    clear()?;
-    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     // Two key files can open with the same password. The library says which is the right one.
     let mut made = Err("That's not it.".to_string());
     for (file, keys) in ways {
-        made = copy_library(from, &tmp, &vfs::register(&keys)?).map(|had| (file, Arc::new(keys), had));
+        clear()?;
+        std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+        let keys = Arc::new(keys);
+        made = copy_library(from, &tmp, &file, &keys).map(|_| (file, keys));
         if made.is_ok() {
             break;
         }
     }
-    let done = made.and_then(|(file, keys, had)| {
-        take(lib, &tmp, &file, keys, had)?;
-        if !had {
-            point_at(&mut lib.db(), from)?;
-            secure::adopt(lib)?;
+    let done = made.and_then(|(file, keys)| {
+        let same = lib.keys().is_some_and(|k| *k == *keys);
+        // Held until the new one has taken over, so nothing that's written meanwhile gets lost.
+        let now = lib.db();
+        if !same && has_own(&now)? {
+            return Err("This is a different vault, and the phone has encrypted files of its own that only open with the one it has now. Put those back first, then open this one. Nothing was changed.".into());
         }
-        Ok(())
+        {
+            let mut new = db::open_db(&tmp, Some(&vfs::register(&keys)?))?;
+            carry(&now, &mut new, same)?;
+            new.execute_batch("pragma wal_checkpoint(truncate); pragma auto.wal_checkpoint(truncate);").map_err(err)?;
+        }
+        take(lib, now, &tmp, &file, keys)?;
+        // The password may be another one than before.
+        secure::write_keys(lib, &file)
     });
     let _ = clear();
-    done
+    done?;
+    // Whatever was readable until now: covers, backups.
+    let _ = secure::tidy(lib, &|_, _, _| {}, &|| false);
+    Ok(())
 }
 
 /// The library in `tmp` becomes the one in use.
-fn take(lib: &Lib, tmp: &Path, file: &KeyFile, keys: Arc<Keys>, had: bool) -> Res<()> {
-    // Held until the new one has taken over.
-    let mut now = lib.db();
+fn take(lib: &Lib, mut now: MutexGuard<'_, Connection>, tmp: &Path, file: &KeyFile, keys: Arc<Keys>) -> Res<()> {
     let was = lib.keys();
     let old = lib.dir.join("before");
     let gone = |p: &Path| match std::fs::remove_dir_all(p) {
@@ -130,9 +262,6 @@ fn take(lib: &Lib, tmp: &Path, file: &KeyFile, keys: Arc<Keys>, had: bool) -> Re
             file.write(&at)?;
         }
         let vfs = vfs::register(&keys)?;
-        if !had {
-            db::connect(&lib.dir.join("library.vdb"), Some(&vfs)).and_then(|d| d.execute_batch("pragma journal_mode=wal;").map_err(err))?;
-        }
         db::open_db(&lib.dir, Some(&vfs))
     })();
     let new = match made {
@@ -172,15 +301,17 @@ pub fn place(lib: &Lib) -> Option<PathBuf> {
     lib.meta("phone_from").map(PathBuf::from)
 }
 
-/// The files that are really on the phone. Someone may have copied only some of them.
+/// The files that are really on the phone. Someone may have copied only some of the PC's.
 pub fn here(lib: &Lib) -> Res<HashSet<i64>> {
-    let Some(at) = place(lib) else { return Ok(HashSet::new()) };
+    let dirs = secure::vault_dirs(&lib.db());
     let mut names = HashSet::new();
-    for d in std::fs::read_dir(at.join("files")).into_iter().flatten().flatten() {
-        names.extend(std::fs::read_dir(d.path()).into_iter().flatten().flatten().map(|f| f.file_name().to_string_lossy().to_lowercase()));
+    for (id, at) in dirs {
+        for d in std::fs::read_dir(at.join("files")).into_iter().flatten().flatten() {
+            names.extend(std::fs::read_dir(d.path()).into_iter().flatten().flatten().map(|f| format!("{id}/{}", f.file_name().to_string_lossy()).to_lowercase()));
+        }
     }
     let db = lib.db();
-    let mut st = db.prepare("select id,blob from files where blob is not null").map_err(err)?;
-    let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).map_err(err)?;
-    Ok(rows.flatten().filter(|(_, b)| b.split_once('/').is_some_and(|b| names.contains(&b.1.to_lowercase()))).map(|r| r.0).collect())
+    let mut st = db.prepare(&format!("select f.id,coalesce(f.blob,''),d.root_id>{PHONE} and f.original=1 and f.missing=0 from files f join folders d on d.id=f.folder_id where f.blob is not null or d.root_id>{PHONE}")).map_err(err)?;
+    let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?))).map_err(err)?;
+    Ok(rows.flatten().filter(|(_, b, there)| *there || names.contains(&b.to_lowercase())).map(|r| r.0).collect())
 }

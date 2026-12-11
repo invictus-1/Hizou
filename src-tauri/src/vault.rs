@@ -343,6 +343,18 @@ pub fn rename_flushed(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(not(windows))]
 pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput));
+    let (a, b) = (c(from)?, c(to)?);
+    const NOREPLACE: libc::c_uint = 1;
+    if unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), NOREPLACE) } == 0 {
+        return OpenOptions::new().write(true).open(to)?.sync_all();
+    }
+    let e = io::Error::last_os_error();
+    // Not every storage can do that in one go. Then it's looked at first.
+    if !matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)) {
+        return Err(e);
+    }
     if to.exists() {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
@@ -726,7 +738,14 @@ fn open_unbuffered(path: &Path) -> io::Result<File> {
         use std::os::windows::fs::OpenOptionsExt;
         o.custom_flags(0x2000_0000 | 0x0800_0000); // FILE_FLAG_NO_BUFFERING, FILE_FLAG_SEQUENTIAL_SCAN
     }
-    o.open(path)
+    let f = o.open(path)?;
+    // Android is asked to forget what it remembers of the file. It's on the storage already (sync_all).
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        unsafe { libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+    }
+    Ok(f)
 }
 
 /// Reading past Windows' memory only works in whole blocks, and the last one is short.

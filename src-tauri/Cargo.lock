@@ -1575,6 +1575,7 @@ dependencies = [
  "chrono",
  "image",
  "jni",
+ "libc",
  "md-5",
  "minisign-verify",
  "ort",

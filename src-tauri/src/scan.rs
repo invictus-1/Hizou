@@ -120,7 +120,7 @@ fn walk(root: usize, dir: &Path, videos: bool, images: bool, out: &mut Vec<Found
 }
 
 fn key(dir: &str, name: &str) -> String {
-    format!("{}\\{}", dir.trim_end_matches('\\'), name).to_lowercase()
+    db::join(dir, name).to_lowercase()
 }
 
 /// The OpenSubtitles hash: file size plus the first and last 64 KB. Stash uses the same one.
@@ -180,7 +180,7 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
 
     let roots: Vec<(i64, String, bool, bool)> = {
         let db = lib.db();
-        let mut st = db.prepare("select id,path,videos,images from roots where videos or images order by id").map_err(err)?;
+        let mut st = db.prepare(&format!("select id,path,videos,images from roots where (videos or images) and not {} order by id", db::pc_root("roots"))).map_err(err)?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(err)?;
         rows.collect::<Result<_, _>>().map_err(err)?
     };
@@ -208,7 +208,7 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
     let mut seen = HashSet::new();
     found.retain(|f| seen.insert(key(&f.dir, &f.name)));
     drop(seen);
-    let unread: HashSet<String> = unread.iter().map(|u| u.trim_end_matches('\\').to_lowercase()).collect();
+    let unread: HashSet<String> = unread.iter().map(|u| u.trim_end_matches(db::separator(u)).to_lowercase()).collect();
 
     let mut known: HashMap<String, Known> = HashMap::new();
     {
@@ -248,7 +248,7 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
                 ))
             };
             let (k, root, file) = read().map_err(err)?;
-            if online.contains(&root) && (unread.is_empty() || !k.match_indices('\\').any(|(i, _)| unread.contains(&k[..i]))) {
+            if online.contains(&root) && (unread.is_empty() || !k.match_indices(['\\', '/']).any(|(i, _)| unread.contains(&k[..i]))) {
                 known.insert(k, file);
             }
         }

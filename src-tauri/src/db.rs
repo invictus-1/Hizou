@@ -57,6 +57,37 @@ pub struct Lib {
     pub pictures: RwLock<Option<PathBuf>>,
 }
 
+/// On the phone: the folder copied from the PC has this number among the vault folders. It's only ever
+/// read. (The ones Hizou makes are numbered from 1.)
+pub const FROM_PC: i64 = 0;
+/// On the phone, what it adds itself is numbered from here, so it never gets mixed up with what came
+/// from the PC, and keeps its numbers when a newer copy is opened.
+pub const PHONE: i64 = 1 << 40;
+
+/// Is the encrypted copy with this address in the folder from the PC?
+pub fn from_pc(blob: &str) -> bool {
+    blob.split_once('/').is_some_and(|b| b.0.parse() == Ok(FROM_PC))
+}
+
+/// For queries: is this library folder one of the PC's, seen from the phone? On the PC none are.
+pub fn pc_root(roots: &str) -> String {
+    format!("({roots}.id<{PHONE} and exists(select 1 from vaults where id={FROM_PC}))")
+}
+
+/// Makes everything that's added from now on be numbered from `PHONE`. What holds the place belongs to
+/// a folder that isn't shown.
+pub fn number_high(db: &Connection) -> Result<(), String> {
+    db.execute_batch(&format!(
+        "begin;
+         insert or ignore into roots(id,path,videos,images) values({PHONE},'phone:',0,0);
+         insert or ignore into folders(id,root_id,path,name) values({PHONE},{PHONE},'phone:','');
+         insert or ignore into items(id,kind,added,media) values({PHONE},1,0,{TRIED});
+         insert or ignore into files(id,item_id,folder_id,name,size,mtime,added,missing) values({PHONE},{PHONE},{PHONE},'',0,0,0,1);
+         commit;"
+    ))
+    .map_err(err)
+}
+
 /// What an ordinary library.db says when the real one is encrypted, so that an older Hizou asks for
 /// an update instead of starting over with an empty library.
 pub const STUB: i64 = 1000;
@@ -552,9 +583,18 @@ fn split(path: &str) -> Option<(String, String)> {
     Some((path[..at + usize::from(top)].into(), path[at + 1..].trim_end_matches(sep).into()))
 }
 
-fn separator(path: &str) -> char {
+pub fn separator(path: &str) -> char {
     if path.starts_with('/') { '/' } else { '\\' }
 }
+
+/// A file's whole path, written the way its folder is: Windows' or the phone's.
+pub fn join(dir: &str, name: &str) -> String {
+    let sep = separator(dir);
+    format!("{}{sep}{name}", dir.trim_end_matches(sep))
+}
+
+/// The same in a query, with `folders d` and `files f`.
+pub const WHOLE: &str = "d.path||case when d.path like '/%' then '/' else '\\' end||f.name";
 
 /// Is `path` the folder `root` or inside it? Case doesn't matter, as on Windows.
 pub fn within(path: &str, root: &str) -> bool {

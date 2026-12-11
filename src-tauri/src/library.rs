@@ -171,7 +171,7 @@ pub fn details(lib: State<Lib>, file: i64) -> Res<Value> {
         })?,
         "urls": list(&db, "select url from urls where item_id=?1 order by pos", [item], |r| Ok(json!(r.get::<_, String>(0)?)))?,
         "tags": crate::tags::of_item(&db, item, db.query_row("select dur from files where id=?1", [file], |r| r.get(0)).map_err(err)?)?,
-        "copies": list(&db, "select d.path||'\\'||f.name from files f join folders d on d.id=f.folder_id where f.item_id=?1 and f.id<>?2", [item, file], |r| Ok(json!(r.get::<_, String>(0)?)))?,
+        "copies": list(&db, &format!("select {} from files f join folders d on d.id=f.folder_id where f.item_id=?1 and f.id<>?2", crate::db::WHOLE), [item, file], |r| Ok(json!(r.get::<_, String>(0)?)))?,
         "info": db.query_row("select f.vcodec,f.acodec,f.fps,f.bitrate,i.details,i.date from files f join items i on i.id=f.item_id where f.id=?1", [file], |r| {
             Ok(json!({ "vcodec": r.get::<_, Option<String>>(0)?, "acodec": r.get::<_, Option<String>>(1)?, "fps": r.get::<_, Option<f64>>(2)?,
                 "bitrate": r.get::<_, Option<i64>>(3)?, "details": r.get::<_, Option<String>>(4)?, "date": r.get::<_, Option<String>>(5)? }))
@@ -248,7 +248,7 @@ pub fn stats(lib: State<Lib>) -> Res<Value> {
 fn moved_from(lib: &Lib, path: &str) -> Option<(i64, String)> {
     let roots: Vec<(i64, String)> = {
         let db = lib.db();
-        let all: Vec<(i64, String, bool)> = db.prepare("select id,path,private from roots").ok()?.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).ok()?.flatten().collect();
+        let all: Vec<(i64, String, bool)> = db.prepare(&format!("select id,path,private from roots where not {}", crate::db::pc_root("roots"))).ok()?.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).ok()?.flatten().collect();
         if all.iter().any(|r| within(path, &r.1) || within(&r.1, path)) {
             return None;
         }
@@ -270,8 +270,14 @@ fn moved_from(lib: &Lib, path: &str) -> Option<(i64, String)> {
 
 /// `E:\Art\New`, when `E:\Art` is now `F:\Art`.
 fn rebase(dir: &str, from: &str, to: &str) -> Option<String> {
-    let rest = dir.get(from.trim_end_matches('\\').len()..)?.trim_matches('\\');
-    Some(if rest.is_empty() { to.to_string() } else { format!("{}\\{rest}", to.trim_end_matches('\\')) })
+    let sep = crate::db::separator(from);
+    let rest = dir.get(from.trim_end_matches(sep).len()..)?.trim_matches(sep);
+    Some(if rest.is_empty() { to.to_string() } else { crate::db::join(to, rest) })
+}
+
+/// Without a slash at the end, except where that's all there is ("C:\\").
+fn bare(path: &str) -> &str {
+    if path.len() > 3 { path.trim_end_matches(crate::db::separator(path)) } else { path }
 }
 
 /// Everything known about the folder goes along to its new place.
@@ -295,7 +301,7 @@ fn move_root(db: &mut Connection, id: i64, from: &str, to: &str) -> Res<()> {
 /// Adds a folder and everything in it. One that holds folders already in the library takes them over,
 /// history and all. One that was taken out earlier comes back as it was.
 fn add(db: &mut Connection, path: &str, open: bool) -> Res<()> {
-    let path = if path.len() > 3 { path.trim_end_matches('\\') } else { path };
+    let path = bare(path);
     if !Path::new(path).is_dir() {
         return Err("That folder can't be opened.".into());
     }
@@ -348,7 +354,7 @@ pub fn take_over<'a>(db: &Connection, path: &str, inside: impl Iterator<Item = (
 /// Adds a folder. If it's one from the library in a new place, returns where that was.
 fn add_or_move(lib: &Lib, path: &str) -> Res<Option<String>> {
     let _turn = lib.files.try_lock().map_err(|_| "Hizou is looking through your folders. Try again in a moment.")?;
-    let path = if path.len() > 3 { path.trim_end_matches('\\') } else { path };
+    let path = bare(path);
     if let Some((id, from)) = moved_from(lib, path) {
         move_root(&mut lib.db(), id, &from, path)?;
         return Ok(Some(from));
@@ -452,7 +458,7 @@ pub fn guess_stash(lib: State<Lib>) -> Option<String> {
 }
 
 pub fn is_empty(lib: &Lib) -> bool {
-    lib.db().query_row("select 1 from roots limit 1", [], |_| Ok(())).optional().ok().flatten().is_none()
+    lib.db().query_row("select 1 from roots where id<>?1 limit 1", [crate::db::PHONE], |_| Ok(())).optional().ok().flatten().is_none()
 }
 
 #[cfg(test)]

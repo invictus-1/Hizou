@@ -60,6 +60,7 @@ pub fn open_vault(_: &AppHandle, lib: &Lib, keys: Arc<vault::Keys>) -> Res<()> {
         // Only favourites, plays and the like can be missing from a backup. Better than no library.
         lib.enter_restored(keys)?;
     }
+    db::number_high(&lib.db())?;
     settle(lib);
     let (dir, keys) = (lib.dir.clone(), lib.keys());
     std::thread::spawn(move || Lib::daily_backup(&dir, keys));
@@ -301,7 +302,11 @@ pub fn run() {
                 Err(e) if db::damaged(&e) => Lib::restore(&dir),
                 lib => lib,
             };
-            app.manage(lib?);
+            let lib = lib?;
+            if !lib.waiting() {
+                db::number_high(&lib.db())?;
+            }
+            app.manage(lib);
             secure::serve_from(app.handle());
             let _ = eye::ENGINE.set(stage::ENGINE.into());
             let _ = APP.set(app.handle().clone());
