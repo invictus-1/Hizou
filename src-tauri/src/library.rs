@@ -93,6 +93,7 @@ fn everything(lib: &Lib, all: bool) -> Res<Value> {
     Ok(json!({
         "locked": !all,
         "hasPin": lib.has_pin.load(Ordering::Relaxed),
+        "ffmpeg": crate::media::tool("ffmpeg").is_some() && crate::media::tool("ffprobe").is_some(),
         "hasGate": lib.has_gate.load(Ordering::Relaxed),
         "sealed": lib.sealed.load(Ordering::Relaxed),
         "stashDir": stash,

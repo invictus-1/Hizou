@@ -34,7 +34,7 @@ export type Named = { id: number; name: string };
 export type Rule = { view: View; filter: Filter; search: string; deep: boolean };
 export type Smart = Named & { rule: Rule };
 export type Library = {
-  locked: boolean; hasPin: boolean; hasGate: boolean; sealed: boolean; stashDir: string | null; roots: Root[]; rows: Row[]; folders: Map<number, Folder>; top: Folder[];
+  locked: boolean; hasPin: boolean; hasGate: boolean; sealed: boolean; ffmpeg: boolean; stashDir: string | null; roots: Root[]; rows: Row[]; folders: Map<number, Folder>; top: Folder[];
   collections: Named[]; smart: Smart[]; inCollection: Map<number, number[]>;
 } & Tags;
 

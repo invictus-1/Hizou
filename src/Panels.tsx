@@ -362,7 +362,8 @@ export function Settings({ vault, lib, busy, theme, setTheme, addFolder, scan, r
             <td><Button variant="ghost" disabled={busy} aria-label={`Remove ${r.path}`} onClick={() => invoke('remove_root', { id: r.id }).then(() => { say('Removed from Hizou. The files are still there, and adding the folder again brings its history back.'); reload(); }, say)}>Remove</Button></td></tr>;
         })}</tbody></table>
         <div className="hz-row"><Button icon="plus" onClick={addFolder}>Add a folder</Button><Button disabled={busy} onClick={scan}>Check for changes</Button></div>
-        <p>Hizou shows these folders and everything inside them, right where they are, and checks them each time it starts. Files only move or go to the Recycle Bin when you say so.</p></section>
+        <p>Hizou shows these folders and everything inside them, right where they are, and checks them each time it starts. Files only move or go to the Recycle Bin when you say so.</p>
+        {!lib.ffmpeg && <p>The short clips that play when the mouse is over a video, and automatic tags for videos, need ffmpeg. It's a free program that isn't on this PC. To add it, type <code>winget install Gyan.FFmpeg</code> in Windows Terminal, then restart Hizou.</p>}</section>
       <GatePassword has={lib.hasGate} vault={lib.sealed} say={say} done={reload} />
       <Vault lib={lib} job={vault} busy={busy} say={say} reload={reload} />
       <section><h2>Private folders</h2>

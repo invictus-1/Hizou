@@ -24,7 +24,8 @@ const press = (name, button) => h.run(`const c=[...document.querySelectorAll('.h
   .then(async ([x, y]) => { for (const type of ['mousePressed', 'mouseReleased']) await h.send('Input.dispatchMouseEvent', { type, x, y, button, clickCount: 1 }); });
 const visible = () => input('visible')[0] === 'True';
 try {
-  await h.invoke('unlock', { pin: '2468' }).catch(() => {});
+  await h.until('window.__TAURI_INTERNALS__');
+  await h.invoke('unlock', { pin: '2468' });
   await h.run(`localStorage.setItem('hizou.home','false'); localStorage.setItem('hizou.view','{"t":"videos"}'); localStorage.setItem('hizou.sort','{"by":"name","desc":false,"seed":1}'); setTimeout(()=>location.reload(),50)`);
   await sleep(1500);
   await h.until(`document.querySelectorAll('.hz-card').length >= 5`);

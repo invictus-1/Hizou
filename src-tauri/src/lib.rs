@@ -3,6 +3,7 @@
 mod ai;
 mod db;
 mod dupes;
+mod eye;
 mod files;
 mod folderhost;
 mod gate;
@@ -332,6 +333,7 @@ pub fn run() {
             let new = !data_dir().join("library.db").exists();
             app.manage(open_library(&data_dir()));
             secure::serve_from(app.handle());
+            player::find_engine(app.handle());
             if !app.state::<Lib>().waiting() {
                 std::thread::spawn(|| Lib::daily_backup(&data_dir(), None));
             }

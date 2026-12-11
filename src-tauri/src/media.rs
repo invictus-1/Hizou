@@ -223,9 +223,10 @@ const ONLY_VIDEOS: [&str; 4] = [
     "-protocol_whitelist",
     "file",
     "-format_whitelist",
-    "mov,mp4,matroska,webm,avi,asf,asf_o,flv,live_flv,mpeg,mpegts,mpegvideo,m4v,h264,hevc,obu,ivf,ogg,rm,dv,mxf,wtv,nut,nsv,swf,srt,ass,\
-     gif,apng,image2,bmp_pipe,gif_pipe,jpeg_pipe,jpegls_pipe,j2k_pipe,jpegxl_pipe,jpegxl_anim,png_pipe,tiff_pipe,webp_pipe,webp_anim,qoi_pipe",
+    VIDEOS,
 ];
+pub const VIDEOS: &str = "mov,mp4,matroska,webm,avi,asf,asf_o,flv,live_flv,mpeg,mpegts,mpegvideo,m4v,h264,hevc,obu,ivf,ogg,rm,dv,mxf,wtv,nut,nsv,swf,srt,ass,\
+     gif,apng,image2,bmp_pipe,gif_pipe,jpeg_pipe,jpegls_pipe,j2k_pipe,jpegxl_pipe,jpegxl_anim,png_pipe,tiff_pipe,webp_pipe,webp_anim,qoi_pipe";
 
 /// The same, seen from the first bytes, for the player too. Lists are text, and no real video or
 /// picture starts like that.
@@ -259,6 +260,44 @@ struct Job {
     wide: Option<i64>,
     /// There's only the encrypted copy.
     sealed: bool,
+}
+
+/// Files the player couldn't make a cover of. They get another try the next time Hizou starts.
+static GAVE_UP: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+
+impl Job {
+    /// Is there something the player can do for this video without ffmpeg?
+    fn for_the_eye(&self) -> bool {
+        const BOTH: i64 = HAS_COVER | HAS_SPRITE;
+        crate::eye::there() && (self.dur.is_none() || self.media & BOTH != BOTH) && !GAVE_UP.lock().unwrap_or_else(|e| e.into_inner()).contains(&self.item)
+    }
+}
+
+/// Everything but the hover preview, with the player's engine. That one stays untried, so it's made
+/// if ffmpeg gets installed.
+fn make_by_eye(lib: &Lib, j: &mut Job) -> Option<i64> {
+    let before = (j.media, j.dur);
+    let mut has = j.media;
+    if let Some(eye) = crate::eye::open(&j.path) {
+        if let Some(d) = eye.details().filter(|_| j.dur.is_none()) {
+            let saved = lib.db().execute(
+                "update files set w=?2,h=?3,dur=?4,fps=?5,bitrate=?6,format=?7,vcodec=?8,acodec=?9 where id=?1",
+                params![j.file, d.w, d.h, eye.dur, d.fps, d.bitrate, d.format, d.video, d.audio],
+            );
+            j.dur = saved.is_ok().then_some(eye.dur);
+        }
+        if has & HAS_COVER == 0 && eye.frame(eye.dur * 0.2, COVER_WIDTH).is_some_and(|f| save_jpg(&f.to_rgb8(), &lib.media(&format!("cover/{}.jpg", j.item))).is_ok()) {
+            has |= HAS_COVER;
+        }
+        if has & HAS_SPRITE == 0 && eye.dur > 0.0 && sprite(|at| eye.frame(at, 160), j, eye.dur, lib).is_some() {
+            has |= HAS_SPRITE;
+        }
+    }
+    j.media = has;
+    if !stopping() && j.path.is_file() && j.for_the_eye() {
+        GAVE_UP.lock().unwrap_or_else(|e| e.into_inner()).push(j.item);
+    }
+    (before != (has, j.dur)).then_some(has)
 }
 
 fn probe(ffprobe: &Path, j: &mut Job, lib: &Lib) -> Option<()> {
@@ -336,7 +375,7 @@ fn preview(ffmpeg: &Path, j: &Job, dur: f64, to: &Path) -> Option<()> {
 }
 
 /// A sheet of frames plus the index that says which one belongs to which moment (Stash's format).
-fn sprite(ffmpeg: &Path, j: &Job, dur: f64, lib: &Lib) -> Option<()> {
+fn sprite(look: impl Fn(f64) -> Option<DynamicImage>, j: &Job, dur: f64, lib: &Lib) -> Option<()> {
     const SIDE: u32 = 6;
     let n = SIDE * SIDE;
     let mut sheet: Option<(RgbImage, u32, u32)> = None;
@@ -347,7 +386,7 @@ fn sprite(ffmpeg: &Path, j: &Job, dur: f64, lib: &Lib) -> Option<()> {
             return None;
         }
         let step = dur / n as f64;
-        let img = frame(ffmpeg, &j.path, step * (i as f64 + 0.5), 160).map(|f| f.to_rgb8());
+        let img = look(step * (i as f64 + 0.5)).map(|f| f.to_rgb8());
         if let (None, Some(f)) = (&sheet, &img) {
             sheet = Some((RgbImage::new(f.width() * SIDE, f.height() * SIDE), f.width(), f.height()));
         }
@@ -403,7 +442,7 @@ fn make_sealed(lib: &Lib, j: &Job) -> Option<Made> {
     Some([j.file, j.item, w as i64, h as i64, j.media | TRIED | if made { HAS_COVER } else { 0 }])
 }
 
-/// None if it couldn't be tried: there's no ffmpeg, Hizou is closing, or the drive isn't connected.
+/// None if it couldn't be tried: there's nothing to do it with, Hizou is closing, or the drive isn't connected.
 fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) -> Option<Made> {
     if j.sealed {
         return make_sealed(lib, j);
@@ -426,8 +465,11 @@ fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) -
             has |= if made { HAS_COVER } else { 0 };
         }
     } else {
-        // Without ffmpeg nothing can be made; leave it untried so installing it later works.
-        let (Some(ffmpeg), Some(ffprobe)) = (ffmpeg, ffprobe) else { return None };
+        let (Some(ffmpeg), Some(ffprobe)) = (ffmpeg, ffprobe) else {
+            let made = make_by_eye(lib, j);
+            seal(lib, j.item);
+            return made.filter(|_| j.path.is_file()).map(|has| [j.file, j.item, 0, 0, has]);
+        };
         if j.dur.is_none() {
             let _ = probe(ffprobe, j, lib);
         }
@@ -439,7 +481,7 @@ fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) -
             if has & HAS_PREVIEW == 0 && preview(ffmpeg, j, dur, &lib.media(&format!("preview/{}.mp4", j.item))).is_some() {
                 has |= HAS_PREVIEW;
             }
-            if has & HAS_SPRITE == 0 && sprite(ffmpeg, j, dur, lib).is_some() {
+            if has & HAS_SPRITE == 0 && sprite(|at| frame(ffmpeg, &j.path, at, 160), j, dur, lib).is_some() {
                 has |= HAS_SPRITE;
             }
         }
@@ -476,6 +518,9 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<usize, String> {
         rows.collect::<Result<_, _>>().map_err(err)?
     };
     let (ffmpeg, ffprobe) = (tool("ffmpeg"), tool("ffprobe"));
+    if ffmpeg.is_none() || ffprobe.is_none() {
+        jobs.retain(|j| j.kind == IMAGE || j.for_the_eye());
+    }
     let (done, total) = (AtomicUsize::new(0), jobs.len());
     if total == 0 {
         return Ok(0);
@@ -537,8 +582,68 @@ mod tests {
         b.extend(format!(r#"<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011" mediaPresentationDuration="PT10S"><Period><AdaptationSet contentType="video" mimeType="video/mp4"><Representation id="1" bandwidth="1000" codecs="avc1.4d401e" width="64" height="64"><BaseURL>http://{}/</BaseURL><SegmentTemplate media="s$Number$.m4s" initialization="init.mp4" duration="10" startNumber="1"/></Representation></AdaptationSet></Period></MPD>"#, web.local_addr().unwrap()).bytes());
         std::fs::write(&at, b).unwrap();
         assert!(genuine(&at) && frame(&ffmpeg, &at, 0.0, 64).is_none());
+        let _ = crate::eye::ENGINE.set(Path::new(env!("CARGO_MANIFEST_DIR")).join("../vendor/mpv/libmpv-2.dll"));
+        assert!(crate::eye::open(&at).is_none());
         assert!(web.accept().is_err());
         let _ = std::fs::remove_file(at);
+    }
+
+    /// What the player sees is what ffmpeg sees.
+    #[test]
+    fn the_eye_sees_the_same() {
+        let Some(ffmpeg) = tool("ffmpeg") else { return };
+        let _ = crate::eye::ENGINE.set(Path::new(env!("CARGO_MANIFEST_DIR")).join("../vendor/mpv/libmpv-2.dll"));
+        let at = |n: &str| std::env::temp_dir().join(format!("hizou-eye-{}-{n}", std::process::id()));
+        let make = |args: &[&str], to: &Path| {
+            let mut c = quiet(&ffmpeg);
+            c.args(["-v", "error", "-y"]).args(args).arg(to);
+            assert!(finish(c, 60).is_some_and(|x| x.1), "{args:?}");
+        };
+        let (wide, side, small, sound) = (at("ネ, 'wide' [1].mp4"), at("side.mp4"), at("small.mkv"), at("sound.mp4"));
+        make(&["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=25:d=10", "-f", "lavfi", "-i", "sine=d=10", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-g", "250", "-c:a", "aac"], &wide);
+        make(&["-display_rotation", "90", "-i", &wide.to_string_lossy(), "-c", "copy"], &side);
+        make(&["-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=2", "-pix_fmt", "yuv420p", "-c:v", "libx264"], &small);
+        make(&["-f", "lavfi", "-i", "sine=d=2", "-c:a", "aac"], &sound);
+        for (p, w, h, dur, (cw, ch)) in [(&wide, 1280, 720, 10.0, (640, 360)), (&side, 720, 1280, 10.0, (640, 1138)), (&small, 320, 180, 2.0, (320, 180))] {
+            let eye = crate::eye::open(p).unwrap();
+            let d = eye.details().unwrap();
+            assert!((d.w, d.h) == (w, h) && (eye.dur - dur).abs() < 0.1 && d.video.as_deref() == Some("h264") && d.fps == Some(25.0), "{d:?} {}", eye.dur);
+            assert_eq!(d.audio.is_some(), p != &small);
+            for share in [0.2, 0.7, 0.1, 0.95] {
+                let (a, b) = (eye.frame(dur * share, 640).unwrap().to_rgb8(), frame(&ffmpeg, p, dur * share, 640).unwrap().to_rgb8());
+                assert!((a.width(), a.height()).abs_diff((cw, ch)) <= 2 && b.dimensions().abs_diff(a.dimensions()) <= 2, "{:?} {:?}", a.dimensions(), b.dimensions());
+                let b = image::imageops::resize(&b, a.width(), a.height(), FilterType::Triangle);
+                let off: u64 = a.iter().zip(b.iter()).map(|(x, y)| x.abs_diff(*y) as u64).sum::<u64>() / a.len() as u64;
+                assert!(off < 12, "{p:?} at {share}: {off}");
+            }
+            drop(eye);
+            std::fs::rename(p, p.with_extension("moved")).expect("the file is free again");
+            std::fs::remove_file(p.with_extension("moved")).unwrap();
+        }
+        assert!(crate::eye::open(&sound).is_none());
+        // A smaller copy has the same colors as its original, though neither says what they are.
+        let (big, copy) = (at("big.mp4"), at("copy.mkv"));
+        make(&["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=25:d=4", "-pix_fmt", "yuv420p", "-c:v", "libx264"], &big);
+        make(&["-i", &big.to_string_lossy(), "-vf", "scale=640:-2", "-c:v", "libx264"], &copy);
+        let seen = [&big, &copy].map(|p| crate::eye::open_to_compare(p).unwrap().frame(2.0, 160).unwrap().to_rgb8());
+        let off = seen[0].iter().zip(seen[1].iter()).map(|(x, y)| x.abs_diff(*y) as u64).sum::<u64>() / seen[0].len() as u64;
+        assert!(off < 4, "{off}");
+        [big, copy].iter().for_each(|p| std::fs::remove_file(p).unwrap());
+        let _ = std::fs::remove_file(sound);
+        // Nothing but files that hold the video themselves
+        let list = at("list.mp4");
+        std::fs::write(&list, b"ID3\x03\0\0\0\0\0\0<?xml version=\"1.0\"?><MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\"></MPD>").unwrap();
+        assert!(genuine(&list) && crate::eye::open(&list).is_none());
+        let _ = std::fs::remove_file(list);
+    }
+
+    trait Near {
+        fn abs_diff(self, other: Self) -> u32;
+    }
+    impl Near for (u32, u32) {
+        fn abs_diff(self, o: Self) -> u32 {
+            self.0.abs_diff(o.0).max(self.1.abs_diff(o.1))
+        }
     }
 
     /// A real picture and a real video still open.

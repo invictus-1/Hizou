@@ -79,6 +79,7 @@ Made for Windows 11. It should also run on 64-bit Windows 10. Automatic tagging 
 - **What if I forget the password?** The recovery key you got when you set it opens Hizou too. If you encrypted your files and lose both, nobody can open them, and neither can we.
 - **What if Hizou breaks or an update goes wrong?** Every vault folder has a small program in it, Hizou Rescue, that gets your files out with your password or recovery key, without Hizou. How the files are stored is [written down](docs/vault-format.md) too. A vault is still only one copy, so back it up to another drive. There's a button for that.
 - **What doesn't it protect from?** A virus that watches your PC while Hizou is open. Files you deleted before can sometimes be recovered for a while, and Windows keeps small previews of pictures it has shown.
+- **Why don't videos play when the mouse is over them?** Those short clips need ffmpeg, a free program. To add it, type `winget install Gyan.FFmpeg` in Windows Terminal and restart Hizou. Automatic tags for videos and covers for a few rare picture formats, such as AVIF, need it too.
 - **Does it run in the background?** No. When you close it, it's closed.
 
 ## Part of the 生活 Suite

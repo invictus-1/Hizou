@@ -91,6 +91,17 @@ fn find(app: &AppHandle, rel: &str, dev: &str) -> Option<PathBuf> {
     places.into_iter().find(|p| p.is_file())
 }
 
+fn engine(app: &AppHandle) -> Option<PathBuf> {
+    find(app, "libmpv-2.dll", "../vendor/mpv/libmpv-2.dll")
+}
+
+/// Covers can be made with it too.
+pub fn find_engine(app: &AppHandle) {
+    if let Some(dll) = engine(app) {
+        let _ = crate::eye::ENGINE.set(dll);
+    }
+}
+
 pub fn get(app: &AppHandle) -> Option<Arc<Player>> {
     app.state::<Slot>().0.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
@@ -102,7 +113,7 @@ pub fn start(app: &AppHandle) -> Result<Arc<Player>, String> {
     }
     let window = app.get_webview_window("main").ok_or("no window")?;
     let parent = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
-    let dll = find(app, "libmpv-2.dll", "../vendor/mpv/libmpv-2.dll").ok_or("libmpv-2.dll is missing from Hizou's folder.")?;
+    let dll = engine(app).ok_or("libmpv-2.dll is missing from Hizou's folder.")?;
     let script = find(app, "player/player.lua", "player/player.lua").ok_or("player.lua is missing from Hizou's folder.")?;
     let stage = win::create_stage(parent);
     let mpv = Mpv::load(&dll)?;

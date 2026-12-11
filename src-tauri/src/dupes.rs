@@ -138,16 +138,16 @@ fn make(lib: &Lib, o: &One, ffmpeg: Option<&Path>) -> Option<Vec<u8>> {
             None => o.path.is_file().then(Vec::new), // broken, or on a drive that isn't connected
         };
     }
-    let ffmpeg = ffmpeg?;
-    if o.dur <= 0.0 {
+    if o.dur <= 0.0 || (ffmpeg.is_none() && !crate::eye::there()) {
         return None; // its length isn't known yet
     }
+    let eye = if ffmpeg.is_none() { crate::eye::open_to_compare(&o.path) } else { None };
     let mut out = Vec::new();
     for m in MOMENTS {
         if stopping() {
             return None;
         }
-        match frame(ffmpeg, &o.path, o.dur * m, 160) {
+        match ffmpeg.map_or_else(|| eye.as_ref()?.frame(o.dur * m, 160), |f| frame(f, &o.path, o.dur * m, 160)) {
             Some(f) => out.extend(print(&f)),
             None => return (o.path.is_file() && !stopping()).then(Vec::new), // a broken file: not tried again until it changes
         }
