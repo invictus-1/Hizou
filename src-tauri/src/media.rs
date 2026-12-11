@@ -17,7 +17,18 @@ use std::time::{Duration, Instant};
 
 /// The most memory one picture may take. A tiny file can claim to be a picture of any size. All that
 /// are open at once get twice this.
-const LARGEST: u64 = 1 << 30;
+const LARGEST: u64 = if cfg!(mobile) { 1 << 28 } else { 1 << 30 };
+
+/// On the phone, Android opens what can't be opened here: HEIC, and photos with 200 million pixels.
+#[cfg(mobile)]
+pub use crate::phone::own::picture as by_android;
+#[cfg(not(mobile))]
+pub fn by_android(_: &[u8], _: u32) -> Option<(Vec<u8>, u32, u32)> {
+    None
+}
+
+/// Big enough to make a cover from.
+const FOR_COVERS: u32 = 1600;
 
 const COVER_WIDTH: u32 = 640;
 
@@ -90,6 +101,11 @@ pub fn load(path: &Path) -> Result<DynamicImage, String> {
 /// One that's in memory, as it came out of the vault.
 pub fn load_bytes(b: &[u8]) -> Result<DynamicImage, String> {
     decode(decoder(std::io::Cursor::new(b))?).map(|x| x.0)
+}
+
+fn load_small(jpg: &[u8]) -> Result<(DynamicImage, Room), String> {
+    let d = decoder(std::io::Cursor::new(jpg))?;
+    decode(d)
 }
 
 /// Width and height, the right way up.
@@ -429,10 +445,15 @@ fn seal(lib: &Lib, item: i64) {
 fn make_sealed(lib: &Lib, j: &Job) -> Option<Made> {
     let bytes = crate::secure::open(lib, j.file).ok()?.all().ok()?;
     let from = || decoder(std::io::Cursor::new(&bytes[..]));
-    let (w, h) = from().and_then(dimensions).unwrap_or((0, 0));
+    let (mut w, mut h) = from().and_then(dimensions).unwrap_or((0, 0));
     // Never on the disk as it is, not even for a moment.
     let rel = format!("cover/{}.jpg", j.item);
-    let made = from().and_then(decode).and_then(|p| {
+    let opened = from().and_then(decode).or_else(|e| {
+        let (jpg, aw, ah) = by_android(&bytes, FOR_COVERS).ok_or(e)?;
+        (w, h) = (aw, ah);
+        load_small(&jpg)
+    });
+    let made = opened.and_then(|p| {
         let mut jpg = Vec::new();
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 84).encode_image(&shrunk(p)).map_err(|e| e.to_string())?;
         let keys = lib.keys().ok_or("The vault is shut.")?;
@@ -461,7 +482,11 @@ fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) -
         }
         if has & HAS_COVER == 0 {
             let made = shrink(&j.path, &cover).is_ok()
-                || ffmpeg.and_then(|f| frame(f, &j.path, 0.0, COVER_WIDTH)).is_some_and(|f| save_jpg(&f.to_rgb8(), &cover).is_ok());
+                || ffmpeg.and_then(|f| frame(f, &j.path, 0.0, COVER_WIDTH)).is_some_and(|f| save_jpg(&f.to_rgb8(), &cover).is_ok())
+                || std::fs::read(&j.path).ok().and_then(|b| by_android(&b, FOR_COVERS)).is_some_and(|(jpg, w, h)| {
+                    size = (w as i64, h as i64);
+                    load_small(&jpg).and_then(|p| save_jpg(&shrunk(p), &cover)).is_ok()
+                });
             has |= if made { HAS_COVER } else { 0 };
         }
     } else {
@@ -530,7 +555,7 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<usize, String> {
     // Images are written down many at a time: each time waits for the disk.
     let made: Mutex<Vec<Made>> = Mutex::new(Vec::new());
     progress("Making covers and previews", 0, total);
-    for (list, threads) in [(&mut images, cores() / 2), (&mut videos, 3)] {
+    for (list, threads) in [(&mut images, cores() / 2), (&mut videos, if cfg!(mobile) { 2 } else { 3 })] {
         pool(threads)?.install(|| {
             list.par_iter_mut().for_each(|j| {
                 if stopping() {

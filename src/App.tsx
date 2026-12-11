@@ -101,7 +101,7 @@ export default function App() {
     try {
       const now = era.current, l = await loadLibrary();
       if (now !== era.current) return;
-      setLib((old) => (old && old.locked === l.locked ? { ...l, tags: old.tags, tagById: old.tagById, at: old.at, ids: old.ids, edits: old.edits } : l));
+      setLib((old) => (old && old.locked === l.locked ? { ...l, tags: old.tags, tagById: old.tagById, low: old.low, at: old.at, ids: old.ids, edits: old.edits } : l));
       freshTags();
     } catch (e) { say(e); }
   }, []);

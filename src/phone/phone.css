@@ -239,3 +239,20 @@ input { font-size: 16px !important; user-select: text; }
 .ph-spin { position: absolute; left: 50%; top: 50%; width: 88px; height: 88px; margin: -44px; border-radius: 99px; box-sizing: border-box; border: 3px solid rgba(255, 255, 255, .18); border-top-color: #fff; animation: ph-spin 900ms linear 250ms infinite backwards; pointer-events: none; }
 @keyframes ph-spin { from { opacity: 1; } to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ph *, .ph *::before { transition-duration: 1ms !important; } }
+
+/* ---------- the phone's own folders ---------- */
+.ph-folders .pick { min-height: 64px; }
+.ph-folders .pick em, .ph-own span { display: block; font-size: 13px; line-height: 18px; color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; }
+.ph-folders .pick i { flex: none; width: 24px; height: 24px; border-radius: 7px; box-sizing: border-box; border: 2px solid var(--ink-faint, var(--ink-muted)); display: grid; place-items: center; }
+.ph-folders .pick.on i { background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff); }
+.ph-folders .pick.on i .gz-icon { color: inherit; stroke-width: 2.5; }
+.ph-folders button:disabled { opacity: .5; }
+.ph-foot { flex: none; padding: 12px 18px calc(var(--foot) + 16px); display: flex; flex-direction: column; gap: 8px; }
+.ph-foot .gz-btn, .ph-ask .gz-btn { height: 50px; font-size: 15px; justify-content: center; }
+.ph-big { display: flex; align-items: center; gap: 16px; padding: 18px; border: 1px solid var(--line, color-mix(in srgb, var(--ink) 14%, transparent)); border-radius: 16px; background: var(--surface); text-align: left; font-size: 13.5px; line-height: 19px; color: var(--ink-muted); }
+.ph-big span { flex: 1; } .ph-big b { display: block; font-size: 16px; line-height: 23px; }
+.ph-big > .gz-icon:first-child { color: var(--accent-ink); width: 26px; height: 26px; }
+.ph-big:active { background: var(--accent-soft); }
+.ph-own { width: 100%; display: flex; flex-direction: column; gap: 4px; }
+.ph-own > div { display: flex; align-items: center; gap: 8px; min-height: 52px; } .ph-own span { flex: 1; min-width: 0; } .ph-own b { display: block; font-size: 15px; line-height: 21px; color: var(--ink); font-weight: 500; }
+.ph-ask { display: flex; flex-direction: column; gap: 12px; padding-bottom: 8px; } .ph-ask p { color: var(--ink-muted); }

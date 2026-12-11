@@ -132,10 +132,11 @@ pub fn playing(_: &AppHandle, on: bool) {
 
 /// FFmpeg's hardware decoders call into Java, so they need the machine and the app.
 #[no_mangle]
-pub unsafe extern "system" fn Java_app_hizou_library_Native_init(env: JNIEnv, _: JClass, ctx: JObject) {
+pub unsafe extern "system" fn Java_app_hizou_library_Native_init(env: JNIEnv, class: JClass, ctx: JObject) {
     extern "C" {
         fn setlocale(cat: c_int, locale: *const c_char) -> *mut c_char;
     }
+    super::own::remember(&env, &class);
     setlocale(1, c"C".as_ptr()); // mpv and libass want numbers with a point
     let Some(lib) = crate::win::load_library(Path::new("libavcodec.so")) else { return };
     let call = |name: &str, p: *mut c_void| {

@@ -40,16 +40,19 @@ export type Library = {
 
 /** `n` is how many items have it. `kind` 1 is a character. Blocked ones were removed by hand. */
 export type Tag = { id: number; name: string; kind: number; fav: boolean; blocked: boolean; n: number };
-/** `at[item]` to `at[item + 1]` is where an item's tags are in `ids`: 200,000 items fit in a few MB. */
-type Tags = { tags: Tag[]; tagById: Map<number, Tag>; at: Uint32Array; ids: Uint32Array; edits: Map<number, number[]> };
-const NO_TAGS: Tags = { tags: [], tagById: new Map(), at: new Uint32Array(2), ids: new Uint32Array(), edits: new Map() };
+/** The phone numbers its own items from here (db.rs). */
+export const PHONE = 2 ** 40;
+/** `at[slot]` to `at[slot + 1]` is where an item's tags are in `ids`: 200,000 items fit in a few MB. An
+    item's slot is its number, or `low` and up for the phone's own. */
+type Tags = { low: number; tags: Tag[]; tagById: Map<number, Tag>; at: Uint32Array; ids: Uint32Array; edits: Map<number, number[]> };
+const NO_TAGS: Tags = { low: 1, tags: [], tagById: new Map(), at: new Uint32Array(2), ids: new Uint32Array(), edits: new Map() };
 
 const withCounts = (t: Tags): Tags => {
   const n = new Map<number, number>();
   const add = (id: number) => n.set(id, (n.get(id) ?? 0) + 1);
   if (!t.edits.size) t.ids.forEach(add);
   else {
-    for (let i = 0; i < t.at.length - 1; i++) if (!t.edits.has(i)) for (let k = t.at[i]; k < t.at[i + 1]; k++) add(t.ids[k]);
+    for (let i = 0; i < t.at.length - 1; i++) if (!t.edits.has(i < t.low ? i : i - t.low + PHONE)) for (let k = t.at[i]; k < t.at[i + 1]; k++) add(t.ids[k]);
     for (const list of t.edits.values()) list.forEach(add);
   }
   const tags = t.tags.map((x) => ({ ...x, n: n.get(x.id) ?? 0 }));
@@ -60,10 +63,13 @@ export async function loadTags(): Promise<Tags> {
   const raw = await invoke<ArrayBuffer>('tags');
   const len = new DataView(raw).getUint32(0, true), n = new DataView(raw).getUint32(4 + len, true);
   const tags = (JSON.parse(new TextDecoder().decode(new Uint8Array(raw, 4, len))) as any[][]).map(([id, name, kind, fav, blocked]) => ({ id, name, kind, fav, blocked, n: 0 }));
-  return withCounts({ ...NO_TAGS, tags, edits: new Map(), at: new Uint32Array(raw, 8 + len, n), ids: new Uint32Array(raw, 8 + len + n * 4) });
+  return withCounts({ ...NO_TAGS, tags, edits: new Map(), low: new DataView(raw).getUint32(8 + len, true), at: new Uint32Array(raw, 12 + len, n), ids: new Uint32Array(raw, 12 + len + n * 4) });
 }
 
-export const tagsOf = (t: Tags, item: number): ArrayLike<number> => t.edits.get(item) ?? (item < t.at.length - 1 ? t.ids.subarray(t.at[item], t.at[item + 1]) : []);
+export const tagsOf = (t: Tags, item: number): ArrayLike<number> => {
+  const i = item < PHONE ? (item < t.low ? item : -1) : t.low + item - PHONE;
+  return t.edits.get(item) ?? (i >= 0 && i < t.at.length - 1 ? t.ids.subarray(t.at[i], t.at[i + 1]) : []);
+};
 
 /** Shows a tag being added or removed without loading all of them again. */
 export function retag(lib: Library, items: number[], tag: number, on: boolean): Library {
@@ -77,7 +83,7 @@ export const label = (r: Row) => r.title || r.name.replace(/\.[^.]+$/, '');
 
 export async function loadLibrary(): Promise<Library> {
   const v = await invoke<any>('library');
-  sealed = v.sealed;
+  sealed = v.sealed || !!v.served; served = !!v.served;
   const folders = new Map<number, Folder>();
   for (const [id, root, parent, name, path] of v.folders) {
     folders.set(id, { id, root, parent, name, path, kids: [], videos: 0, images: 0, size: 0, modified: 0, created: 0, added: 0, played: 0, plays: 0, o: 0, dur: 0, cover: null });
@@ -255,11 +261,11 @@ export function inPageOrder(lib: Library, rows: Row[]) {
 
 /* ---------- Addresses and formatting ---------- */
 /** The size and date are in the address so a cover that's made again isn't taken from the cache. */
-export const coverUrl = (lib: Library, r: Row) => (r.media & 1 ? `${sealed ? VAULT + '/media' : 'https://media.hizou.example'}/cover/${r.item}.jpg?${r.w}x${r.h}-${r.modified}` : r.video ? null : fileUrl(lib, r));
+export const coverUrl = (lib: Library, r: Row) => (served && !(r.media & 65) ? null /* it's still being made */ : r.media & 1 ? `${sealed ? VAULT + '/media' : 'https://media.hizou.example'}/cover/${r.item}.jpg?${r.w}x${r.h}-${r.modified}` : r.video ? null : fileUrl(lib, r));
 export const mediaUrl = (path: string) => `${sealed ? VAULT + '/media' : 'https://media.hizou.example'}/${path}`;
 /** With encryption on, every picture comes from secure.rs. */
 const VAULT: string = import.meta.env.VITE_VAULT ?? 'http://vault.localhost'; // another one only for looking at the phone's pages in a browser
-let sealed = false;
+let sealed = false, /** On the phone, where they all do. */ served = false;
 export function fileUrl(lib: Library, r: Row) {
   if (sealed) return `${VAULT}/file/${r.id}?${r.modified}`;
   const f = lib.folders.get(r.folder), root = f && lib.roots.find((x) => x.id === f.root);

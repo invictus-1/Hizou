@@ -1,38 +1,62 @@
-// The first time: letting Hizou read folders, showing it the one from the PC, and the password.
+// The first time: letting Hizou read folders, and what goes into it: the phone's own photos and
+// videos, the library from the PC, or both.
 import { invoke } from '@tauri-apps/api/core';
 import React, { useEffect, useState } from 'react';
 import { Button, cx, Icon, IconButton } from '../ui';
 import { useBack } from './back';
+import { AddFolders } from './Own';
 
-export type Start = { access: boolean; places: Array<{ path: string; name: string }>; patience: number; new: boolean; from: string | null; there: boolean };
+export type Start = { access: boolean; places: Array<{ path: string; name: string }>; patience: number; new: boolean; from: string | null; there: boolean; /** The phone has folders of its own in the library. */ own: boolean };
 type Folders = { path: string; up: string | null; vault: boolean; folders: Array<{ name: string; path: string; vault: boolean }> };
-const last = (path: string) => path.split('/').filter(Boolean).pop() ?? path;
+export const last = (path: string) => path.split('/').filter(Boolean).pop() ?? path;
+export type What = 'own' | 'pc';
 
-export function Setup({ start, again, done, cancel }: { start: Start; /** Asks Android again. */ again: () => void; done: () => void; /** There's a library already. */ cancel?: () => void }) {
-  const [at, setAt] = useState<Folders | null>(null), [chosen, setChosen] = useState<string | null>(null), [note, setNote] = useState('');
-  const look = (path: string) => invoke<Folders>('phone_folders', { path }).then((f) => { setNote(''); setAt(f); if (f.vault) setChosen(f.path); }, (e) => setNote(String(e)));
-  const root = start.places.find((p) => at && (at.path === p.path || at.path.startsWith(p.path + '/')));
-  const atRoot = !!root && at?.path === root.path, one = start.places.length === 1;
+/** Walking through the phone's folders. */
+export function useFolders(start: Start, found?: (f: Folders) => void) {
+  const [at, setAt] = useState<Folders | null>(null), [note, setNote] = useState(''), one = start.places.length === 1;
+  const look = (path: string) => invoke<Folders>('phone_folders', { path }).then((f) => { setNote(''); setAt(f); found?.(f); }, (e) => setNote(String(e)));
+  const root = start.places.find((p) => at && (at.path === p.path || at.path.startsWith(p.path + '/'))), atRoot = !!root && at?.path === root.path;
   const up = () => { if (!at?.up || atRoot) setAt(null); else look(at.up); };
-  // Where back leads: out of the password, up a folder, to the list of storages, or out of here.
-  const back = chosen ? () => { setChosen(null); if (at?.vault) up(); } : at && !(one && atRoot) ? up : cancel;
-  useBack(back);
   // One storage only: no need to ask which.
-  useEffect(() => { if (start.access && !at && one && !chosen) look(start.places[0].path); }, [start.access, at, chosen]);
+  useEffect(() => { if (start.access && !at && one) look(start.places[0].path); }, [start.access, at]);
+  return { at, atRoot, look, up, note, title: at ? (atRoot ? root!.name : last(at.path)) : 'Where is it?' };
+}
 
-  if (chosen) return <Password path={chosen} back={back!} done={done} />;
+export function Setup({ start, want, again, done, cancel }: { start: Start; /** Asked for in the settings. */ want?: What; /** Asks Android again. */ again: () => void; done: (what: What) => void; /** There's a library already. */ cancel?: () => void }) {
+  const [what, setWhat] = useState<What | undefined>(want), [note, setNote] = useState('');
+  const back = what && !want ? () => setWhat(undefined) : cancel;
+  useBack(!(start.access && what) && back);
   if (!start.access) return (
     <div className="ph-setup"><div className="ph-setup-in">
       {cancel && <IconButton icon="back" label="Back" onClick={cancel} />}
-      <i className="ph-sign" lang="ja">秘蔵</i><h1>Bring your library along</h1>
-      <p>Hizou on the phone opens the encrypted backup that Hizou on your PC makes.</p>
-      <ol><li>On the PC, turn on <b>Maximum security</b> in Hizou's settings, then choose <b>Back up the vault…</b></li><li>Copy that folder to this phone or its SD card, with a cable for example.</li><li>Show Hizou where it is.</li></ol>
-      <p>For that, Android asks whether Hizou may manage all files. Hizou only reads the folder you choose, and never changes or deletes anything in it. It has no permission for the internet at all, so nothing can leave the phone.</p>
+      <i className="ph-sign" lang="ja">秘蔵</i><h1>A storehouse on your phone</h1>
+      <p>Hizou keeps the photos and videos on this phone in one place, and opens the encrypted library from your PC.</p>
+      <p>For that, Android asks whether Hizou may manage all files. Hizou only looks in the folders you choose, and leaves your files as they are unless you ask for something else. It has no permission for the internet at all, so nothing can leave the phone.</p>
       <Button variant="primary" onClick={() => invoke('phone_allow').catch((e) => setNote(String(e)))}>Allow reading files</Button><Button onClick={again}>I've allowed it</Button><p role="alert" className="hz-wrong">{note}</p></div></div>
   );
+  if (what === 'own') return <AddFolders start={start} cancel={back} done={() => done('own')} />;
+  if (what === 'pc') return <FromPC start={start} cancel={back} done={() => done('pc')} />;
   return (
-    <div className="ph-setup"><header className="ph-bar">{back && <IconButton icon="back" label="Back" onClick={back} />}
-      <b className={cx(!back && 'first')}>{at ? (atRoot ? root!.name : last(at.path)) : 'Where is it?'}</b></header>
+    <div className="ph-setup"><div className="ph-setup-in"><i className="ph-sign" lang="ja">秘蔵</i><h1>What goes in first?</h1><p>You can add the other one later, in the settings.</p>
+      <button type="button" className="ph-big" onClick={() => setWhat('own')}><Icon name="image" /><span><b>Photos and videos on this phone</b>Choose which folders to show</span><Icon name="next" size={18} /></button>
+      <button type="button" className="ph-big" onClick={() => setWhat('pc')}><Icon name="gate" /><span><b>My library from the PC</b>An encrypted copy you put on this phone</span><Icon name="next" size={18} /></button></div></div>
+  );
+}
+
+function FromPC({ start, done, cancel }: { start: Start; done: () => void; cancel?: () => void }) {
+  const [chosen, setChosen] = useState<string | null>(null), [help, setHelp] = useState(false);
+  const { at, atRoot, look, up, note, title } = useFolders(start, (f) => { if (f.vault) setChosen(f.path); });
+  // Where back leads: out of the password, up a folder, to the list of storages, or out of here.
+  const back = help ? () => setHelp(false) : chosen ? () => { setChosen(null); if (at?.vault) up(); } : at && !(start.places.length === 1 && atRoot) ? up : cancel;
+  useBack(back);
+  if (chosen) return <Password path={chosen} back={back!} done={done} />;
+  if (help) return (
+    <div className="ph-setup"><div className="ph-setup-in"><IconButton icon="back" label="Back" onClick={back} /><h1>Getting it onto the phone</h1>
+      <ol><li>On the PC, turn on <b>Maximum security</b> in Hizou's settings, then choose <b>Back up the vault…</b></li><li>Copy that folder to this phone or its SD card, with a cable for example.</li><li>Come back here and choose it.</li></ol>
+      <p>Hizou only ever reads that folder, and never changes or deletes anything in it.</p></div></div>
+  );
+  return (
+    <div className="ph-setup"><header className="ph-bar">{back && <IconButton icon="back" label="Back" onClick={back} />}<b className={cx(!back && 'first')}>{title}</b><IconButton icon="info" label="How to get it here" onClick={() => setHelp(true)} /></header>
       <p className="ph-lead">Choose the folder you copied from your PC. The ones Hizou can open have a gate in front of them.</p>
       {note && <p role="alert" className="hz-wrong ph-lead">{note}</p>}
       <div className="ph-folders">{at ? at.folders.map((f) => (

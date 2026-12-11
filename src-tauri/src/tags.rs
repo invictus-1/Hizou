@@ -9,7 +9,7 @@
 
 #[cfg(desktop)]
 use crate::ai;
-use crate::db::{err, Lib};
+use crate::db::{err, Lib, PHONE};
 use crate::library::{list, visible, Res};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -89,8 +89,8 @@ fn words(db: &Connection) -> Res<HashMap<u32, i64>> {
 }
 
 /// Tags taken off single items, by item.
-fn removed(db: &Connection) -> Res<HashMap<u32, Vec<i64>>> {
-    let mut out: HashMap<u32, Vec<i64>> = HashMap::new();
+fn removed(db: &Connection) -> Res<HashMap<i64, Vec<i64>>> {
+    let mut out: HashMap<i64, Vec<i64>> = HashMap::new();
     let mut st = db.prepare("select item_id,tag_id from not_tags").map_err(err)?;
     let mut rows = st.query([]).map_err(err)?;
     while let Some(r) = rows.next().map_err(err)? {
@@ -102,8 +102,8 @@ fn removed(db: &Connection) -> Res<HashMap<u32, Vec<i64>>> {
 /* ---------- reading ---------- */
 
 /// Every visible item's tags in one go. All numbers are 4 bytes: the length of some JSON (the tags
-/// themselves), that JSON, how many offsets there are, the offsets by item id, and the tag ids they
-/// point into. `loadTags` in src/model.ts reads it.
+/// themselves), that JSON, how many offsets there are, how many of those are for the items numbered
+/// from 0 (the rest are for the phone's own, from `PHONE`), the offsets, and the tag ids they point into. `loadTags` in src/model.ts reads it.
 #[tauri::command(async)]
 pub fn tags(lib: State<Lib>) -> Res<tauri::ipc::Response> {
     let see = visible(crate::library::open(&lib));
@@ -111,7 +111,7 @@ pub fn tags(lib: State<Lib>) -> Res<tauri::ipc::Response> {
     let db = lib.db();
     let words = words(&db)?;
     let removed = removed(&db)?;
-    let mut by: Vec<(u32, u32)> = Vec::new();
+    let mut by: Vec<(i64, u32)> = Vec::new();
     {
         let mut st = db.prepare(&format!("select item_id,tag_id from item_tags where item_id in {see}")).map_err(err)?;
         let mut rows = st.query([]).map_err(err)?;
@@ -122,7 +122,7 @@ pub fn tags(lib: State<Lib>) -> Res<tauri::ipc::Response> {
         let mut st = db.prepare(&format!("select item_id,tags from auto.found {only}")).map_err(err)?;
         let mut rows = st.query([]).map_err(err)?;
         while let Some(r) = rows.next().map_err(err)? {
-            let item: u32 = r.get(0).map_err(err)?;
+            let item: i64 = r.get(0).map_err(err)?;
             let blob = r.get_ref(1).map_err(err)?.as_blob().unwrap_or(&[]);
             let off = removed.get(&item);
             by.extend(unpack(blob).filter_map(|t| words.get(&t.word)).filter(|t| off.is_none_or(|o| !o.contains(t))).map(|t| (item, *t as u32)));
@@ -139,18 +139,20 @@ pub fn tags(lib: State<Lib>) -> Res<tauri::ipc::Response> {
     let named: Vec<Value> = named.into_iter().filter(|t| all || used.contains(&(t[0].as_i64().unwrap_or(0) as u32))).collect();
     let mut json = Value::from(named).to_string().into_bytes();
     json.resize(json.len().next_multiple_of(4), b' ');
-    let top = by.last().map_or(0, |b| b.0 as usize);
-    let mut at = vec![0u32; top + 2];
+    let (low, slots) = slots(by.iter().map(|b| b.0));
+    let slot = |item: i64| if item < PHONE { item as usize } else { low + (item - PHONE) as usize };
+    let mut at = vec![0u32; slots + 1];
     for (item, _) in &by {
-        at[*item as usize + 1] += 1;
+        at[slot(*item) + 1] += 1;
     }
     for i in 1..at.len() {
         at[i] += at[i - 1];
     }
-    let mut out = Vec::with_capacity(8 + json.len() + (at.len() + by.len()) * 4);
+    let mut out = Vec::with_capacity(12 + json.len() + (at.len() + by.len()) * 4);
     out.extend((json.len() as u32).to_le_bytes());
     out.extend(json);
     out.extend((at.len() as u32).to_le_bytes());
+    out.extend((low as u32).to_le_bytes());
     out.extend(at.iter().flat_map(|n| n.to_le_bytes()));
     out.extend(by.iter().flat_map(|b| b.1.to_le_bytes()));
     Ok(tauri::ipc::Response::new(out))
@@ -314,9 +316,26 @@ pub fn clear_stash_tags(lib: State<Lib>) -> Res<()> {
     clear_stash(&mut lib.db())
 }
 
+/// A place for each item: those numbered from 0 first, then the ones from `PHONE`. Returns how many the
+/// first have, and how many there are in all. The items come in order.
+fn slots(items: impl Iterator<Item = i64>) -> (usize, usize) {
+    let (mut low, mut high) = (1, 0);
+    for i in items {
+        if i < PHONE { low = i as usize + 1 } else { high = (i - PHONE) as usize + 1 }
+    }
+    (low, low + high)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_phones_numbers_take_no_room() {
+        assert_eq!(slots([].into_iter()), (1, 1));
+        assert_eq!(slots([3, 9].into_iter()), (10, 10));
+        assert_eq!(slots([3, 9, PHONE + 1, PHONE + 4].into_iter()), (10, 15));
+    }
+
 
     #[test]
     fn renaming_merging_and_blocking_stick() {

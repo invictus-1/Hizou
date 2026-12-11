@@ -2,6 +2,7 @@
 //! same code as on the PC.
 
 mod bring;
+pub mod own;
 pub mod order;
 pub mod stage;
 
@@ -135,7 +136,7 @@ fn phone_start(lib: State<Lib>) -> Res<Value> {
     let files = ask("access", json!({}))?;
     let from = bring::place(&lib);
     Ok(json!({ "access": files["on"], "places": files["places"], "patience": patience(&lib), "new": library::is_empty(&lib) && from.is_none(),
-        "from": from.as_ref().map(|p| p.to_string_lossy().into_owned()), "there": from.is_none_or(|p| p.join("files").is_dir()) }))
+        "from": from.as_ref().map(|p| p.to_string_lossy().into_owned()), "there": from.is_none_or(|p| p.join("files").is_dir()), "own": own::any(&lib)? }))
 }
 
 /// Android's own screen, where Hizou is allowed to read folders.
@@ -165,8 +166,9 @@ fn phone_folders(path: String) -> Res<Value> {
 /// Opens a vault from the PC with its password.
 #[tauri::command(async)]
 fn phone_bring(app: AppHandle, lib: State<Lib>, path: String, password: String) -> Res<()> {
+    let _turn = own::Turn::take(&lib)?;
     if lib.busy.swap(true, Ordering::SeqCst) {
-        return Err("Hizou is still busy with the last job. Try again when it's done.".into());
+        return Err(own::BUSY.into());
     }
     if let Some(p) = player::get(&app) {
         p.close_all(&app);
@@ -195,6 +197,7 @@ fn library(lib: State<Lib>) -> Res<tauri::ipc::Response> {
             Value::Array(rows) => rows,
             _ => Vec::new(),
         };
+        v["served"] = true.into(); // pictures come from secure.rs, encrypted or not
         v["away"] = rows.iter().filter(|r| !r[0].as_i64().is_some_and(|f| here.contains(&f))).count().into();
         v["rows"] = library::in_order(there(rows, |f| here.contains(&f))).into();
         if library::open(&lib) == all {
@@ -322,6 +325,10 @@ pub fn run() {
             phone_allow,
             phone_folders,
             phone_bring,
+            own::phone_look,
+            own::phone_own,
+            own::phone_add,
+            own::phone_remove,
             phone_patience,
             phone_turn,
             phone_bars,

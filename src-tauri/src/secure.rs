@@ -163,9 +163,15 @@ fn wanted(lib: &Lib, path: &str) -> Option<(Vec<u8>, &'static str)> {
         "webp" => "image/webp",
         "avif" => "image/avif",
         "bmp" => "image/bmp",
+        "heic" | "heif" if cfg!(mobile) => "",
         _ => return None,
     };
-    Some((if sealed.is_some() { open(lib, id).ok()?.all().ok()? } else { std::fs::read(path).ok()? }, kind))
+    let bytes = if sealed.is_some() { open(lib, id).ok()?.all().ok()? } else { std::fs::read(path).ok()? };
+    // No browser shows these, so Android turns them into something it does.
+    if kind.is_empty() {
+        return Some((media::by_android(&bytes, 6000)?.0, "image/jpeg"));
+    }
+    Some((bytes, kind))
 }
 
 /* ---------- where things are ---------- */

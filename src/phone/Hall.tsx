@@ -6,8 +6,8 @@ import { still } from '../motion';
 import { Button, cx, IconButton } from '../ui';
 import { palette, scene } from '../worlds';
 
-export function Hall({ lib, lit, world, go, surprise, worlds, settings, unlock, shut }: {
-  lib: Library | null; lit: boolean; world: string; go: (v: View) => void; surprise: () => void; worlds: () => void; settings: () => void; unlock: () => void; shut: () => void;
+export function Hall({ lib, job, lit, world, go, surprise, worlds, settings, unlock, shut }: {
+  lib: Library | null; job: string; lit: boolean; world: string; go: (v: View) => void; surprise: () => void; worlds: () => void; settings: () => void; unlock: () => void; shut: () => void;
 }) {
   const [into, setInto] = useState(-1);
   const counts = useMemo(() => DOORS.map((d) => (lib ? d.n(lib) : '')), [lib]);
@@ -33,7 +33,7 @@ export function Hall({ lib, lit, world, go, surprise, worlds, settings, unlock, 
           </button>))}
       </nav>
       <footer className="hm-floor">
-        <div><h1>Where to?</h1><p role="status">{lib ? `${many(inView(lib, () => true), 'file')} on this phone` : 'Opening your library…'}</p></div>
+        <div><h1>Where to?</h1><p role="status">{job || (lib ? `${many(inView(lib, () => true), 'file')} on this phone` : 'Opening your library…')}</p></div>
         <div className="ph-hall-acts"><Button icon="dice" onClick={surprise}>Surprise me</Button><Button icon="image" onClick={worlds}>Change world</Button>
           {lib?.locked && lib.hasPin && <Button icon="lock" onClick={unlock}>Private folders</Button>}</div>
       </footer>

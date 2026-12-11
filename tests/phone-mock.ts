@@ -22,11 +22,11 @@ const tagged = rows.map((_, i) => TAGS.flatMap((t, k) => ((i * 7 + k * 3) % 11 <
 
 function tagBytes() {
   const head = new TextEncoder().encode(JSON.stringify(TAGS).replace(/]$/, '') + ' '.repeat((4 - ((JSON.stringify(TAGS).length) % 4)) % 4) + ']'), n = N + 2, ids = tagged.flat();
-  const out = new ArrayBuffer(8 + head.length + n * 4 + ids.length * 4), v = new DataView(out);
-  v.setUint32(0, head.length, true); new Uint8Array(out, 4, head.length).set(head); v.setUint32(4 + head.length, n, true);
-  const at = new Uint32Array(out, 8 + head.length, n); let sum = 0;
+  const out = new ArrayBuffer(12 + head.length + n * 4 + ids.length * 4), v = new DataView(out);
+  v.setUint32(0, head.length, true); new Uint8Array(out, 4, head.length).set(head); v.setUint32(4 + head.length, n, true); v.setUint32(8 + head.length, n - 1, true);
+  const at = new Uint32Array(out, 12 + head.length, n); let sum = 0;
   for (let i = 1; i <= N; i++) { at[i] = sum; sum += tagged[i - 1].length; }
-  at[N + 1] = sum; new Uint32Array(out, 8 + head.length + n * 4).set(ids);
+  at[N + 1] = sum; new Uint32Array(out, 12 + head.length + n * 4).set(ids);
   return out;
 }
 
@@ -49,14 +49,19 @@ const player = (what: string, value: string | null) => {
 };
 
 const TREE: Record<string, string[]> = { '/storage/emulated/0': ['DCIM', 'Download', 'Hizou backup', 'Movies', 'Pictures'], '/storage/emulated/0/Download': ['Old things'] };
+const own: any[] = ask.has('own') ? [{ id: 2 ** 40 + 1, path: '/storage/emulated/0/DCIM', there: true, guard: 0, files: 5210, bytes: 4.1e10, sealed: 0, originals: 0 }] : [];
 const commands: Record<string, (a: any) => unknown> = {
   gate_shut: () => shut,
   gate_enter: ({ password }) => { if (password !== 'test') throw "That's not it."; shut = false; },
   gate_close: () => { shut = true; emit('locked', true); },
-  phone_start: () => ({ access, places: [{ path: '/storage/emulated/0', name: 'This phone' }, ...(ask.has('card') ? [{ path: '/storage/1234-ABCD', name: 'SD card' }] : [])], patience: 1, new: fresh, from: fresh ? null : '/storage/emulated/0/Hizou backup', there: true }),
+  phone_start: () => ({ access, places: [{ path: '/storage/emulated/0', name: 'This phone' }, ...(ask.has('card') ? [{ path: '/storage/1234-ABCD', name: 'SD card' }] : [])], patience: 1, new: fresh, from: fresh || ask.has('own') ? null : '/storage/emulated/0/Hizou backup', there: true, own: own.length > 0 }),
   phone_allow: () => { access = true; },
   phone_folders: ({ path }) => ({ path, up: path.replace(/\/[^/]+$/, ''), vault: path.endsWith('backup'), folders: (TREE[path] ?? []).map((name) => ({ name, path: `${path}/${name}`, vault: name.endsWith('backup') })) }),
   phone_bring: async ({ password }) => { await new Promise((r) => setTimeout(r, 900)); if (password !== 'test') throw "That's not it."; fresh = false; },
+  phone_own: () => ({ folders: own, usual: ['DCIM', 'Pictures', 'Movies', 'Download'].map((n) => `/storage/emulated/0/${n}`).filter((p) => !own.some((o) => o.path === p)) }),
+  phone_add: async ({ paths }) => { await new Promise((r) => setTimeout(r, 400)); for (const path of paths) own.push({ id: 2 ** 40 + 1 + own.length, path, there: true, guard: 0, files: 1240, bytes: 9.3e9, sealed: 0, originals: 0 }); fresh = false; commands.phone_look({}); },
+  phone_remove: ({ id }) => { own.splice(own.findIndex((o) => o.id === id), 1); },
+  phone_look: () => { let n = 0; const t = setInterval(() => { n += 60; if (n < 900) emit('job', { what: 'Making covers and previews', done: n, total: 900 }); else { clearInterval(t); emit('job', null); } }, 250); },
   phone_patience: () => null, phone_turn: () => null, phone_bars: () => null, phone_leave: () => null, lock: () => null, unlock: () => { throw 'Wrong PIN.'; },
   library: () => ({ locked: false, hasPin: false, hasGate: true, sealed: true, ffmpeg: false, stashDir: null, roots: [{ id: 1, path: 'E:\\Library', private: false, videos: true, images: true }], rows, folders, collections: [{ id: 1, name: 'Best of' }], smart: [], collectionItems: [[1, 3], [1, 5], [1, 6]], away: 42 }),
   tags: tagBytes,

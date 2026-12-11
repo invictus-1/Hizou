@@ -20,12 +20,14 @@ const VIDEOS: &[&str] = &[
     "mp4", "m4v", "mkv", "webm", "avi", "mov", "wmv", "flv", "f4v", "ts", "m2ts", "mts", "mpg", "mpeg", "ogv", "3gp", "asf", "rm", "rmvb", "divx", "vob",
 ];
 const IMAGES: &[&str] = &["jpg", "jpeg", "jfif", "png", "gif", "webp", "avif", "bmp"];
+/// What Android can show besides (phone/own.rs).
+const ANDROIDS: &[&str] = &["heic", "heif"];
 
 pub fn kind_of(name: &str) -> Option<i64> {
     let ext = name.rsplit_once('.')?.1.to_lowercase();
     if VIDEOS.contains(&ext.as_str()) {
         Some(VIDEO)
-    } else if IMAGES.contains(&ext.as_str()) {
+    } else if IMAGES.contains(&ext.as_str()) || (cfg!(mobile) && ANDROIDS.contains(&ext.as_str())) {
         Some(IMAGE)
     } else {
         None
