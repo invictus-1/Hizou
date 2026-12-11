@@ -24,6 +24,7 @@ Free · No account · Nothing leaves your device
 - 🏷️ **It tags everything for you.** Art, anime, photos and videos, on your own graphics card.
 - 👯 **It finds duplicates,** even in another size, quality or format, and picks the best one to keep.
 - 🎬 **It plays your videos,** with resume, hover previews and tags that jump to the right moment.
+- ✏️ **Edit your pictures,** even encrypted ones, on the PC and the phone: crop and turn, light and colour, drawing and blur. The picture as it was is kept for 30 days, so you can bring it back.
 - 🗂️ **Open several at once.** Middle-click videos and each waits in its own tab. Autoplay goes on to the next when one ends.
 - 🔒 **It's private.** Put a password on the gates, or folders behind a PIN. F9 hides everything at once.
 - 🔐 **Encrypt it, if you want.** 256-bit AES with your password, for the library and for each folder you choose.
@@ -77,12 +78,13 @@ Hizou for Android keeps your phone's photos and videos private, the same way as 
 - **Your phone's own folders.** For each one, choose: leave it as it is, add an encrypted copy, or keep it only in Hizou and remove the originals. Originals go to Android's bin first if you like, where they stay for 30 days.
 - **Your PC's library.** Copy an encrypted vault from your PC to the phone, and Hizou opens it with your password. On the phone it's only read, never changed.
 - **The same gates.** A password with a recovery key, and the worlds you know from the PC.
+- **Editing by touch,** with the same tools as on the PC.
 
 To install it, open `Hizou-<version>.apk` from the [latest release](https://github.com/invictus-1/Hizou/releases/latest) on your phone. Your browser or file manager asks once whether it may install apps. It needs Android 9 or newer on a 64-bit phone.
 
 Hizou asks for **All files access**, so it can read your folders and keep its encrypted ones. It has **no internet permission at all**, so nothing can leave the phone. That also means it can't look for updates. To update, install the newer APK over it, and your library stays. Screenshots and the recent-apps preview of Hizou stay blank.
 
-Still to come: your PC's library over your home Wi-Fi, and editing pictures.
+Still to come: your PC's library over your home Wi-Fi.
 
 ## Good to know
 
