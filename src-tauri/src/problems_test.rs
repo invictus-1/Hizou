@@ -204,7 +204,7 @@ fn it_stays_small_and_forgets() {
             l.add(Problem::Page, Detail::Page(2 + run, n), spot(FILES[0], 2), at(10, 12));
         }
     }
-    assert_eq!(l.list.len(), KEEP);
+    assert_eq!(l.list.len(), 200);
     assert!(fs::metadata(l.file()).unwrap().len() < 64 << 10);
     // 30 days later it's gone, and so is what a wrong clock dated far ahead.
     l.tidy(When { date: (2027, 1, 9), time: (0, 0) });
@@ -591,6 +591,9 @@ fn a_linked_folder_is_left_alone() {
     assert!(!l.turn(true) && !l.clear());
     l.add(Problem::Crash, Detail::None, spot(FILES[0], 1), now());
     l.closed();
+    // Nor when the log moves away from there.
+    l.left = Some((dir.clone(), true));
+    assert!(l.clean(true) && l.left.is_none());
     for n in ["problems.txt", "problems.tmp", "open.txt"] {
         assert_eq!(fs::read_to_string(outside.join(n)).unwrap(), SECRETS[0]);
     }
@@ -666,6 +669,12 @@ fn only_the_day_is_kept() {
     // A second one on the same day, hours later, is the same entry.
     l.add(Problem::Page, Detail::None, spot(FILES[0], 1), When { time: (1, 2), ..now() });
     assert_eq!((l.list.len(), l.list[1].times), (2, 2));
+    // On the page and in a report there's no hour either, not even 00:00.
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    start_in(Place::from(dir.as_path()).day_only());
+    assert!(list().len() == 2 && list().iter().all(|s| s.when.len() == 10), "{}", list()[0].when);
+    assert!(!report().contains("00:00"));
+    stop();
     fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -727,12 +736,21 @@ fn the_list_moves_along() {
     assert!(done && l.list.len() == 2, "to where it is already: nothing doubles");
     let (l, done) = l.moved(place());
     assert!(done && l.list.len() == 2 && Log::load(place()).list.len() == 2);
+    assert_eq!(l.list.iter().map(|e| e.times).collect::<Vec<_>>(), [1, 1], "moved three times, and happened once");
+    // From a log that kept the hour to one that doesn't.
+    let hours = Log { list: vec![Entry { when: When { time: (23, 59), ..now() }, ..entry(Problem::Crash, Detail::None, now()) }], ..empty(&dir) };
+    let there = Memory::default();
+    let (l, _) = hours.moved(there.place());
+    assert!(l.list[0].when.time == (0, 0) && !there.get(LIST).unwrap().contains("23:59"));
     // Off stays off, whichever of the two it was, and then there's no list.
     let m = Memory::default();
     let mut l = Log::load(place());
     assert!(l.turn(false));
+    // (Also what the other place held already.)
+    m.put(LIST, &Log { list: vec![entry(Problem::Crash, Detail::None, now())], ..empty(&dir) }.text());
+    assert_eq!(Log::load(m.place()).list.len(), 1);
     let (l, done) = l.moved(m.place());
-    assert!(done && !l.on && !Log::load(m.place()).on);
+    assert!(done && !l.on && l.list.is_empty() && !Log::load(m.place()).on && !m.get(LIST).unwrap().contains(" | "));
     let mut fresh = Log::load(place());
     assert!(fresh.turn(true));
     fresh.add(Problem::Crash, Detail::None, spot(FILES[0], 1), now());
@@ -827,6 +845,11 @@ fn off_is_kept_and_the_list_can_be_held() {
     flush();
     assert!(m.get(LIST).is_none() && list().len() == 2 && !clear() && list().len() == 2);
     assert!(move_to(m.place()) && Log::load(m.place()).list.len() == 2);
+    stop();
+    // A list that can't be read is off too, but nobody switched it off.
+    m.busy(true);
+    start_in(m.place());
+    assert!(!is_on() && !is_switched_off());
     stop();
     let _ = fs::remove_dir_all(&dir);
 }
