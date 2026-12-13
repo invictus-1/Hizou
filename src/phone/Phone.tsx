@@ -1,6 +1,8 @@
 // Hizou on the phone: the gate, the hall, and the pages behind its doors. The library works like on
 // the PC (model.ts); this is only how it looks and feels in a hand.
 import { Editor } from '../edit/Editor';
+import { Cutter } from '../cut/Cutter';
+import { Join } from '../cut/Join';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -47,7 +49,7 @@ export default function Phone() {
   /** What's open full screen: everything you can swipe to, and where you are in it. A video in front is played on top. */
   const [viewer, setViewer] = useState<{ ids: number[]; i: number } | null>(null);
   const [picked, setPicked] = useState(NONE), [asking, setAsking] = useState<{ rows: Row[]; pc: number } | null>(null);
-  const [editing, setEditing] = useState<number | null>(null);
+  const [editing, setEditing] = useState<number | null>(null), [cutting, setCutting] = useState<Row | null>(null), [joining, setJoining] = useState<Row[]>([]);
   const [playing, setPlaying] = useState<Playing | null>(null), [opening, setOpening] = useState(false), [file, setFile] = useState(0);
   const [toast, setToast] = useState(''), timer = useRef(0);
   /** Counts the times everything was put away: what was asked for before that isn't shown after it. */
@@ -93,12 +95,12 @@ export default function Phone() {
     invoke<{ last: VaultDone | null; running: VaultJob }>('vault_status').then((v) => { if (v.running) setVault(v.running); if (v.last) ended(v.last); }, () => {});
     if (!s.new && !s.there) say("The folder with your files isn't there. Is the SD card in?");
   };
-  const putAway = () => { era.current++; setLib(null); setPages(HALL); setViewer(null); setPicked(NONE); setAsking(null); leaving.current = false; setEditing(null); setPlaying(null); setOpening(false); setDetail(null); setSheet(''); setBringing(''); setJob(''); setVault(null); setTrouble(null); setToast(''); forgetScrolls(); };
+  const putAway = () => { era.current++; setLib(null); setPages(HALL); setViewer(null); setPicked(NONE); setAsking(null); leaving.current = false; setEditing(null); setCutting(null); setJoining([]); setPlaying(null); setOpening(false); setDetail(null); setSheet(''); setBringing(''); setJob(''); setVault(null); setTrouble(null); setToast(''); forgetScrolls(); };
   const closeGate = async () => { setSlam(true); setGate('open'); await frame(); setGate('shut'); await wait(still() ? 0 : 260); invoke('gate_close').catch(say); };
 
   const drawn = useRef(0);
   /** What came of a job with encrypted files. */
-  const ended = (d: VaultDone) => { if (d.sum?.failed) setTrouble(d); else { const said = vaultNews(d); if (said) say(said); } if (d.what !== 'tidy') load().catch(say); };
+  const ended = (d: VaultDone) => { if (d.sum?.failed) setTrouble(d); else { const said = vaultNews(d); if (said) say(said); } if (d.sum?.made) return edited(); if (d.what !== 'tidy') load().catch(say); };
   const guarded = useRef(false);
   guarded.current = !!lib?.hasGate;
   useEffect(() => {
@@ -244,10 +246,13 @@ export default function Phone() {
   const mine = (r: Row) => !start?.from || r.id >= PHONE;
   /** Asks first. What came from the PC stays. */
   const del = (all: Row[]) => { const rows = all.filter(mine), pc = all.length - rows.length; if (!rows.length) return say('The folder from your PC is only read here. Delete it in Hizou on the PC, then open a newer copy.'); setAsking({ rows, pc }); };
+  /** Takes the engine over from what's playing, so the player goes without being closed. */
+  const cut = (r: Row) => { setDetail(null); setPicked(NONE); setPlaying(null); setOpening(false); setViewer(null); setCutting(r); };
+  const savingCut = () => say('Saving the new video. You can go on meanwhile.');
   const chosen = () => [...picked].flatMap((id) => byId.get(id) ?? []);
   const pick = (id: number) => setPicked((p) => { const n = new Set(p); if (!n.delete(id)) n.add(id); return n; });
   return (
-    <div className={cx('ph', video && 'watching')}>
+    <div className={cx('ph', (video || cutting) && 'watching')}>
       <div className="ph-back">
         {setup ? <Setup start={start} want={bringing || undefined} again={() => begin().catch(say)} cancel={start.new ? undefined : () => setBringing('')} done={(what) => { looked.current = 0; putAway(); begin().then(async (s) => { await load(); if (what !== 'own' && s.own) peek(); }).catch(say); }} />
           : !shut && <div ref={box} key={v.t === 'hall' ? 'hall' : 'page'} className="ph-room">
@@ -261,11 +266,14 @@ export default function Phone() {
         {!setup && !shut && picked.size > 0 ? <div className="ph-nav ph-picked" role="toolbar" aria-label="With what's selected">
           <button type="button" onClick={() => { const all = chosen(), on = !all.every((r) => r.fav); if (on) hearts(); Promise.all([...new Set(all.map((r) => r.item))].map((item) => invoke('set_favorite', { item, on }))).then(() => setPicked(NONE), say); }}><Icon name="heart" /><span>Favorite</span></button>
           <button type="button" disabled={picked.size > 1} onClick={() => setDetail([...picked][0])}><Icon name="info" /><span>Details</span></button>
+          {picked.size > 1 && chosen().every((r) => r.video && mine(r)) && <button type="button" onClick={() => setJoining(chosen())}><Icon name="join" /><span>Join</span></button>}
           <button type="button" onClick={() => del(chosen())}><Icon name="trash" /><span>Delete</span></button></div>
           : !setup && !shut && v.t !== 'hall' && v.t !== 'settings' && v.t !== 'bin' && <nav className="ph-nav" aria-label="Pages">{BAR.map(([to, icon, name]) => <button key={to.t} type="button" aria-current={pages[1]?.v.t === to.t ? 'page' : undefined} onClick={() => go(to)}><Icon name={icon} /><span>{name}</span></button>)}</nav>}
       </div>
       {viewer && !playing && lib && rows.length > 0 && <Viewer enter={!want.current} {...{ lib, rows, film, favorite, say }} i={at} setI={turnTo} details={(r) => setDetail(r.id)} edit={(r) => setEditing(r.id)} del={mine(rows[at]) ? (r) => del([r]) : null} play={(r) => { tapped.current = true; start_(rows.map((x) => x.id), r); }} onClose={closeViewer} />}
       {editing != null && lib && byId.get(editing) && <Editor phone row={byId.get(editing)!} onClose={() => setEditing(null)} onSaved={edited} say={say} />}
+      {cutting && <Cutter phone row={cutting} onClose={() => setCutting(null)} onSaving={savingCut} say={say} />}
+      {joining.length > 1 && lib && <Sheet title="Join videos" tall onClose={() => setJoining([])}>{(close) => <Join {...{ lib, say }} rows={joining} onClose={close} onSaving={() => { savingCut(); setPicked(NONE); }} />}</Sheet>}
       {opening && !playing && <div className={cx('ph-opening', viewer && 'over')}><div className="ph-spin" role="status" aria-label="Loading" /></div>}
       {playing && lib && <Player {...{ lib, rows, film, favorite }} info={playing} row={byId.get(file)} i={at} go={turnTo} turns={autoTurn && tapped.current} hush={!!shown || !!asking} details={(r) => setDetail(r.id)} del={byId.get(file) && mine(byId.get(file)!) ? (r) => del([r]) : null} />}
       {asking && <Ask {...asking} bin={!!start?.bin} say={say} onClose={() => setAsking(null)} after={() => {
@@ -273,7 +281,7 @@ export default function Phone() {
         // A video that's playing is closed first, and with it what's open.
         if (playing) invoke('player_do', { what: 'close', value: null }).catch(() => {});
         load().catch(say); }} />}
-      {shown && lib && <Sheet title="Details" tall onClose={() => setDetail(null)}>{(close) => <Details phone lib={lib} row={shown} onClose={close} tagItems={tagItems} favorite={favorite} say={say} edit={(r) => { close(); setPicked(NONE); setEditing(r.id); }} edited={edited}
+      {shown && lib && <Sheet title="Details" tall onClose={() => setDetail(null)}>{(close) => <Details phone lib={lib} row={shown} onClose={close} tagItems={tagItems} favorite={favorite} say={say} edit={(r) => { close(); setPicked(NONE); setEditing(r.id); }} cut={mine(shown) ? cut : undefined} edited={edited}
         play={(at) => { if (viewer && !shown.video) return close(); if (playing && file === shown.id) { if (at != null) invoke('player_do', { what: 'seek', value: String(at) }).catch(say); invoke('player_do', { what: 'pause', value: 'no' }).catch(say); return close(); } setPicked(NONE); leaveFor(() => openRow(shown, at)); }}
         like={(r) => { if (tagsOf(lib, r.item).length) leaveFor(() => go({ t: 'like', id: r.item })); else say('More like this goes by tags, and this one has none.'); }}
         go={(id) => leaveFor(() => go({ t: 'tag', id }))} />}</Sheet>}

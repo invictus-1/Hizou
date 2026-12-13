@@ -7,7 +7,7 @@ import type { Say } from './Panels';
 import { Button, cx, Icon } from './ui';
 
 export type Binned = { key: string; file: number; item: number; name: string; place: string; video: boolean; older: boolean; here: boolean; at: number; until: number; size: number; cover: boolean; android: boolean };
-type Done = { done: number; failed: number; why: string | null; only: number };
+type Done = { done: number; failed: number; why: string | null; only: number; sealed?: number };
 /** How the PC and the phone each show a question or one file. */
 export type Frame = (p: { title: string; onClose: () => void; children: (close: () => void) => React.ReactNode }) => React.ReactNode;
 
@@ -60,10 +60,11 @@ export function Bin({ phone, has, Frame, say, changed, title, locked }: {
     setWork(true);
     invoke<Done>(cmd, { keys: list.map((b) => b.key) }).then((d) => {
       const back = cmd === 'bin_restore', one = list.length === 1 && d.done === 1;
-      const what = one ? (back ? (list[0].older && list[0].here ? 'Brought back. The one it replaced is kept for 30 days.' : `${list[0].name} is back.`) : `${list[0].name} is gone from ${phone ? 'the bin' : 'Hizou'} for good.`)
+      const what = one ? (back ? (list[0].older && list[0].here ? (list[0].video ? `The earlier ${list[0].name} is back, beside the newer one.` : 'Brought back. The one it replaced is kept for 30 days.') : `${list[0].name} is back.`) : `${list[0].name} is gone from ${phone ? 'the bin' : 'Hizou'} for good.`)
         : d.done ? `${many(d.done, 'file')} ${back ? (d.done === 1 ? 'is back' : 'are back') : 'deleted for good'}.` : '';
       const only = d.only ? (phone ? ` ${many(d.only, 'file')} ${d.only === 1 ? 'is' : 'are'} only in Hizou now.` : ` ${d.only === 1 && one ? 'Its original is' : 'The originals are'} still in the Windows Recycle Bin.`) : '';
-      say([what + only, d.failed > 0 && `${d.failed === 1 && !d.done ? '' : `${many(d.failed, 'file')} couldn't: `}${d.why}`].filter(Boolean).join(' '));
+      const sealed = d.sealed ? ` ${one ? "It's" : d.sealed === 1 ? '1 file is' : `${many(d.sealed, 'file')} are`} encrypted, so only Hizou can open ${one || d.sealed === 1 ? 'it' : 'them'}.` : '';
+      say([what + only + sealed, d.failed > 0 && `${d.failed === 1 && !d.done ? '' : `${many(d.failed, 'file')} couldn't: `}${d.why}`].filter(Boolean).join(' '));
       close?.(); setOpen(null); setAsk(null); setOn(new Set());
       load();
       if (back) changed();
@@ -90,10 +91,10 @@ export function Bin({ phone, has, Frame, say, changed, title, locked }: {
   return <>
     {title(on.size, () => setOn(new Set()))}
     <div className={cx('hz-bin', phone ? 'ph-scroll ph-doc' : 'hz-doc')}>
-      {all && !all.length && <div className="hz-none"><Icon name="trash" size={34} /><p>{phone ? 'What you delete stays here for 30 days, in case you want it back.' : 'What you delete from the vault stays here for 30 days, and so does a picture as it was before you edited it.'}</p></div>}
+      {all && !all.length && <div className="hz-none"><Icon name="trash" size={34} /><p>{phone ? 'What you delete stays here for 30 days, in case you want it back.' : 'What you delete from the vault stays here for 30 days, and so does a picture or video as it was before you edited it.'}</p></div>}
       {away > 0 && <p>{many(away, 'more file')} can't be found right now. Is {away === 1 ? 'its' : 'their'} drive or card connected?</p>}
       {group('Deleted', plain && has ? "Encrypted files wait in Hizou. The others are in Android's bin, where other gallery apps can see them too." : 'After 30 days they go for good. If Hizou wasn\'t opened for over a month, they wait another 30.', deleted, true)}
-      {group('Earlier versions', 'Pictures as they were before they were edited or changed.', older, false)}
+      {group('Earlier versions', 'Pictures and videos as they were before they were edited or changed.', older, false)}
       {!phone && all && <p>Files that aren't encrypted go to the Windows Recycle Bin. Open it on your desktop to get those back.</p>}
     </div>
     {on.size > 0 && <div className="hz-bin-bar"><Button variant="primary" icon="undo" disabled={work} onClick={() => (swaps(picked) ? setAsk({ list: picked, what: 'back' }) : run('bin_restore', picked))}>Restore {on.size.toLocaleString()}</Button><Button variant="danger" icon="trash" disabled={work} onClick={() => setAsk({ list: picked, what: 'gone' })}>Delete now</Button></div>}

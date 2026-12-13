@@ -7,6 +7,7 @@ import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { bytes, clock, coverUrl, dateTime, fileUrl, label, many, mediaUrl, quality, WORDS, type Library, type Row, type Tag } from './model';
 import { grow, settle } from './motion';
+import { Problems } from './Problems';
 import { TagBox } from './Tags';
 import { Vault } from './Vault';
 import type { VaultJob } from './vaultText';
@@ -74,9 +75,9 @@ function ItemTags({ lib, row, info, play, tag, go }: { lib: Library; row: Row; i
   );
 }
 
-export function Details({ lib, row, onClose, play, tagItems, favorite, like, go, say, phone, edit, edited }: {
+export function Details({ lib, row, onClose, play, tagItems, favorite, like, go, say, phone, edit, cut, edited }: {
   /** Without what only a PC can do. */ phone?: boolean;
-  /** Opens the editor. */ edit?: (r: Row) => void; /** After an earlier version came back. */ edited?: () => void;
+  /** Opens the editor. */ edit?: (r: Row) => void; /** The same for a video. */ cut?: (r: Row) => void; /** After an earlier version came back. */ edited?: () => void;
   favorite: (r: Row) => void; like: (r: Row) => void;
   lib: Library; row: Row; onClose: () => void; play: (from?: number) => void; tagItems: (items: number[], name: string, on: boolean) => Promise<unknown>; go: (tag: number) => void; say: Say;
 }) {
@@ -104,6 +105,7 @@ export function Details({ lib, row, onClose, play, tagItems, favorite, like, go,
           <IconButton icon={row.fav ? 'heart-on' : 'heart'} label={row.fav ? 'Remove from favorites' : 'Add to favorites'} active={row.fav} onClick={() => favorite(row)} />
           <IconButton icon="spark" label="More like this" onClick={() => like(row)} />
           {edit && editable(row, phone) && <IconButton icon="pen" label="Edit" onClick={() => edit(row)} />}
+          {cut && row.video && !row.missing && <IconButton icon="cut" label="Trim and cut" onClick={() => cut(row)} />}
           {!phone && row.video && row.sealed < 2 && <IconButton icon="external" label="Open in Dōga (plays there aren't counted)" onClick={() => invoke('open_doga', { file: row.id }).catch(say)} />}
           {phone && row.sealed > 0 && <IconButton icon="copy" label="Save an ordinary copy in Download" onClick={() => invoke('vault_export', { files: [row.id], to: '/storage/emulated/0/Download' }).catch(say)} />}
           {!phone && row.sealed < 2 && <IconButton icon="folder" label="Show in File Explorer" onClick={() => invoke('show_in_folder', { file: row.id }).catch(say)} />}
@@ -435,6 +437,7 @@ export function Settings({ openBin, vault, lib, busy, theme, setTheme, addFolder
         <p>With details first, a double-click opens it. Enter always does.</p></section>
       <section><h2>Stash</h2><p>Importing again updates the history that came from Stash. Anything counted in Hizou is kept.</p><StashImport again {...{ busy, after, say }} /></section>
       {update && <Updates {...{ update, setUpdate, say }} />}
+      <Problems sealed={lib.sealed} />
       <section><h2>Keys</h2><dl className="hz-keys">{KEYS.map(([k, v]) => <React.Fragment key={k}><dt>{k}</dt><dd>{v}</dd></React.Fragment>)}</dl></section>
       <p>{many(lib.rows.filter((r) => r.missing).length, 'file')} in the library can't be found on disk. Their history is kept, and they come back by themselves if the files do.</p>
     </div>

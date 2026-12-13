@@ -10,6 +10,7 @@
 
 use crate::db::{self, err, now, Lib, HAS_COVER, HAS_PREVIEW, HAS_SPRITE, TRIED};
 use crate::library::Res;
+use crate::problem_list::Problem;
 use crate::vault::{self, KeyFile, Keys, Meta, KEY_FILE, STOPPED};
 use crate::{gate, media, vfs};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -68,6 +69,22 @@ pub fn open(lib: &Lib, file: i64) -> Res<vault::Sealed> {
 pub fn same_as(lib: &Lib, file: i64, path: &Path) -> bool {
     let sealed = open(lib, file).map(|s| s.meta.sha256).ok();
     sealed.is_some() && vault::open_held(path).ok().and_then(|mut f| vault::sha256(&mut f, &mut |_| true).ok()) == sealed
+}
+
+/// Does the library say that the ordinary file is there too? It may be on a drive that's away.
+pub fn has_original(lib: &Lib, file: i64) -> Res<bool> {
+    lib.db().query_row("select original from files where id=?1", [file], |r| r.get(0)).map_err(err)
+}
+
+/// Is the file at `path` exactly what was sealed, and is the encrypted one whole? For when the encrypted
+/// one is about to be the only one left: it's read to its end.
+pub fn holds(lib: &Lib, file: i64, path: &Path) -> bool {
+    let whole = || -> Option<bool> {
+        let at = { let db = lib.db(); let blob: Option<String> = db.query_row("select blob from files where id=?1", [file], |r| r.get(0)).ok()?; blob_path(&db, &blob?)? };
+        let meta = vault::check(&*lib.keys()?, &at, &mut |_| true).ok()?;
+        Some(vault::sha256(&mut vault::open_held(path).ok()?, &mut |_| true).ok()? == meta.sha256)
+    };
+    whole().unwrap_or(false)
 }
 
 /// Is the file at `path` certainly something else than what was sealed?
@@ -594,6 +611,13 @@ pub fn tidy(lib: &Lib, say: &dyn Fn(&str, u64, u64), stop: &dyn Fn() -> bool) ->
                 if !lib.busy.load(Ordering::Relaxed) {
                     let _ = std::fs::remove_file(&p);
                 }
+            } else if kind == crate::edit::OLDER && crate::scan::kind_of(&name) == Some(db::VIDEO) {
+                // Far too big for a picture: it goes to the vault's bin. Before there's a vault folder, what
+                // it's a version of isn't encrypted either.
+                if lib.meta("vault_dir").is_some() {
+                    say("Encrypting an earlier version of a video", 0, 0);
+                    kept = kept.and(seal_older_video(lib, &p, &name, stop));
+                }
             } else if !ext(&p, db::PICTURE) {
                 all.push(format!("{kind}/{name}"));
             }
@@ -617,6 +641,47 @@ pub fn tidy(lib: &Lib, say: &dyn Fn(&str, u64, u64), stop: &dyn Fn() -> bool) ->
     bad.into_inner().unwrap_or_else(|e| e.into_inner()).map_or(kept, Err)
 }
 
+/// A video as it was before it was cut (clip.rs), from before there was a vault. Its 30 days go on.
+fn seal_older_video(lib: &Lib, at: &Path, name: &str, stop: &dyn Fn() -> bool) -> Res<()> {
+    let mut part = name.split('.');
+    let (Some(id), Some(since)) = (part.next().and_then(|p| p.parse::<i64>().ok()), part.next().and_then(|p| p.parse::<i64>().ok())) else { return Ok(()) };
+    let of: Option<(String, String, String)> = lib.db().query_row("select d.path,f.name,r.path from files f join folders d on d.id=f.folder_id join roots r on r.id=d.root_id where f.id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(err)?;
+    // (It can have been another kind of file than it is now.)
+    let home = of.as_ref().map_or_else(|| PathBuf::from(name), |(dir, n, _)| Path::new(dir).join(n).with_extension(at.extension().unwrap_or_default()));
+    if !older_is_in(lib, id, at) {
+        crate::clip::seal_old(lib, at, &home, of.as_ref().map_or("", |o| &o.2), (id, since), &mut |_| !stop())?;
+    }
+    std::fs::remove_file(at).map_err(|e| format!("Couldn't delete {}: {e}", at.display()))
+}
+
+/// Is the older version at `at` encrypted in the bin already, whole? Then it only couldn't be deleted the
+/// last time, because another program had it open.
+fn older_is_in(lib: &Lib, id: i64, at: &Path) -> bool {
+    let look = || -> Option<bool> {
+        let (keys, size) = (lib.keys()?, at.metadata().ok()?.len());
+        let there: Vec<PathBuf> = {
+            let db = lib.db();
+            let blobs: Vec<String> = db.prepare("select blob from vault_trash where file_id=?1 and replaced=1 and at>0").ok()?.query_map([id], |r| r.get(0)).ok()?.flatten().collect();
+            blobs.iter().filter_map(|b| blob_path(&db, b)).collect()
+        };
+        let mut sum = None;
+        for p in there {
+            if vault::Sealed::open(&keys, &p).is_ok_and(|s| s.meta.size == size) {
+                if let Ok(m) = vault::check(&keys, &p, &mut |_| true) {
+                    if sum.is_none() {
+                        sum = Some(vault::sha256(&mut vault::open_held(at).ok()?, &mut |_| true).ok()?);
+                    }
+                    if sum.as_ref() == Some(&m.sha256) {
+                        return Some(true);
+                    }
+                }
+            }
+        }
+        Some(false)
+    };
+    look().unwrap_or(false)
+}
+
 /// Turns encryption off. If that doesn't work out, nothing readable stays behind.
 fn turn_off(lib: &Lib, say: &dyn Fn(&str, u64, u64)) -> Res<()> {
     let done = decrypt_library(lib, say);
@@ -627,7 +692,7 @@ fn turn_off(lib: &Lib, say: &dyn Fn(&str, u64, u64)) -> Res<()> {
 }
 
 /// Only once every file is back: then the library follows.
-fn decrypt_library(lib: &Lib, say: &dyn Fn(&str, u64, u64)) -> Res<()> {
+pub fn decrypt_library(lib: &Lib, say: &dyn Fn(&str, u64, u64)) -> Res<()> {
     let Some(keys) = lib.keys() else { return Err("Encryption isn't on.".into()) };
     if vault_dirs(&lib.db()).iter().any(|d| d.0 == db::FROM_PC) {
         return Err("The library from your PC is encrypted, so encryption stays on.".into());
@@ -814,6 +879,8 @@ pub struct Sum {
     pub full: bool,
     /// Other files in the folders, which aren't Hizou's.
     pub others: usize,
+    /// The new file's number (clip.rs).
+    pub made: Option<i64>,
 }
 
 impl Sum {
@@ -1140,11 +1207,12 @@ pub(crate) fn sweep(dir: &Path) {
 
 /// `sweep`, everywhere Hizou may have been writing one.
 pub(crate) fn sweep_all(lib: &Lib) {
-    let mut dirs: Vec<String> = lib.meta("exporting").into_iter().chain(lib.meta("editing")).collect();
+    let mut dirs: Vec<String> = ["exporting", "editing"].iter().filter_map(|w| lib.meta(w)).chain(crate::clip::unfinished_in(lib)).collect();
     dirs.extend(lib.db().prepare("select d.path from folders d join roots r on r.id=d.root_id where r.guard>0").and_then(|mut s| s.query_map([], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()).unwrap_or_default());
     dirs.iter().for_each(|d| sweep(Path::new(d)));
     let _ = lib.set_meta("exporting", None);
     let _ = lib.set_meta("editing", None);
+    let _ = lib.set_meta(crate::clip::CUTTING, None);
 }
 
 /// Makes a folder ordinary again: every file back where it was, and the encrypted copies gone.
@@ -1303,7 +1371,7 @@ fn drop_bad(lib: &Lib, keys: &Keys, f: &File, at: &Path) -> Res<bool> {
 }
 
 /// Does the library have a file with this encrypted copy, whatever address its vault folder has there?
-fn in_use(db: &Connection, blob: &str) -> Res<bool> {
+pub fn in_use(db: &Connection, blob: &str) -> Res<bool> {
     db.query_row("select exists(select 1 from files where substr(blob,instr(blob,'/')+1)=substr(?1,instr(?1,'/')+1) collate nocase)", [blob], |r| r.get(0)).map_err(err)
 }
 
@@ -1475,6 +1543,8 @@ pub fn back_up(lib: &Lib, to: &Path, go: &Go) -> Res<Sum> {
         // What the tagger found. It can all be made again, but not on a phone.
         let found = lib.dir.join("auto.vdb");
         if found.is_file() {
+            // The problem log isn't copied: what's deleted from it has to be gone.
+            let _log = crate::trouble::Held::new(lib).ok_or("The library is still busy, so nothing was backed up. Try it again in a moment.")?;
             let auto = db::connect(&found, Some(&vfs))?;
             auto.execute_batch("pragma busy_timeout=5000;").map_err(err)?;
             db::copy_db(&auto, &to.join("library/auto.vdb"))?;
@@ -1590,7 +1660,7 @@ pub fn adopt_from(lib: &Lib, pc: bool) -> Res<usize> {
     Ok(new)
 }
 
-fn take_in(db: &mut Connection, blob: &str, m: &Meta) -> Res<bool> {
+pub fn take_in(db: &mut Connection, blob: &str, m: &Meta) -> Res<bool> {
     let path = Path::new(&m.path);
     let Some((dir, name)) = db::halves(&m.path).filter(|h| !h.1.is_empty()) else { return Ok(false) };
     let Some(kind) = crate::scan::kind_of(&name) else { return Ok(false) };
@@ -1736,6 +1806,18 @@ fn empty_some(lib: &Lib, all: bool, only: Option<&HashSet<String>>) -> Res<usize
     Ok(n)
 }
 
+/// The library was put back from somewhere: everything in the bin gets its 30 days again. Also what was to go
+/// right away, unless it's certainly gone: an older version that was only just being put away looks like that too
+/// (clip::seal_old), and by now it may be the only one.
+pub fn begin_anew(db: &Connection) -> Res<()> {
+    let soon: Vec<String> = db.prepare("select blob from vault_trash where at<=0").map_err(err)?.query_map([], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+    db.execute("update vault_trash set at=?1 where at>0", [now()]).map_err(err)?;
+    for b in soon.iter().filter(|b| !gone(db, b)) {
+        db.execute("update vault_trash set at=?2 where blob=?1", params![b, now()]).map_err(err)?;
+    }
+    Ok(())
+}
+
 /// Counts the times the library was opened, in it and beside it. One that's behind was put back from
 /// somewhere: what it says was deleted long ago may have been brought back since, so the time starts anew.
 fn count_run(lib: &Lib) -> Res<()> {
@@ -1743,7 +1825,7 @@ fn count_run(lib: &Lib) -> Res<()> {
     let here = lib.meta("vault_run").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
     let there = std::fs::read_to_string(&beside).ok().and_then(|v| v.trim().parse::<u64>().ok());
     if there.is_none_or(|n| n > here) {
-        lib.db().execute("update vault_trash set at=?1 where at>0", [now()]).map_err(err)?;
+        begin_anew(&lib.db())?;
     }
     let next = here.max(there.unwrap_or(0)) + 1;
     lib.set_meta("vault_run", Some(&next.to_string()))?;
@@ -1867,7 +1949,7 @@ impl Drop for Quiet {
 
 /// Runs a long job in the background, one at a time. The page hears how it's going ("vault"), and
 /// what came of it ("vault-done").
-fn start(app: &AppHandle, what: &'static str, work: impl FnOnce(&Lib, &Go) -> Res<Sum> + Send + 'static) -> Res<()> {
+pub fn start(app: &AppHandle, what: &'static str, work: impl FnOnce(&Lib, &Go) -> Res<Sum> + Send + 'static) -> Res<()> {
     #[cfg(mobile)]
     crate::phone::own::may_read()?;
     if RUNNING.swap(true, Ordering::SeqCst) {
@@ -1900,7 +1982,10 @@ fn start(app: &AppHandle, what: &'static str, work: impl FnOnce(&Lib, &Go) -> Re
         RUNNING.store(false, Ordering::SeqCst);
         let out = match out {
             Ok(s) => json!({ "what": what, "sum": quiet(&lib, s) }),
-            Err(e) => json!({ "what": what, "error": e }),
+            Err(e) => {
+                crate::trouble::job(if what.starts_with("cut") { Problem::Cut } else { Problem::Work }, &e);
+                json!({ "what": what, "error": e })
+            }
         };
         if lib.gate_shut() {
             *held(&LAST) = Some(out);
@@ -2007,6 +2092,10 @@ pub fn vault_confirm(app: AppHandle, lib: State<Lib>, recovery: String) -> Res<(
         gate::remember(&lib, None, Some(&key))
     })();
     lib.busy.store(false, Ordering::SeqCst);
+    // Whatever came of the rest.
+    if lib.sealed.load(Ordering::SeqCst) {
+        crate::trouble::moved(&lib);
+    }
     done?;
     *held(&PENDING) = None;
     if let Some(w) = app.get_webview_window("main") {
@@ -2127,7 +2216,11 @@ pub fn vault_off(app: AppHandle, lib: State<Lib>, password: String) -> Res<()> {
         }
         let _done = Done(lib);
         let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
-        turn_off(lib, &|w, a, b| (go.say)(w, [a, b, 0, 0]))?;
+        {
+            // Not decrypted with the rest: nobody could take it out of there again for good.
+            let Some(_log) = crate::trouble::Held::new(lib) else { return Err("Hizou is still busy with your library. Try again in a moment.".into()) };
+            turn_off(lib, &|w, a, b| (go.say)(w, [a, b, 0, 0]))?;
+        }
         // Pictures come from their folders again, which the page has to be loaded for.
         if let Some(w) = window {
             #[cfg(desktop)]
@@ -2462,6 +2555,8 @@ mod tests {
 
         std::fs::create_dir_all(&dcim).unwrap();
         std::fs::write(&files[0], vec![9u8; 50_000]).unwrap(); // the same size, another picture
+        // Later than the first one, also when this runs fast: within a second it would count as the same.
+        std::fs::File::options().write(true).open(&files[0]).unwrap().set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60)).unwrap();
         std::fs::write(&files[1], vec![9u8; 70_000]).unwrap();
         std::fs::remove_file(&files[3]).unwrap(); // deleted in the gallery
         let at = own.join(KEY_FILE);

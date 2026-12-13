@@ -66,6 +66,7 @@ function work(what: string, name: string, then: () => void) {
 /* ---------- deleting ---------- */
 const binned: any[] = ask.has('bin') || ask.has('own') ? [3, 7, 12, 14, 21].map((n, i) => ({ key: `v:${n}`, file: n, item: n, name: `Page ${n}.jpg`, place: '/storage/emulated/0/DCIM', video: i === 2, older: i > 2, here: i === 4, at: Date.now() - i * 4 * DAY, until: Date.now() + (30 - i * 4) * DAY, size: 2e6 + i * 3e5, cover: i !== 1 && i < 3, android: i === 0 })) : [];
 const take = (keys: string[]) => keys.map((k) => binned.splice(binned.findIndex((b) => b.key === k), 1)[0]);
+let cutting = { at: 0, dur: 0, paused: true }, cutTimer = 0, logging = true;
 const commands: Record<string, (a: any) => unknown> = {
   gate_shut: () => shut,
   gate_enter: ({ password }) => { if (password !== 'test') throw "That's not it."; shut = false; },
@@ -106,6 +107,15 @@ const commands: Record<string, (a: any) => unknown> = {
   play: ({ queue: q, at: a }) => { queue = q; at = a; setTimeout(load, 250); },
   player_do: ({ what, value }) => player(what, value),
   player_tracks: () => JSON.stringify([{ id: 1, type: 'video' }, { id: 1, type: 'audio', lang: 'ja', selected: true }, { id: 2, type: 'audio', lang: 'en' }, { id: 1, type: 'sub', lang: 'en', title: 'Full' }]),
+  // Cutting: places every second, in a video without a picture.
+  cut_look: async ({ id }) => { await wait(300); const r = rows[id - 1] as any[]; cutting = { at: 0, dur: (r[14] as number) * 1e6, paused: true }; return { dur: cutting.dur, turns: true, w: 1920, h: 1080, turn: 0, sounds: 1, subs: 0, points: [{ at: 0, start: true, more: true, end: false }], secret: false }; },
+  cut_points: ({ from, to }) => { const l = []; for (let t = Math.ceil(Math.max(0, from - 1e6) / 1e6) * 1e6; t <= to + 1e6; t += 1e6) l.push({ at: t, start: true, more: true, end: true }); return l; },
+  cut_open: () => { clearInterval(cutTimer); cutTimer = setInterval(() => { if (!cutting.paused) cutting.at = Math.min(cutting.dur, cutting.at + 40000); emit('cut-time', { pos: cutting.at / 1e6, paused: cutting.paused, end: cutting.at >= cutting.dur, busy: false }); }, 40) as any; },
+  cut_place: () => null, cut_frame: () => 'Clip at 0.04.jpg', cut_fits: ({ ids }) => ids.map((file: number) => ({ file, from: 0, to: null })),
+  cut_do: ({ what, value }) => { if (what === 'pause') cutting.paused = !!value; if (what === 'seek' || what === 'scrub') cutting.at = value * 1e6; if (what === 'close') clearInterval(cutTimer); },
+  cut_save: ({ wish }) => { work('Saving the video', wish.replace ? 'cut-over' : 'cut', () => {}); },
+  problem_log: () => ({ left: false, on: logging, list: logging ? [{ when: '2026-12-12', version: '1.2.0', place: 'Playing', what: "A video couldn't be opened.", fix: "Check that its drive is connected. If other programs can't play it either, the file is damaged.", code: 21, detail: '', spot: 'trouble.rs 150', times: 2 }] : [], report: 'Hizou 1.2.0, android, times in UTC\n\n2026-12-12  Hizou 1.2.0\nPlaying: A video couldn\'t be opened.\ncode 21, trouble.rs 150, 2 times\n' }),
+  problem_clear: () => true, problem_record: ({ on }) => { logging = on; return true; }, problem_page: () => null, problem_crashed: () => false,
   'plugin:event|listen': ({ event, handler }) => { (ears.get(event) ?? ears.set(event, new Set()).get(event)!).add(handler); return handler; },
   'plugin:event|unlisten': ({ event, eventId }) => { ears.get(event)?.delete(eventId); },
 };

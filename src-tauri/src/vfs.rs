@@ -29,6 +29,13 @@ impl Xts {
         Xts { data: half(&key[..32]), tweak: half(&key[32..]) }
     }
 
+    pub fn encrypt(&self, b: &mut [u8], at: u64) {
+        self.run(b, at, true)
+    }
+    pub fn decrypt(&self, b: &mut [u8], at: u64) {
+        self.run(b, at, false)
+    }
+
     /// `b` is whole blocks, and starts `at` bytes into the file, at a block too.
     fn run(&self, b: &mut [u8], at: u64, encrypt: bool) {
         debug_assert!(b.len() % BLOCK == 0 && at % BLOCK as u64 == 0);

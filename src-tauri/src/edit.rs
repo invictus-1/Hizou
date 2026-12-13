@@ -14,6 +14,7 @@
 //! The page does the editing and sends the finished picture (src/edit). Hizou writes JPEG, PNG and
 //! WebP. Anything else is saved as JPEG under the same name.
 use crate::db::{self, Lib, HAS_COVER, HAS_PREVIEW, HAS_SPRITE, IMAGE, TRIED};
+use crate::problem_list::Problem;
 use crate::{exif, library, secure, vault};
 use rusqlite::{params, Connection};
 use serde::Serialize;
@@ -36,7 +37,7 @@ const MOST: usize = 400 << 20;
 pub const OLDER: &str = "older";
 const BUSY: &str = "Hizou is busy with the vault. Try again when it's done.";
 
-fn ext_of(name: &str) -> String {
+pub fn ext_of(name: &str) -> String {
     name.rsplit_once('.').map(|x| x.1.to_ascii_lowercase()).unwrap_or_default()
 }
 
@@ -44,22 +45,22 @@ fn jpeg(ext: &str) -> bool {
     matches!(ext, "jpg" | "jpeg" | "jfif" | "jpe")
 }
 
-/// One picture, as the library knows it.
-struct Pic {
-    id: i64,
-    item: i64,
-    folder: i64,
-    dir: PathBuf,
-    name: String,
-    root: String,
-    blob: Option<String>,
-    guard: i64,
-    private: bool,
-    kind: i64,
-    from_pc: bool,
+/// One picture or video, as the library knows it.
+pub struct Pic {
+    pub id: i64,
+    pub item: i64,
+    pub folder: i64,
+    pub dir: PathBuf,
+    pub name: String,
+    pub root: String,
+    pub blob: Option<String>,
+    pub guard: i64,
+    pub private: bool,
+    pub kind: i64,
+    pub from_pc: bool,
 }
 
-fn pic(lib: &Lib, id: i64) -> Res<Pic> {
+pub fn pic(lib: &Lib, id: i64) -> Res<Pic> {
     let sql = format!(
         "select f.item_id,f.folder_id,d.path,f.name,r.path,f.blob,r.guard,r.private,i.kind,{} from files f join items i on i.id=f.item_id join folders d on d.id=f.folder_id join roots r on r.id=d.root_id where f.id=?1 and f.missing=0",
         db::pc_root("r")
@@ -88,6 +89,11 @@ fn may(lib: &Lib, p: &Pic) -> Res<()> {
     if p.kind != IMAGE {
         return Err("Only pictures can be edited.".into());
     }
+    may_touch(lib, p)
+}
+
+/// The same for anything that changes a file or puts one beside it.
+pub fn may_touch(lib: &Lib, p: &Pic) -> Res<()> {
     if p.private && !lib.unlocked.load(Ordering::Relaxed) {
         return Err("Unlock your private folders first.".into());
     }
@@ -184,7 +190,7 @@ fn in_place(lib: &Lib, p: &Pic, path: &Path, bytes: &[u8], name: &str) -> Res<i6
     // Through a link, the real file is changed and the link stays.
     let real = if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink()) { std::fs::canonicalize(path).map_err(err)? } else { path.to_path_buf() };
     // Its encrypted copy is the older version, if it's exactly this picture. Otherwise a copy of it is kept.
-    let copied = p.blob.is_some() && secure::same_as(lib, p.id, &real);
+    let copied = p.blob.is_some() && secure::holds(lib, p.id, &real);
     if !copied {
         keep(lib, p.id, &real)?;
     }
@@ -264,12 +270,12 @@ fn in_vault(lib: &Lib, p: &Pic, bytes: &[u8], name: &str) -> Res<i64> {
 
 /// Its details, cover and automatic tags are made again. Its own tags, favorite and history stay. When
 /// other files share its entry, the edited one becomes a picture of its own: tags and favorite go with
-/// it, while plays and the rest stay with the copies that didn't change.
-fn made_again(tx: &Connection, p: &Pic) -> Res<()> {
+/// it, while plays and the rest stay with the copies that didn't change. Gives the entry it has now.
+pub fn made_again(tx: &Connection, p: &Pic) -> Res<i64> {
     tx.execute("update files set oshash=null,md5=null,phash=null,dur=null,w=null,h=null where id=?1", [p.id]).map_err(err)?;
     let shared: bool = tx.query_row("select exists(select 1 from files where item_id=?1 and id<>?2)", [p.item, p.id], |r| r.get(0)).map_err(err)?;
     let item = if shared { own_entry(tx, p.id, p.item)? } else { p.item };
-    fresh_look(tx, item)
+    fresh_look(tx, item).map(|_| item)
 }
 
 /// The file gets an entry of its own, with the same tags. Its copies stay as they were.
@@ -305,11 +311,11 @@ fn fresh_look(tx: &Connection, item: i64) -> Res<()> {
     Ok(())
 }
 
-fn ms(t: std::io::Result<std::time::SystemTime>) -> i64 {
+pub fn ms(t: std::io::Result<std::time::SystemTime>) -> i64 {
     t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64)
 }
 
-fn created(m: &std::fs::Metadata) -> Option<i64> {
+pub fn created(m: &std::fs::Metadata) -> Option<i64> {
     m.created().ok().map(|t| ms(Ok(t)))
 }
 
@@ -430,10 +436,11 @@ pub fn bring_back(lib: &Lib, id: i64, key: &str) -> Res<i64> {
 /// when Hizou was stopped is cleared away. (An encrypted library does this once it's open: secure.rs.)
 pub fn tidy_up(lib: &Lib) {
     forget_old(lib);
-    if let Some(dir) = lib.meta("editing") {
+    for dir in lib.meta("editing").into_iter().chain(crate::clip::unfinished_in(lib)) {
         secure::sweep(Path::new(&dir));
-        let _ = lib.set_meta("editing", None);
     }
+    let _ = lib.set_meta("editing", None);
+    let _ = lib.set_meta(crate::clip::CUTTING, None);
 }
 
 /// Deletes older versions that waited 30 days. (Those in the vault's bin go with it: secure.rs.)
@@ -450,6 +457,13 @@ pub fn forget_old(lib: &Lib) {
             // kept again under the right one, and goes only when that was read back.)
             let name = n.strip_suffix(&format!(".{}", db::PICTURE)).unwrap_or(&n);
             let part: Vec<&str> = name.split('.').collect();
+            // An ordinary one only needs the new name. (A video is far too big to read it all. With Maximum
+            // security on, secure::tidy puts those in the vault, and pictures are sealed here.)
+            let video = crate::scan::kind_of(name) == Some(db::VIDEO);
+            if let (&[id, _, ext], true) = (&part[..], name == n && (video || lib.keys().is_none())) {
+                let _ = (now..now + 1000).map(|at| lib.media(&format!("{OLDER}/{id}.{at}.{ext}"))).find(|to| !to.exists()).map(|to| vault::move_new(&e.path(), &to));
+                continue;
+            }
             if let (&[id, _, ext], Some(b)) = (&part[..], lib.picture(&format!("{OLDER}/{name}"))) {
                 if id.parse().is_ok_and(|id| keep_this(lib, id, ext, &b).is_ok()) {
                     let _ = std::fs::remove_file(e.path());
@@ -475,7 +489,7 @@ pub async fn edit_save(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) 
     let ext = head("ext").ok_or("What kind of picture?")?;
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("The picture didn't arrive.".into()) };
     let bytes = bytes.clone();
-    tauri::async_runtime::spawn_blocking(move || save(&app.state::<Lib>(), id, bytes, &ext)).await.map_err(err)?
+    tauri::async_runtime::spawn_blocking(move || save(&app.state::<Lib>(), id, bytes, &ext).inspect_err(|e| crate::trouble::job(Problem::Edit, e))).await.map_err(err)?
 }
 
 #[cfg_attr(not(mobile), allow(dead_code))]
@@ -485,7 +499,7 @@ pub fn edit_save_text(lib: State<Lib>, id: i64, ext: String, data: String) -> Re
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|_| "The picture didn't arrive whole.".to_string())?;
     drop(data);
-    save(&lib, id, bytes, &ext)
+    save(&lib, id, bytes, &ext).inspect_err(|e| crate::trouble::job(Problem::Edit, e))
 }
 
 #[tauri::command(async)]

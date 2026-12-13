@@ -45,6 +45,29 @@ pub fn open(path: &Path) -> Option<Eye> {
     look(path, "")
 }
 
+/// One that only Hizou has: the engine reads it from the vault (secure.rs, stream).
+pub fn open_sealed(file: i64) -> Option<Eye> {
+    look_at(&sealed(file), "", SIDE)
+}
+
+fn sealed(file: i64) -> String {
+    format!("{}://{file}", crate::secure::PROTOCOL)
+}
+
+/// The picture at a moment, exactly and as big as it is. From the vault if there's no path.
+pub fn still(file: i64, path: Option<&Path>, at: f64) -> Option<RgbImage> {
+    let eye = match path {
+        Some(p) if genuine(p) => look_at(&p.to_string_lossy(), "", u32::MAX)?,
+        Some(_) => return None,
+        None => look_at(&sealed(file), "", u32::MAX)?,
+    };
+    eye.m.command(&["seek", &format!("{at:.6}"), "absolute+exact"]).ok()?;
+    if !eye.ready() {
+        return None;
+    }
+    eye.shot().map(|i| i.to_rgb8())
+}
+
 /// For comparing videos. When one doesn't say how its colors are meant, the engine goes by its size,
 /// and then a smaller copy looks different from its original. This way they're all read the same.
 pub fn open_to_compare(path: &Path) -> Option<Eye> {
@@ -55,14 +78,21 @@ fn look(path: &Path, also: &str) -> Option<Eye> {
     if !genuine(path) {
         return None;
     }
+    look_at(&path.to_string_lossy(), also, SIDE)
+}
+
+/// `side`: how long the short side of its frames is at most.
+fn look_at(what: &str, also: &str, side: u32) -> Option<Eye> {
     let m = crate::thumbs::start_engine(ENGINE.get()?)?;
     // Only files that hold the video themselves, the same as with ffmpeg.
     m.set_prop("demuxer", "lavf");
     m.set_prop("demuxer-lavf-o", &format!("protocol_whitelist=file,format_whitelist=%{}%{VIDEOS}", VIDEOS.len()));
     m.set_prop("vd-lavc-skiploopfilter", "default");
     // Before the file: changing it later would look like a frame has arrived.
-    m.set_prop("vf", &format!("lavfi=[scale='if(gt(iw,ih),-2,min({SIDE},iw))':'if(gt(iw,ih),min({SIDE},ih),-2)']{also}"));
-    m.command(&["loadfile", &path.to_string_lossy(), "replace"]).ok()?;
+    if side == SIDE {
+        m.set_prop("vf", &format!("lavfi=[scale='if(gt(iw,ih),-2,min({SIDE},iw))':'if(gt(iw,ih),min({SIDE},ih),-2)']{also}"));
+    }
+    m.command(&["loadfile", what, "replace"]).ok()?;
     let loaded = wait(&m, |ev| match ev {
         Ev::FileLoaded => Some(true),
         Ev::EndFile | Ev::Shutdown => Some(false),
@@ -132,9 +162,14 @@ impl Eye {
         if !self.ready() {
             return None;
         }
+        let img = self.shot()?;
+        let (w, h) = (img.width(), img.height());
+        Some(if w > wide { img.resize(wide, wide.saturating_mul(h / w + 2), FilterType::Triangle) } else { img })
+    }
+
+    fn shot(&self) -> Option<DynamicImage> {
         let f = self.m.screenshot_bgra()?;
         let rgb = f.data.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
-        let img = DynamicImage::ImageRgb8(RgbImage::from_raw(f.w, f.h, rgb)?);
-        Some(if f.w > wide { img.resize(wide, wide.saturating_mul(f.h / f.w + 2), FilterType::Triangle) } else { img })
+        Some(DynamicImage::ImageRgb8(RgbImage::from_raw(f.w, f.h, rgb)?))
     }
 }

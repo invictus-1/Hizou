@@ -207,7 +207,7 @@ impl Lib {
         std::fs::copy(newest, file).map_err(|e| e.to_string())?;
         self.enter(keys, false)?;
         // What it says was deleted may have been brought back since then.
-        self.db().execute("update vault_trash set at=?1 where at>0", [now()]).map(|_| ()).map_err(err)
+        crate::secure::begin_anew(&self.db())
     }
 
     /// Do these keys open the encrypted library that's here?

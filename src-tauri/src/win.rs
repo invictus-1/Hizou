@@ -55,8 +55,25 @@ pub fn fit_stage(parent: isize, stage: isize, show: bool) {
     unsafe {
         let mut r: RECT = std::mem::zeroed();
         GetClientRect(parent as HWND, &mut r);
+        EnableWindow(stage as HWND, 1); // place_stage turns it off
         let flags = if show { SWP_SHOWWINDOW } else { SWP_NOACTIVATE };
         SetWindowPos(stage as HWND, HWND_TOP, 0, 0, r.right, r.bottom, flags);
+    }
+}
+
+/// Puts the stage in a part of the main window, while the rest of it stays in use. Clicks on it do nothing.
+/// Without a size it's hidden. Call on the main thread.
+pub fn place_stage(parent: isize, stage: isize, [x, y, w, h]: [f64; 4]) {
+    unsafe {
+        let mut r: RECT = std::mem::zeroed();
+        GetClientRect(parent as HWND, &mut r);
+        let (wide, high) = (f64::from(r.right), f64::from(r.bottom));
+        let px = |part: f64, of: f64| (part.clamp(0.0, 1.0) * of).round() as i32;
+        if px(w, wide) < 2 || px(h, high) < 2 {
+            return hide_stage(stage);
+        }
+        EnableWindow(stage as HWND, 0);
+        SetWindowPos(stage as HWND, HWND_TOP, px(x, wide), px(y, high), px(w, wide), px(h, high), SWP_SHOWWINDOW | SWP_NOACTIVATE);
     }
 }
 
@@ -91,6 +108,10 @@ fn paint_title_bar(window: HWND) {
 /// without saying so. This puts it right again. Call on the main thread.
 pub fn keep_title_bar(window: isize) {
     unsafe extern "system" fn after(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+        // Windows is signing out or shutting down, and ends Hizou without its usual way out.
+        if msg == WM_ENDSESSION && w != 0 {
+            crate::problems::finish();
+        }
         let done = DefSubclassProc(h, msg, w, l);
         if msg == WM_SETTINGCHANGE {
             paint_title_bar(h);

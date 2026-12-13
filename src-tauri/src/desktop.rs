@@ -1,7 +1,9 @@
 //! Hizou on the PC: the window, the commands and starting up.
 
-use crate::{ai, db, dupes, edit, files, folderhost, gate, import, library, media, player, scan, secure, tagger, tags, trash, update, vault, win, winstate};
+use crate::{ai, clip, db, dupes, edit, files, folderhost, gate, import, library, media, player, scan, secure, tagger, tags, trash, trouble, update, vault, win, winstate};
 use crate::db::Lib;
+use crate::problem_list::Problem;
+use crate::problems::{self, note, Detail};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -45,6 +47,7 @@ fn import_stash(app: AppHandle, dir: String) -> Result<import::Report, String> {
         secure::tidy(lib, &|w, a, b| p(w, a as usize, b as usize), &|| false)?;
         done
     })
+    .inspect_err(|e| trouble::job(Problem::Stash, e))
 }
 
 /// Making covers steps aside and anything else finishes first, so folders can be added one after
@@ -60,13 +63,13 @@ fn my_turn(app: &AppHandle) {
 #[tauri::command(async)]
 fn find_duplicates(app: AppHandle) -> Result<usize, String> {
     my_turn(&app);
-    job(&app, dupes::find)
+    job(&app, dupes::find).inspect_err(|e| trouble::job(Problem::Work, e))
 }
 
 #[tauri::command(async)]
 fn scan(app: AppHandle) -> Result<scan::Summary, String> {
     my_turn(&app);
-    let mut found = job(&app, scan::run);
+    let mut found = job(&app, scan::run).inspect_err(|e| trouble::job(Problem::Look, e));
     tagger::start(&app);
     if let Ok(s) = &mut found {
         s.remap = folderhost::missed(&app.state::<Lib>(), &s.offline);
@@ -89,7 +92,8 @@ fn remap(window: WebviewWindow) {
 
 #[tauri::command]
 fn play(app: AppHandle, queue: Vec<i64>, at: usize, from: Option<f64>, place: Option<player::Place>) -> Result<(), String> {
-    player::start(&app)?.open(&app, queue, at, from, place.unwrap_or(player::Place::Front))
+    let player = player::start(&app).inspect_err(|_| note(Problem::Player, Detail::None))?;
+    player.open(&app, queue, at, from, place.unwrap_or(player::Place::Front))
 }
 
 /// The videos open in tabs.
@@ -222,7 +226,9 @@ fn data_dir() -> PathBuf {
 /// Opens the encrypted library with the keys the password gave, and does what otherwise happens when
 /// Hizou starts. A damaged or missing one can be put back.
 pub fn open_vault(app: &AppHandle, lib: &Lib, keys: std::sync::Arc<vault::Keys>) -> Result<(), String> {
+    let mut damaged = false;
     if let Err(e) = lib.enter(keys.clone(), false) {
+        damaged = true;
         if e != db::GONE && !db::damaged(&e) {
             return Err(e);
         }
@@ -239,11 +245,15 @@ pub fn open_vault(app: &AppHandle, lib: &Lib, keys: std::sync::Arc<vault::Keys>)
         }
         if backup.is_some() { lib.enter_restored(keys)? } else { lib.enter(keys, true)? }
     }
+    trouble::unlocked(lib);
+    if damaged {
+        trouble::library(Problem::LibraryDamaged);
+    }
     if let Some(p) = player::get(app) {
         p.settings(lib);
     }
     let (dir, keys) = (lib.dir.clone(), lib.keys());
-    std::thread::spawn(move || Lib::daily_backup(&dir, keys));
+    std::thread::spawn(move || Lib::daily_backup(&dir, keys).inspect_err(|_| trouble::library(Problem::Backup)));
     secure::wake(app);
     Ok(())
 }
@@ -252,14 +262,18 @@ pub fn open_vault(app: &AppHandle, lib: &Lib, keys: std::sync::Arc<vault::Keys>)
 /// the newest backup.
 fn open_library(dir: &Path) -> Lib {
     let sorry = |e: String| -> ! {
+        trouble::library(Problem::LibraryOpen);
+        problems::finish();
         win::message(&format!("Hizou can't open its library, so it has to close.\n\n{e}\n\nThe library is in {}", dir.display()), false);
         std::process::exit(1)
     };
     match Lib::open(dir) {
         Ok(lib) => lib,
         Err(e) if db::damaged(&e) => {
+            trouble::library(Problem::LibraryDamaged);
             let Some(day) = db::newest_backup(dir, false).and_then(|p| Some(p.file_stem()?.to_string_lossy().replace("library-", ""))) else { sorry(e) };
             if !win::message(&format!("Hizou's library is damaged and can't be opened.\n\nPut back the backup from {day}? Plays, tags and other changes since then will be missing. Your videos and images aren't touched, and the damaged library is kept."), true) {
+                problems::finish();
                 std::process::exit(1)
             }
             Lib::restore(dir).unwrap_or_else(|e| sorry(e))
@@ -308,13 +322,16 @@ pub fn run() {
         })
         .plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("navigation-guard").on_navigation(|_, url| folderhost::allowed_navigation(url)).build())
         .setup(|app| {
+            // First, so whatever fails from here on is noted.
+            trouble::early(&data_dir());
             let new = !data_dir().join("library.db").exists();
             app.manage(open_library(&data_dir()));
+            trouble::as_chosen(&app.state::<Lib>());
             secure::serve_from(app.handle());
             player::find_engine(app.handle());
             if !app.state::<Lib>().waiting() {
                 edit::tidy_up(&app.state::<Lib>());
-                std::thread::spawn(|| Lib::daily_backup(&data_dir(), None));
+                std::thread::spawn(|| Lib::daily_backup(&data_dir(), None).inspect_err(|_| trouble::library(Problem::Backup)));
             }
             let config = app.config().app.windows.iter().find(|w| w.label == "main").cloned().expect("main window config");
             let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
@@ -395,6 +412,19 @@ pub fn run() {
             edit::edit_older,
             edit::edit_older_picture,
             edit::edit_bring_back,
+            trouble::problem_log,
+            trouble::problem_clear,
+            trouble::problem_record,
+            trouble::problem_page,
+            trouble::problem_crashed,
+            clip::cut_look,
+            clip::cut_points,
+            clip::cut_fits,
+            clip::cut_open,
+            clip::cut_place,
+            clip::cut_do,
+            clip::cut_frame,
+            clip::cut_save,
             secure::vault_remove_originals,
             secure::vault_put_back,
             secure::vault_check,
@@ -463,8 +493,13 @@ pub fn run() {
             library::open_doga,
             library::guess_stash
         ]))
-        .run(tauri::generate_context!())
-        .expect("error while running Hizou");
+        .build(tauri::generate_context!())
+        .expect("error while running Hizou")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                problems::finish();
+            }
+        });
 }
 
 #[cfg(test)]

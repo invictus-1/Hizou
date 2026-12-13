@@ -106,6 +106,9 @@ pub fn start(app: &AppHandle) {
         let mut tagged = 0;
         let result = download(&app).and_then(|_| run(&app, &mut tagged));
         RUNNING.store(false, Ordering::SeqCst);
+        if result.is_err() {
+            crate::problems::note(crate::problem_list::Problem::Tagger, crate::problems::Detail::None);
+        }
         show(&app, "", 0, 0, result.err());
         if tagged > 0 {
             let _ = app.emit("tags", ());

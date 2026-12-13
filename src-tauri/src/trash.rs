@@ -62,6 +62,8 @@ pub struct Done {
     pub why: Option<String>,
     /// Files that are only in Hizou now, though their folder keeps originals too.
     pub only: usize,
+    /// Earlier videos that came back encrypted into a folder of ordinary files. No original waits anywhere.
+    pub sealed: usize,
 }
 
 impl Done {
@@ -130,14 +132,14 @@ fn sealed(lib: &Lib, blob: &str) -> Res<vault::Sealed> {
     vault::Sealed::open(&*lib.keys().ok_or("The vault is shut.")?, &at)
 }
 
-/// Pictures as they were before they were edited.
+/// Pictures and videos as they were before they were edited. (With Maximum security, videos are in the vault.)
 fn kept_ones(lib: &Lib, only: Option<&str>) -> Vec<Entry> {
     let mut out = Vec::new();
     for (name, at, ext) in edit::kept(lib).into_iter().filter(|k| only.is_none_or(|o| o == k.0)) {
         let Some(a) = name.split('.').next().and_then(|i| i.parse().ok()).and_then(|id| about(lib, id)) else { continue };
         let size = kept_files(lib, &name).iter().filter_map(|p| p.metadata().ok()).map(|m| m.len() as i64).max().unwrap_or(0);
         let stem = a.name.rsplit_once('.').map_or(a.name.as_str(), |x| x.0);
-        out.push(Entry { key: format!("k:{name}"), file: a.file, item: a.item, name: format!("{stem}.{ext}"), place: a.place, older: true, here: !a.missing, at, until: at + KEPT, size, ..Default::default() });
+        out.push(Entry { key: format!("k:{name}"), file: a.file, item: a.item, name: format!("{stem}.{ext}"), place: a.place, older: true, here: !a.missing, at, until: at + KEPT, size, video: crate::scan::kind_of(&name) == Some(VIDEO), ..Default::default() });
     }
     out
 }
@@ -357,7 +359,9 @@ pub fn picture(lib: &Lib, key: &str, longest: u32) -> Res<Vec<u8>> {
         }
         s.all().map_err(|e| e.to_string())?
     } else if let Some(name) = key.strip_prefix("k:") {
-        kept_ones(lib, Some(name)).pop().ok_or_else(gone)?;
+        if kept_ones(lib, Some(name)).pop().ok_or_else(gone)?.video {
+            return Err("Hizou shows videos again once they're restored.".into());
+        }
         lib.picture(&format!("{}/{name}", edit::OLDER)).ok_or_else(gone)?
     } else {
         let e = phone_ones(lib, Some(key), library::open(lib))?.pop().ok_or_else(gone)?;
@@ -477,8 +481,10 @@ fn out_of_vault(lib: &Lib, blobs: &HashSet<String>, all: &[Entry], sum: &mut Don
             continue;
         }
         sum.done += 1;
-        let copy = "select exists(select 1 from files f join folders d on d.id=f.folder_id join roots r on r.id=d.root_id where f.blob=?1 and f.original=0 and r.guard=1)";
-        sum.only += lib.db().query_row(copy, [b], |r| r.get::<_, bool>(0)).map_err(err)? as usize;
+        let older = all.iter().any(|e| e.older && e.key.strip_prefix("v:") == Some(b.as_str()));
+        let copy = "select exists(select 1 from files f join folders d on d.id=f.folder_id join roots r on r.id=d.root_id where f.blob=?1 and f.original=0 and (r.guard=1 or (?2 and r.guard=0)))";
+        let alone = lib.db().query_row(copy, params![b, older], |r| r.get::<_, bool>(0)).map_err(err)? as usize;
+        *(if older { &mut sum.sealed } else { &mut sum.only }) += alone;
     }
     Ok(())
 }
@@ -524,6 +530,9 @@ fn swap(lib: &Lib, e: &Entry) -> Res<()> {
 /// The file that this is an earlier version of is gone, so it comes back as a file of its own.
 fn write_back(lib: &Lib, e: &Entry) -> Res<()> {
     let name = e.key.strip_prefix("k:").ok_or_else(gone)?;
+    if e.video {
+        return write_video_back(lib, e, name);
+    }
     let bytes = lib.picture(&format!("{}/{name}", edit::OLDER)).ok_or_else(gone)?;
     let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(root) = shut_folder(lib, &e.place) {
@@ -531,17 +540,7 @@ fn write_back(lib: &Lib, e: &Entry) -> Res<()> {
         kept_files(lib, name).iter().for_each(|p| drop(std::fs::remove_file(p)));
         return Ok(());
     }
-    let dir = Path::new(&e.place);
-    if !dir.is_dir() {
-        return Err(format!("The folder {} isn't there.", e.place));
-    }
-    let mut to = dir.join(&e.name);
-    let taken = |db: &rusqlite::Connection| db.query_row("select exists(select 1 from files f join folders d on d.id=f.folder_id where d.path=?1 and f.name=?2 and f.missing=0)", [&e.place, &e.name], |r| r.get::<_, bool>(0)).map_err(err);
-    if std::fs::symlink_metadata(&to).is_ok() || taken(&lib.db())? {
-        let db = lib.db();
-        let folder: i64 = db.query_row("select id from folders where path=?1", [&e.place], |r| r.get(0)).map_err(err)?;
-        to = dir.join(crate::scan::another_name(&db, folder, &e.place, &e.name)?);
-    }
+    let to = room_for(lib, e)?;
     let tmp = vault::unfinished(&to)?;
     lib.set_meta("editing", Some(&e.place))?;
     let made = (|| {
@@ -562,6 +561,53 @@ fn write_back(lib: &Lib, e: &Entry) -> Res<()> {
         return Err(format!("{} didn't come back whole, so the one in the bin stays.", e.name));
     }
     kept_files(lib, name).iter().for_each(|p| drop(std::fs::remove_file(p)));
+    #[cfg(mobile)]
+    crate::phone::own::written(Some(&to), true);
+    Ok(())
+}
+
+/// Where it goes: under its own name, or another one if that's taken.
+fn room_for(lib: &Lib, e: &Entry) -> Res<PathBuf> {
+    let dir = Path::new(&e.place);
+    if !dir.is_dir() {
+        return Err(format!("The folder {} isn't there.", e.place));
+    }
+    let to = dir.join(&e.name);
+    let db = lib.db();
+    let taken: bool = db.query_row("select exists(select 1 from files f join folders d on d.id=f.folder_id where d.path=?1 and f.name=?2 and f.missing=0)", [&e.place, &e.name], |r| r.get(0)).map_err(err)?;
+    if std::fs::symlink_metadata(&to).is_err() && !taken {
+        return Ok(to);
+    }
+    let folder: i64 = db.query_row("select id from folders where path=?1", [&e.place], |r| r.get(0)).map_err(err)?;
+    Ok(dir.join(crate::scan::another_name(&db, folder, &e.place, &e.name)?))
+}
+
+/// A video as it was before it was cut comes back beside the newer one, as a file of its own. They can be
+/// far too big to read whole, so it's moved, or copied and compared.
+fn write_video_back(lib: &Lib, e: &Entry, name: &str) -> Res<()> {
+    let from = lib.media(&format!("{}/{name}", edit::OLDER));
+    if !from.is_file() {
+        return Err(gone());
+    }
+    let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(root) = shut_folder(lib, &e.place) {
+        secure::seal_from(lib, &from, &Path::new(&e.place).join(&e.name), &root)?;
+        return std::fs::remove_file(&from).map_err(|e| e.to_string());
+    }
+    let to = room_for(lib, e)?;
+    if vault::move_new(&from, &to).is_err() {
+        // Another drive.
+        let size = from.metadata().map_err(|e| e.to_string())?.len();
+        if secure::free(Path::new(&e.place)).is_some_and(|n| n < size + (64 << 20)) {
+            return Err(format!("There isn't enough room for {}, so it stays in the bin.", e.name));
+        }
+        let tmp = vault::unfinished(&to)?;
+        let _writing = crate::clip::Writing::to(lib, Path::new(&e.place))?;
+        let made = crate::clip::copy_proven(&from, &tmp, &mut |_| true).and_then(|_| vault::move_new(&tmp, &to).map_err(|why| format!("Couldn't write {}: {why}", to.display())));
+        let _ = std::fs::remove_file(&tmp);
+        made?;
+        let _ = std::fs::remove_file(&from);
+    }
     #[cfg(mobile)]
     crate::phone::own::written(Some(&to), true);
     Ok(())

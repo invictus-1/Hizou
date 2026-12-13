@@ -12,6 +12,8 @@
 //! Hizou uses the internet for.
 
 use crate::db::{now, Lib};
+use crate::problem_list::Problem;
+use crate::problems::{note, Detail};
 use serde::Serialize;
 use std::fs;
 use std::io::Read;
@@ -98,9 +100,9 @@ fn version_in(url: &str) -> Option<String> {
 }
 
 fn get(url: &str) -> Result<Vec<u8>, String> {
-    let resp = agent().get(url).call().map_err(|_| "Couldn't download the update. Hizou will try again later.".to_string())?;
+    let resp = agent().get(url).call().inspect_err(|_| note(Problem::UpdateDownload, Detail::None)).map_err(|_| "Couldn't download the update. Hizou will try again later.".to_string())?;
     let mut out = Vec::new();
-    resp.into_reader().take(LARGEST).read_to_end(&mut out).map_err(|_| "The update download was cut off. Hizou will try again later.".to_string())?;
+    resp.into_reader().take(LARGEST).read_to_end(&mut out).inspect_err(|_| note(Problem::UpdateDownload, Detail::None)).map_err(|_| "The update download was cut off. Hizou will try again later.".to_string())?;
     Ok(out)
 }
 
@@ -112,17 +114,27 @@ fn check(app: &AppHandle) -> Result<(), String> {
     // only answers 60 times an hour for everything on one internet connection.
     let latest = match builder().redirects(0).build().head(&format!("https://github.com/{REPO}/releases/latest")).call() {
         Ok(r) if (300..400).contains(&r.status()) => version_in(r.header("Location").unwrap_or("")),
-        Ok(_) => return Err("GitHub sent something unexpected. Try again later.".into()),
+        Ok(r) => {
+            note(Problem::UpdateCheck, Detail::Http(r.status()));
+            return Err("GitHub sent something unexpected. Try again later.".into());
+        }
         Err(ureq::Error::Status(403 | 429, _)) => return Err("GitHub is limiting update checks right now. Try again in a while.".into()),
-        Err(ureq::Error::Status(code, _)) => return Err(format!("GitHub answered with an error ({code}). Try again later.")),
+        Err(ureq::Error::Status(code, _)) => {
+            note(Problem::UpdateCheck, Detail::Http(code));
+            return Err(format!("GitHub answered with an error ({code}). Try again later."));
+        }
+        // (Being offline is nothing to note.)
         Err(_) => return Err("Couldn't reach GitHub. Check your internet connection.".into()),
     };
     if let Some(v) = latest.filter(|v| newer(v, &current()) && ready(&lib).as_deref() != Some(v)) {
         let url = format!("https://github.com/{REPO}/releases/download/v{v}/Hizou-Setup-{v}.exe");
         let sig = String::from_utf8(get(&format!("{url}.sig"))?).map_err(|e| e.to_string())?;
         let data = get(&url)?;
-        verify(&data, &sig, &format!("Hizou-Setup-{v}.exe"))?;
-        let save = |e: std::io::Error| format!("Couldn't save the update: {e}");
+        verify(&data, &sig, &format!("Hizou-Setup-{v}.exe")).inspect_err(|_| note(Problem::UpdateUnsafe, Detail::None))?;
+        let save = |e: std::io::Error| {
+            note(Problem::UpdateSave, &e);
+            format!("Couldn't save the update: {e}")
+        };
         let setup = setup_file(&lib, &v);
         let dir = lib.dir.join("update");
         if dir.is_dir() {
@@ -197,7 +209,7 @@ pub fn install_update(app: AppHandle) -> Result<(), String> {
     let setup = setup_file(&lib, &v);
     // Checked again just before it runs, in case the file changed since the download.
     verify(&fs::read(&setup).map_err(|_| gone())?, &fs::read_to_string(sig_file(&setup)).map_err(|_| gone())?, &format!("Hizou-Setup-{v}.exe"))?;
-    std::process::Command::new(&setup).arg("--update").spawn().map_err(|e| format!("Couldn't start the update: {e}"))?;
+    std::process::Command::new(&setup).arg("--update").spawn().inspect_err(|e| note(Problem::UpdateStart, e)).map_err(|e| format!("Couldn't start the update: {e}"))?;
     // Closing the window the normal way saves everything first.
     app.get_webview_window("main").ok_or("no window")?.close().map_err(|e| e.to_string())
 }

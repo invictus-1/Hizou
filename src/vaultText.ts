@@ -2,7 +2,7 @@
 import { bytes, many } from './model';
 
 export type VaultJob = { what: string; done: number; total: number; bytes: number; all: number } | null;
-type Sum = { done: number; bytes: number; failed: number; why: string[]; repaired: number; renewed: number; stopped: boolean; full: boolean; others: number };
+type Sum = { done: number; bytes: number; failed: number; why: string[]; repaired: number; renewed: number; stopped: boolean; full: boolean; others: number; /** The new video, when one was cut. */ made?: number | null };
 export type VaultDone = { what: string; sum?: Sum; error?: string };
 export type VaultRoot = { id: number; path: string; guard: number; files: number; bytes: number; sealed: number; sealedBytes: number; originals: number };
 export type VaultStatus = {
@@ -17,6 +17,7 @@ export const vaultPart = (j: NonNullable<VaultJob>) => (j.all > 0 ? j.bytes / j.
 export function vaultNews({ what, sum, error }: VaultDone): string | null {
   if (error) return error;
   if (!sum) return null;
+  if (what === 'cut' || what === 'cut-over') return sum.stopped ? 'Stopped. Nothing was saved, and nothing changed.' : what === 'cut' ? 'The new video is saved.' : 'Saved. The video as it was is in the Bin for 30 days.';
   const n = `${many(sum.done, 'file')} (${bytes(sum.bytes)})`;
   const said = {
     encrypt: sum.done ? `Encrypted ${n}. Every one was read back and checked.` : sum.failed ? '' : 'Everything is encrypted already.',

@@ -62,6 +62,8 @@ fn copy_library(from: &Path, tmp: &Path, file: &KeyFile, keys: &Arc<Keys>) -> Re
 
 /// On the PC there can be several vault folders. The backup puts them together, so here it's one.
 fn point_at(db: &mut Connection, from: &Path) -> Res<()> {
+    // What's taken out of it doesn't stay in its free pages either.
+    db.execute_batch("pragma secure_delete=on; pragma auto.secure_delete=on;").map_err(err)?;
     let tx = db.transaction().map_err(err)?;
     tx.execute("delete from vaults", []).map_err(err)?;
     tx.execute("insert into vaults(id,path) values(?1,?2)", params![FROM_PC, from.to_string_lossy()]).map_err(err)?;
@@ -69,7 +71,8 @@ fn point_at(db: &mut Connection, from: &Path) -> Res<()> {
         tx.execute(&format!("update or ignore {t} set blob='{FROM_PC}/'||substr(blob,instr(blob,'/')+1) where blob is not null"), []).map_err(err)?;
     }
     // These are about the PC.
-    tx.execute("delete from meta where key in ('vault_dir','vault_run','vault_backup','vault_backup_at','vault_newer','vault_checked','stash_dir','tagger','clock','clock_high','clock_reset')", []).map_err(err)?;
+    tx.execute("drop table if exists auto.problems", []).map_err(err)?;
+    tx.execute("delete from meta where key in ('problems','vault_dir','vault_run','vault_backup','vault_backup_at','vault_newer','vault_checked','stash_dir','tagger','clock','clock_high','clock_reset')", []).map_err(err)?;
     tx.execute("insert or replace into meta values('phone_from',?1)", [from.to_string_lossy()]).map_err(err)?;
     tx.commit().map_err(err)
 }

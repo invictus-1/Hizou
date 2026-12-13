@@ -17,6 +17,8 @@ path = "src/bin/rescue.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+# cut/cut.c
+cc = "1"
 
 [dependencies]
 tauri = { version = "2", features = [] }

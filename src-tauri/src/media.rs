@@ -145,7 +145,7 @@ fn turn_covers(lib: &Lib, progress: Progress) -> Result<(), String> {
             if n % 500 == 0 {
                 progress("Checking which way up photos are", n, all.len());
             }
-            !stopping() && std::panic::catch_unwind(|| reader(path).is_ok_and(|r| r.1 != Orientation::NoTransforms)).unwrap_or(false)
+            !stopping() && std::panic::catch_unwind(|| crate::problems::quietly(|| reader(path).is_ok_and(|r| r.1 != Orientation::NoTransforms))).unwrap_or(false)
         })
         .map(|x| x.0)
         .collect());
@@ -300,7 +300,8 @@ impl Job {
 fn make_by_eye(lib: &Lib, j: &mut Job) -> Option<i64> {
     let before = (j.media, j.dur);
     let mut has = j.media;
-    if let Some(eye) = crate::eye::open(&j.path) {
+    let eye = if j.sealed { crate::eye::open_sealed(j.file) } else { crate::eye::open(&j.path) };
+    if let Some(eye) = eye {
         if let Some(d) = eye.details().filter(|_| j.dur.is_none()) {
             let saved = lib.db().execute(
                 "update files set w=?2,h=?3,dur=?4,fps=?5,bitrate=?6,format=?7,vcodec=?8,acodec=?9 where id=?1",
@@ -308,7 +309,7 @@ fn make_by_eye(lib: &Lib, j: &mut Job) -> Option<i64> {
             );
             j.dur = saved.is_ok().then_some(eye.dur);
         }
-        if has & HAS_COVER == 0 && eye.frame(eye.dur * 0.2, COVER_WIDTH).is_some_and(|f| save_jpg(&f.to_rgb8(), &lib.media(&format!("cover/{}.jpg", j.item))).is_ok()) {
+        if has & HAS_COVER == 0 && eye.frame(eye.dur * 0.2, COVER_WIDTH).is_some_and(|f| store_jpg(lib, &f.to_rgb8(), &format!("cover/{}.jpg", j.item)).is_ok()) {
             has |= HAS_COVER;
         }
         if has & HAS_SPRITE == 0 && eye.dur > 0.0 && sprite(|at| eye.frame(at, 160), j, eye.dur, lib).is_some() {
@@ -316,7 +317,7 @@ fn make_by_eye(lib: &Lib, j: &mut Job) -> Option<i64> {
         }
     }
     j.media = has;
-    if !stopping() && j.path.is_file() && j.for_the_eye() {
+    if !stopping() && (j.sealed || j.path.is_file()) && j.for_the_eye() {
         GAVE_UP.lock().unwrap_or_else(|e| e.into_inner()).push(j.item);
     }
     (before != (has, j.dur)).then_some(has)
@@ -419,10 +420,23 @@ fn sprite(look: impl Fn(f64) -> Option<DynamicImage>, j: &Job, dur: f64, lib: &L
         }
         vtt += &format!("{} --> {}\nsprite.jpg#xywh={x},{y},{w},{h}\n\n", clock(step * i as f64), clock(step * (i + 1) as f64));
     }
-    save_jpg(&sheet?.0, &lib.media(&format!("sprite/{}.jpg", j.item))).ok()?;
-    let to = lib.media(&format!("sprite/{}.vtt", j.item));
-    std::fs::write(to.with_extension("partial"), vtt).ok()?;
-    std::fs::rename(to.with_extension("partial"), to).ok()
+    store_jpg(lib, &sheet?.0, &format!("sprite/{}.jpg", j.item)).ok()?;
+    store(lib, vtt.as_bytes(), &format!("sprite/{}.vtt", j.item)).ok()
+}
+
+/// Something that was made of a video or picture. With a vault, it's never on the disk as it is, not even
+/// for a moment.
+fn store(lib: &Lib, bytes: &[u8], rel: &str) -> Result<(), String> {
+    match lib.keys() {
+        Some(keys) => crate::vault::write_whole(&lib.media(&format!("{rel}.{}", crate::db::PICTURE)), &crate::vault::seal_picture(&keys, rel, bytes)?),
+        None => crate::vault::write_whole(&lib.media(rel), bytes),
+    }
+}
+
+fn store_jpg(lib: &Lib, img: &RgbImage, rel: &str) -> Result<(), String> {
+    let mut jpg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 84).encode_image(img).map_err(|e| e.to_string())?;
+    store(lib, &jpg, rel)
 }
 
 /// What there is for an item now: file, item, width, height (0 if they were known) and `media`.
@@ -460,10 +474,8 @@ fn make_sealed(lib: &Lib, j: &Job) -> Option<Made> {
         load_small(&jpg)
     });
     let made = opened.and_then(|p| {
-        let mut jpg = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 84).encode_image(&shrunk(p)).map_err(|e| e.to_string())?;
-        let keys = lib.keys().ok_or("The vault is shut.")?;
-        crate::vault::write_whole(&lib.media(&format!("{rel}.{}", crate::db::PICTURE)), &crate::vault::seal_picture(&keys, &rel, &jpg)?)
+        lib.keys().ok_or("The vault is shut.")?;
+        store_jpg(lib, &shrunk(p), &rel)
     });
     let made = made.is_ok();
     Some([j.file, j.item, w as i64, h as i64, j.media | TRIED | if made { HAS_COVER } else { 0 }])
@@ -471,8 +483,12 @@ fn make_sealed(lib: &Lib, j: &Job) -> Option<Made> {
 
 /// None if it couldn't be tried: there's nothing to do it with, Hizou is closing, or the drive isn't connected.
 fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) -> Option<Made> {
-    if j.sealed {
+    if j.sealed && j.kind == IMAGE {
         return make_sealed(lib, j);
+    }
+    // A video that was cut in the vault (clip.rs). Only the player can read it there.
+    if j.sealed {
+        return make_by_eye(lib, j).map(|has| [j.file, j.item, 0, 0, has]);
     }
     if !j.path.is_file() {
         return None;
@@ -535,7 +551,7 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<usize, String> {
         let mut st = db
             .prepare(
                 "select i.id,f.id,i.kind,d.path,f.name,i.media,f.dur,f.w,f.original=0 from items i join files f on f.item_id=i.id and f.main=1 join folders d on d.id=f.folder_id join roots r on r.id=d.root_id
-                 where f.missing=0 and (f.original=1 or i.kind=1) and (r.videos or r.images) and i.media&64=0 and ((i.kind=0 and (i.media&7<>7 or f.dur is null)) or (i.kind=1 and (i.media&1=0 or f.w is null)))
+                 where f.missing=0 and (f.original=1 or i.kind=1 or (f.blob not like '0/%' and (i.media&5<>5 or f.dur is null))) and (r.videos or r.images) and i.media&64=0 and ((i.kind=0 and (i.media&7<>7 or f.dur is null)) or (i.kind=1 and (i.media&1=0 or f.w is null)))
                  order by i.kind, f.added desc",
             )
             .map_err(err)?;
@@ -552,6 +568,7 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<usize, String> {
     if ffmpeg.is_none() || ffprobe.is_none() {
         jobs.retain(|j| j.kind == IMAGE || j.for_the_eye());
     }
+    jobs.retain(|j| !j.sealed || j.kind == IMAGE || j.for_the_eye());
     let (done, total) = (AtomicUsize::new(0), jobs.len());
     if total == 0 {
         return Ok(0);
@@ -569,7 +586,7 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<usize, String> {
                 }
                 // A broken picture can make a decoder panic; that only costs this one.
                 let broken = Some([j.file, j.item, 0, 0, j.media | TRIED]);
-                if let Some(m) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(lib, j, ffmpeg.as_deref(), ffprobe.as_deref()))).unwrap_or(broken) {
+                if let Some(m) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::problems::quietly(|| make(lib, j, ffmpeg.as_deref(), ffprobe.as_deref())))).unwrap_or(broken) {
                     let mut list = made.lock().unwrap_or_else(|e| e.into_inner());
                     list.push(m);
                     if j.kind == VIDEO || list.len() >= 200 {

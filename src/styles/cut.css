@@ -1,0 +1,73 @@
+/* Cutting videos (cut/Cutter.tsx) and joining them (cut/Join.tsx), on the PC and the phone. The video is
+   drawn by the player in .hz-cut-stage: over the page on the PC, behind it on the phone. */
+.hz-cutter { z-index: 60; display: flex; flex-direction: column; background: var(--canvas); color: var(--ink); animation: hz-ed-in 220ms cubic-bezier(.2, .8, .2, 1); }
+.hz-cut-stage { position: relative; flex: 1; min-height: 0; background: #000; }
+.hz-cut-deck { flex: none; display: flex; flex-direction: column; gap: 10px; padding: 12px 20px 14px; background: var(--surface); border-top: 1px solid var(--line); user-select: none; }
+.hz-cut-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.hz-cut-time, .hz-cut-left, .hz-cut-at b { font-family: var(--font-mono); font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.hz-cut-time { color: var(--ink-muted); }
+.hz-cut-ways { display: flex; gap: 6px; }
+.hz-cut-ways button:disabled { opacity: .5; }
+
+.hz-cut-line { position: relative; height: 56px; margin: 4px 12px; border-radius: var(--radius-sm); background: var(--surface-raised); cursor: pointer; touch-action: none; }
+.hz-cut-film { position: absolute; inset: 0; display: flex; overflow: hidden; border-radius: inherit; }
+.hz-cut-film span { position: relative; flex: none; overflow: hidden; }
+.hz-cut-film i { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.hz-cut-gone { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--surface) 78%, transparent); pointer-events: none; }
+.hz-cut-line.out .hz-cut-gone { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--danger) 45%, transparent) 0 6px, color-mix(in srgb, var(--surface) 80%, transparent) 6px 12px); }
+.hz-cut-part { position: absolute; top: 0; bottom: 0; box-sizing: border-box; border: 2px solid var(--accent); border-width: 2px 0; pointer-events: none; }
+.hz-cut-line.out .hz-cut-part { border-color: var(--danger); }
+.hz-cut-hand { position: absolute; top: -3px; bottom: -3px; width: 14px; display: grid; place-items: center; background: var(--accent); cursor: ew-resize; touch-action: none; }
+.hz-cut-hand.a { translate: -100% 0; border-radius: 6px 0 0 6px; }
+.hz-cut-hand.b { border-radius: 0 6px 6px 0; }
+.hz-cut-line.out .hz-cut-hand { background: var(--danger); }
+.hz-cut-hand::before { content: ''; position: absolute; inset: -6px -8px; } /* easier to grab */
+.hz-cut-hand i { width: 2px; height: 20px; border-radius: 2px; background: var(--surface); }
+.hz-cut-hand:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.hz-cut-head { position: absolute; top: -6px; bottom: -6px; width: 2px; margin-left: -1px; border-radius: 2px; background: var(--ink); box-shadow: 0 0 0 1px color-mix(in srgb, var(--surface) 70%, transparent); pointer-events: none; }
+
+.hz-cut-at { display: inline-flex; align-items: center; gap: 2px; font-size: 13px; }
+.hz-cut-at span { margin-right: 4px; color: var(--ink-muted); }
+.hz-cut-at b { min-width: 64px; text-align: center; }
+.hz-cut-tools button { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius-md); background: none; color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; transition: background 160ms ease; }
+.hz-cut-tools button:hover:not(:disabled) { background: var(--surface-raised); }
+.hz-cut-tools button:disabled { opacity: .45; cursor: default; }
+.hz-cut-tools button[aria-pressed="true"] { background: var(--accent-soft); border-color: transparent; color: var(--accent-ink); }
+.hz-cut-tools .gz-icon { width: 17px; height: 17px; }
+.hz-cut-note { margin: 0; font-size: 12px; color: var(--ink-muted); }
+
+/* Joining. */
+.hz-join { display: flex; flex-direction: column; gap: 12px; }
+.hz-join p { margin: 0; }
+.hz-join ol { max-height: 46vh; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.hz-join li { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
+.hz-join li img { flex: none; width: 64px; height: 40px; object-fit: cover; border-radius: var(--radius-sm); }
+.hz-join li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hz-join li em { font: 500 12px var(--font-mono); color: var(--ink-muted); }
+
+/* On the phone the page is see-through where the video is, and everything fits a thumb. */
+.hz-cutter.phone { background: none; animation: none; }
+.hz-cutter.phone .hz-cut-stage { background: none; }
+.hz-cutter.phone .hz-editor-bar { height: auto; min-height: 56px; padding: var(--in-top, 0) calc(8px + var(--in-right, 0px)) 0 calc(8px + var(--in-left, 0px)); border: 0; }
+.hz-cutter.phone .hz-cut-deck { gap: 12px; max-height: 62vh; overflow-y: auto; padding: 12px calc(14px + var(--in-right, 0px)) calc(12px + var(--in-bottom, 0px)) calc(14px + var(--in-left, 0px)); }
+.hz-cutter.phone .hz-cut-deck > * { flex: none; }
+.hz-cutter.phone .hz-ratio { height: 38px; font-size: 14px; }
+.hz-cutter.phone .hz-cut-ways { width: 100%; order: -1; }
+.hz-cutter.phone .hz-cut-ways button { flex: 1; }
+.hz-cutter.phone .hz-cut-line { margin: 4px 20px; }
+.hz-cutter.phone .hz-cut-hand { width: 20px; }
+.hz-cutter.phone .hz-cut-hand::before { inset: -12px -14px; }
+.hz-cutter.phone .hz-cut-at span { min-width: 84px; }
+.hz-cutter.phone .hz-cut-at .gz-iconbtn { width: 40px; height: 40px; }
+.hz-cutter.phone .hz-cut-tools button { height: 42px; flex: 1 1 40%; justify-content: center; }
+.hz-cut-save { display: flex; gap: 10px; }
+.hz-cut-save .gz-btn { flex: 1; height: 46px; justify-content: center; }
+.hz-cutter.phone .hz-cut-save .gz-btn-primary { flex: 1.6; }
+/* Held sideways: the video on the left, everything else beside it. */
+@media (orientation: landscape) {
+  .hz-cutter.phone { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(330px, 46%); }
+  .hz-cutter.phone .hz-editor-bar { grid-area: 1 / 1; }
+  .hz-cutter.phone .hz-cut-stage { grid-area: 2 / 1; }
+  .hz-cutter.phone .hz-cut-deck { grid-area: 1 / 2 / 3 / 3; max-height: none; padding-top: calc(12px + var(--in-top, 0px)); border-top: 0; border-left: 1px solid var(--line); }
+}
+@media (prefers-reduced-motion: reduce) { .hz-cutter { animation: none; } }

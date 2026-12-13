@@ -3,6 +3,8 @@
 // The phone doesn't have all of it yet, so some of what's shared isn't used there.
 #![cfg_attr(mobile, allow(dead_code))]
 
+mod clip;
+mod cut;
 mod db;
 mod edit;
 mod exif;
@@ -13,11 +15,14 @@ mod library;
 mod media;
 mod mpv;
 mod player;
+mod problem_list;
+mod problems;
 mod scan;
 mod secure;
 mod tags;
 mod thumbs;
 mod trash;
+mod trouble;
 pub mod vault;
 mod vfs;
 

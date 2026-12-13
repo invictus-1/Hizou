@@ -8,7 +8,9 @@ pub mod stage;
 
 use crate::db::{self, Lib};
 use crate::library::{self, Res};
-use crate::{edit, eye, gate, player, secure, tags, trash, vault};
+use crate::{clip, edit, eye, gate, player, secure, tags, trash, trouble, vault};
+use crate::problem_list::Problem;
+use crate::problems::{self, note, Detail};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -55,17 +57,23 @@ pub fn hide_now(app: &AppHandle) {
 
 /// Opens the encrypted library with the keys the password gave.
 pub fn open_vault(app: &AppHandle, lib: &Lib, keys: Arc<vault::Keys>) -> Res<()> {
+    let mut damaged = false;
     if let Err(e) = lib.enter(keys.clone(), false) {
+        damaged = true;
         if !db::damaged(&e) || lib.opens_backup(&keys) != Some(true) {
             return Err(e);
         }
         // Only favourites, plays and the like can be missing from a backup. Better than no library.
         lib.enter_restored(keys)?;
     }
+    trouble::unlocked(lib);
+    if damaged {
+        trouble::library(Problem::LibraryDamaged);
+    }
     db::number_high(&lib.db())?;
     settle(lib);
     let (dir, keys) = (lib.dir.clone(), lib.keys());
-    std::thread::spawn(move || Lib::daily_backup(&dir, keys));
+    std::thread::spawn(move || Lib::daily_backup(&dir, keys).inspect_err(|_| trouble::library(Problem::Backup)));
     secure::wake(app);
     Ok(())
 }
@@ -108,6 +116,8 @@ pub extern "system" fn Java_app_hizou_library_Native_away(_: jni::JNIEnv, _: jni
         return;
     }
     AWAY.store(db::now(), Ordering::SeqCst);
+    // Android may end Hizou from here on without another word.
+    std::thread::spawn(problems::flush);
     if let Some(p) = player::get(app) {
         let _ = p.control(app, "pause", "yes");
     }
@@ -185,6 +195,10 @@ fn phone_bring(app: AppHandle, lib: State<Lib>, path: String, password: String) 
     let from = Path::new(&path);
     let done = if from.join(secure::ON_PHONE).is_file() { bring::reopen(&lib, from, &password) } else { bring::bring(&lib, from, &password) };
     lib.busy.store(false, Ordering::SeqCst);
+    // Whatever came of it: the library may be another one now, also if something failed after that.
+    if lib.sealed.load(Ordering::SeqCst) {
+        trouble::moved(&lib);
+    }
     done?;
     settle(&lib);
     lib.inside.store(true, Ordering::SeqCst);
@@ -241,7 +255,7 @@ fn lock(app: AppHandle, lib: State<Lib>) {
 
 #[tauri::command(async)]
 fn play(app: AppHandle, queue: Vec<i64>, at: usize, from: Option<f64>) -> Res<()> {
-    let p = player::start(&app)?;
+    let p = player::start(&app).inspect_err(|_| note(Problem::Player, Detail::None))?;
     // One video at a time for now.
     p.forget();
     p.open(&app, queue, at, from, player::Place::Front)
@@ -312,11 +326,16 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?.join("library");
             bring::mend(&dir);
+            trouble::early(&dir);
             let lib = match Lib::open(&dir) {
-                Err(e) if db::damaged(&e) => Lib::restore(&dir),
+                Err(e) if db::damaged(&e) => {
+                    trouble::library(Problem::LibraryDamaged);
+                    Lib::restore(&dir)
+                }
                 lib => lib,
             };
-            let lib = lib?;
+            let lib = lib.inspect_err(|_| trouble::library(Problem::LibraryOpen))?;
+            trouble::as_chosen(&lib);
             if !lib.waiting() {
                 db::number_high(&lib.db())?;
                 edit::tidy_up(&lib);
@@ -355,6 +374,19 @@ pub fn run() {
             edit::edit_older,
             edit::edit_older_picture,
             edit::edit_bring_back,
+            trouble::problem_log,
+            trouble::problem_clear,
+            trouble::problem_record,
+            trouble::problem_page,
+            trouble::problem_crashed,
+            clip::cut_look,
+            clip::cut_points,
+            clip::cut_fits,
+            clip::cut_open,
+            clip::cut_place,
+            clip::cut_do,
+            clip::cut_frame,
+            clip::cut_save,
             secure::vault_remove_originals,
             secure::vault_put_back,
             secure::vault_check,

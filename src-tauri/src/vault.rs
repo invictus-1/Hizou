@@ -508,8 +508,21 @@ pub fn open_held(path: &Path) -> io::Result<File> {
     o.open(path)
 }
 
+/// Opens a file that's about to be replaced or deleted: as long as it's open, nobody else can write to it,
+/// but it can still go. Fails while another program has it open for writing.
+pub fn open_still(path: &Path) -> io::Result<File> {
+    let mut o = OpenOptions::new();
+    o.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        o.share_mode(1 | 4); // others may read or delete it
+    }
+    o.open(path)
+}
+
 /// Reads into `buf` until it's full or the file ends.
-fn fill(f: &mut (impl Read + ?Sized), buf: &mut [u8]) -> io::Result<usize> {
+pub(crate) fn fill(f: &mut (impl Read + ?Sized), buf: &mut [u8]) -> io::Result<usize> {
     let mut n = 0;
     while n < buf.len() {
         match f.read(&mut buf[n..]) {
@@ -533,6 +546,11 @@ pub fn seal_file(keys: &Keys, from: &Path, root: &str, dir: &Path, go: &mut dyn 
 
 /// The same for a file that belongs somewhere else than where it is now: at `home`.
 pub fn seal_as(keys: &Keys, from: &Path, home: &Path, root: &str, dir: &Path, go: &mut dyn FnMut(u64) -> bool) -> Res<(String, Meta)> {
+    seal_told(keys, from, home, root, dir, go, &mut |_| Ok(()))
+}
+
+/// The same. `told` hears the name just before there's a file that has it.
+pub fn seal_told(keys: &Keys, from: &Path, home: &Path, root: &str, dir: &Path, go: &mut dyn FnMut(u64) -> bool, told: &mut dyn FnMut(&str) -> Res<()>) -> Res<(String, Meta)> {
     let id: [u8; 16] = random()?;
     let name = format!("{}.{EXT}", hex(&id));
     let to = place(dir, &name);
@@ -542,7 +560,9 @@ pub fn seal_as(keys: &Keys, from: &Path, home: &Path, root: &str, dir: &Path, go
         let mut src = open_held(from).map_err(read)?;
         let info = src.metadata().map_err(read)?;
         let meta = Meta { path: home.to_string_lossy().into_owned(), root: root.into(), size: info.len(), mtime: ms(info.modified()).unwrap_or(0), btime: ms(info.created()), sha256: "0".repeat(64) };
-        seal_into(keys, &id, &mut src, meta, from, &tmp, go)
+        let meta = seal_into(keys, &id, &mut src, meta, from, &tmp, go)?;
+        told(&name)?;
+        Ok(meta)
     })();
     match sealed.and_then(|m| rename_flushed(&tmp, &to).map(|_| m).map_err(|e| io_err("Couldn't write to", dir, e))) {
         Ok(m) => Ok((name, m)),
@@ -556,15 +576,20 @@ pub fn seal_as(keys: &Keys, from: &Path, home: &Path, root: &str, dir: &Path, go
 
 /// A picture that only exists in memory, such as an edited one: `meta` says where it belongs.
 pub fn seal_bytes(keys: &Keys, plain: &[u8], mut meta: Meta, dir: &Path) -> Res<(String, Meta)> {
+    meta.size = plain.len() as u64;
+    seal_read(keys, &mut io::Cursor::new(plain), meta, dir, &mut |_| true)
+}
+
+/// The same for what's read from anywhere: `meta.size` says how long it is.
+pub fn seal_read(keys: &Keys, plain: &mut dyn Read, mut meta: Meta, dir: &Path, go: &mut dyn FnMut(u64) -> bool) -> Res<(String, Meta)> {
     let id: [u8; 16] = random()?;
     let name = format!("{}.{EXT}", hex(&id));
     let to = place(dir, &name);
     let tmp = to.with_extension("partial");
-    meta.size = plain.len() as u64;
     // Room for the checksum, which is filled in at the end (as seal_file does).
     meta.sha256 = "0".repeat(64);
     let at = PathBuf::from(&meta.path);
-    let sealed = seal_into(keys, &id, &mut io::Cursor::new(plain), meta, &at, &tmp, &mut |_| true);
+    let sealed = seal_into(keys, &id, plain, meta, &at, &tmp, go);
     match sealed.and_then(|m| rename_flushed(&tmp, &to).map(|_| m).map_err(|e| io_err("Couldn't write to", dir, e))) {
         Ok(m) => Ok((name, m)),
         Err(e) => {
@@ -886,7 +911,7 @@ pub fn sha256(f: &mut File, go: &mut dyn FnMut(u64) -> bool) -> Res<String> {
 }
 
 /// The same, read from the disk itself and not from what Windows remembers of it.
-fn sha256_on_disk(path: &Path) -> Res<String> {
+pub(crate) fn sha256_on_disk(path: &Path) -> Res<String> {
     let mut f = open_unbuffered(path).map_err(|e| io_err("Couldn't read", path, e))?;
     let mut disk = Aligned::new(4 * 1024 * 1024);
     let mut sha = Context::new(&SHA256);

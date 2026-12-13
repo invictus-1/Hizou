@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
 import { bytes, many, type Library } from '../model';
 import { THEMES, type Say } from '../Panels';
+import { Problems } from '../Problems';
 import { Button, Icon, IconButton } from '../ui';
 import { SURPRISE, WORLDS } from '../worlds';
 import type { VaultJob, VaultStatus } from '../vaultText';
@@ -85,6 +86,7 @@ export function Settings({ lib, job, vault, start, reload, from, away, patience,
         <section><h2>Full screen</h2><Choice label="Small pictures at the bottom" value={film ? 1 : 0} options={[[1, 'Show them'], [0, 'Leave them out']]} onChange={(v) => setFilm(!!v)} /></section>
         <section><h2>Bin</h2><p>What you delete waits there for 30 days.</p><Button icon="trash" onClick={openBin}>Open the Bin</Button></section>
         <section><h2>World</h2><Worlds theme={theme} setTheme={setTheme} plain /></section>
+        <Problems phone sealed={!!s?.on} />
         <section><h2>Internet</h2><p>Hizou on the phone doesn't have Android's permission for the internet. It can't send or fetch anything, not even by mistake.</p></section>
       </div>
       {asked && <Keep folder={folders.find((f) => f.id === asked.id) ?? asked} free={now ? now.free : Math.max(...start.places.map((p) => p.free ?? Infinity))} busy={busy || !!job} choose={(guard) => keep({ id: asked.id, guard })} left={start.left && !now ? () => bring('left') : null} take={() => remove(asked)} onClose={() => setAsked(null)} />}

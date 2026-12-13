@@ -67,6 +67,10 @@ struct Now {
     counted: bool,
     /// The window was made fullscreen by the player, so closing undoes it.
     made_fullscreen: bool,
+    /// It's open to be cut (clip.rs): in a part of the window, with the page's controls. Nothing counts.
+    cutting: bool,
+    /// The sound was off before that.
+    muted: bool,
 }
 
 pub struct Player {
@@ -419,17 +423,7 @@ impl Player {
             n.tabs.get(n.tab).and_then(|t| t.queue.get(t.at)).copied().ok_or("Nothing to play.")?
         };
         let item = library::file_path(&lib, file)?.0;
-        let (path, sealed) = library::reach(&lib, file)?;
-        let good = if sealed.is_some() {
-            crate::media::genuine_in(crate::secure::open(&lib, file)?)
-        } else if path.is_file() {
-            crate::media::genuine(&path)
-        } else {
-            return Err(format!("This file isn't there any more: {}", path.display()));
-        };
-        if !good {
-            return Err(format!("Hizou can't play this. It can't be opened, or isn't really a video: {}", path.display()));
-        }
+        let from_here = source(&lib, file)?;
         let (resume, dur): (f64, f64) = lib
             .db()
             .query_row("select i.resume, coalesce(f.dur,0) from files f join items i on i.id=f.item_id where f.id=?1", [file], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -443,11 +437,78 @@ impl Player {
         self.mpv.set_prop("start", &if start > 0.0 { format!("{start:.3}") } else { "none".into() });
         self.mpv.set_prop("speed", "1");
         self.mpv.set_prop("pause", "no");
-        let from = if sealed.is_some() { format!("{}://{file}", crate::secure::PROTOCOL) } else { path.to_string_lossy().into_owned() };
-        self.mpv.command(&["loadfile", &from, "replace"])?;
+        self.mpv.command(&["loadfile", &from_here, "replace"])?;
         self.tell(app, resumed);
         let _ = app.emit("player-tabs", self.tabs());
         Ok(())
+    }
+
+    /// Opens a video to be cut: paused, in the part of the window the page gives it (`place`). The tabs stay,
+    /// and nothing is counted or remembered. Call on the main thread.
+    pub fn cut(&self, app: &AppHandle, file: i64) -> Result<(), String> {
+        let from = source(&app.state::<Lib>(), file)?;
+        self.leave(app);
+        {
+            let mut n = self.now();
+            let muted = if n.cutting { n.muted } else { self.mpv.get_prop("mute").as_deref() == Some("yes") };
+            *n = Now { tabs: std::mem::take(&mut n.tabs), tab: n.tab, last_id: n.last_id, made_fullscreen: n.made_fullscreen, file, cutting: true, muted, ..Default::default() };
+        }
+        let _ = self.mpv.command(&["script-message-to", "player", "hz-cutting", "yes"]);
+        for (k, v) in [("start", "none"), ("speed", "1"), ("pause", "yes"), ("video-rotate", "0"), ("panscan", "0")] {
+            self.mpv.set_prop(k, v);
+        }
+        self.mpv.command(&["loadfile", &from, "replace"]).inspect_err(|_| self.now().file = 0)?;
+        #[cfg(mobile)]
+        win::fit_stage(self.parent, self.stage, true);
+        Ok(())
+    }
+
+    /// The video that's open to be cut.
+    pub fn cutting(&self) -> Option<i64> {
+        let n = self.now();
+        (n.cutting && n.file != 0).then_some(n.file)
+    }
+
+    /// Where the video is while it's cut, in parts of the window. Without a size it's out of sight. Call on
+    /// the main thread.
+    pub fn place(&self, [x, y, w, h]: [f64; 4]) {
+        if self.cutting().is_none() {
+            return;
+        }
+        #[cfg(desktop)]
+        win::place_stage(self.parent, self.stage, [x, y, w, h]);
+        // The whole screen is the stage there, and the page is in front of it.
+        #[cfg(mobile)]
+        for (side, part) in [("left", x), ("top", y), ("right", 1.0 - x - w), ("bottom", 1.0 - y - h)] {
+            self.mpv.set_prop(&format!("video-margin-ratio-{side}"), &format!("{:.4}", part.clamp(0.0, 0.9)));
+        }
+    }
+
+    /// What the page asks for while a video is cut. Nothing but this gets to the engine.
+    pub fn cut_do(self: &Arc<Self>, app: &AppHandle, what: &str, value: f64) -> Result<(), String> {
+        if self.cutting().is_none() || !value.is_finite() {
+            return Ok(());
+        }
+        match what {
+            "pause" => self.mpv.set_prop("pause", if value == 0.0 { "no" } else { "yes" }),
+            "seek" => self.mpv.command(&["seek", &format!("{value:.6}"), "absolute+exact"])?,
+            "scrub" => self.mpv.command(&["seek", &format!("{value:.6}"), "absolute+keyframes"])?,
+            "turn" => self.mpv.set_prop("video-rotate", &((value as i64).rem_euclid(4) * 90).to_string()),
+            "mute" => self.mpv.set_prop("mute", if value == 0.0 { "no" } else { "yes" }),
+            "close" => self.close(app),
+            _ => return Err(format!("Not something the player does: {what}")),
+        }
+        Ok(())
+    }
+
+    /// Tells the page where the video is while it's cut.
+    fn report_cut(&self, app: &AppHandle) {
+        let num = |p: &str| self.mpv.get_prop(p).and_then(|v| v.parse::<f64>().ok());
+        let yes = |p: &str| self.mpv.get_prop(p).as_deref() == Some("yes");
+        let (paused, end) = (yes("pause"), yes("eof-reached"));
+        #[cfg(mobile)]
+        win::playing(app, !paused && !end);
+        let _ = app.emit("cut-time", serde_json::json!({ "pos": num("time-pos"), "paused": paused, "end": end, "busy": yes("seeking") }));
     }
 
     /// Sends the controls what they show about this video.
@@ -529,12 +590,21 @@ impl Player {
     /// Back to the library. The tabs stay.
     pub fn close(self: &Arc<Self>, app: &AppHandle) {
         self.leave(app);
-        let full = {
+        let (full, cut, muted) = {
             let mut n = self.now();
             n.file = 0;
-            std::mem::take(&mut n.made_fullscreen)
+            (std::mem::take(&mut n.made_fullscreen), std::mem::take(&mut n.cutting), n.muted)
         };
         let _ = self.mpv.command(&["stop"]);
+        if cut {
+            let _ = self.mpv.command(&["script-message-to", "player", "hz-cutting", "no"]);
+            self.mpv.set_prop("video-rotate", "0");
+            self.mpv.set_prop("mute", if muted { "yes" } else { "no" });
+            #[cfg(mobile)]
+            for side in ["left", "top", "right", "bottom"] {
+                self.mpv.set_prop(&format!("video-margin-ratio-{side}"), "0");
+            }
+        }
         let _ = self.thumbs.send(thumbs::Req::none());
         let (p, a) = (self.clone(), app.clone());
         let _ = app.run_on_main_thread(move || {
@@ -558,13 +628,13 @@ impl Player {
     /// Follows the main window's size.
     pub fn fit(&self, fullscreen: bool) {
         let _ = self.mpv.command(&["script-message-to", "player", "hz-full", if fullscreen { "yes" } else { "no" }]);
-        if self.now().file != 0 {
+        if self.playing() && self.cutting().is_none() {
             win::fit_stage(self.parent, self.stage, false);
         }
     }
 
     pub fn refocus(&self) {
-        if self.now().file != 0 {
+        if self.playing() && self.cutting().is_none() {
             win::focus_stage(self.stage);
         }
     }
@@ -684,18 +754,25 @@ impl Player {
 
     /// The engine's event loop, on its own thread.
     fn watch(self: Arc<Self>, app: &AppHandle) {
-        let (mut last, mut last_save) = (Instant::now(), Instant::now());
+        let (mut last, mut last_save, mut told) = (Instant::now(), Instant::now(), Instant::now());
         #[cfg(mobile)]
         let mut at_end = false;
         loop {
-            let ev = self.mpv.wait(0.25);
+            let cutting = self.cutting().is_some();
+            let ev = self.mpv.wait(if cutting { 0.04 } else { 0.25 });
+            if cutting && told.elapsed() >= Duration::from_millis(40) {
+                told = Instant::now();
+                self.report_cut(app);
+            }
             let elapsed = last.elapsed().as_secs_f64();
             if elapsed >= 0.25 {
                 last = Instant::now();
                 // A long gap means the PC was asleep, not that someone was watching.
                 self.tick(app, elapsed.min(1.0), &mut last_save);
                 #[cfg(mobile)]
-                self.report(app, &mut at_end);
+                if !cutting {
+                    self.report(app, &mut at_end);
+                }
             }
             match ev {
                 Ev::Shutdown => return,
@@ -703,7 +780,7 @@ impl Player {
                 // The very first video can open before mpv's own window exists.
                 Ev::FileLoaded => {
                     // At the end of a video mpv pauses, and can do so again just as the next one is asked for.
-                    if self.playing() {
+                    if self.playing() && self.cutting().is_none() {
                         self.mpv.set_prop("pause", "no");
                     }
                     // mpv finds the subtitles next to a file by itself, but not next to where one was.
@@ -781,6 +858,26 @@ impl Player {
             _ => {}
         }
     }
+}
+
+/// What the engine opens for a file, once it's clear that it really is a video.
+fn source(lib: &Lib, file: i64) -> Result<String, String> {
+    let (path, sealed) = library::reach(lib, file)?;
+    read(lib, file, &path, sealed.is_some()).inspect_err(|_| crate::trouble::play())
+}
+
+fn read(lib: &Lib, file: i64, path: &Path, sealed: bool) -> Result<String, String> {
+    let good = if sealed {
+        crate::media::genuine_in(crate::secure::open(lib, file)?)
+    } else if path.is_file() {
+        crate::media::genuine(path)
+    } else {
+        return Err(format!("This file isn't there any more: {}", path.display()));
+    };
+    if !good {
+        return Err(format!("Hizou can't play this. It can't be opened, or isn't really a video: {}", path.display()));
+    }
+    Ok(if sealed { format!("{}://{file}", crate::secure::PROTOCOL) } else { path.to_string_lossy().into_owned() })
 }
 
 /// Subtitle files whose name starts like the video's.

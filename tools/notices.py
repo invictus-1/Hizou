@@ -40,6 +40,9 @@ def collect(platform, crates, name):
         if path and not p.get("dev") and not p.get("optional"):
             add(root / path, f'{path.split("node_modules/")[-1]} {p["version"]} ({p.get("license", "see its page")})')
 
+    # The part of FFmpeg that cuts videos (tools/cutter.ps1).
+    add(root / "vendor" / ("cutter-android" if "android" in name else "cutter"), "FFmpeg 9.1, its libavformat, libavcodec and libavutil (LGPL-2.1-or-later), https://ffmpeg.org")
+
     out = "Hizou is built with the work of many people. Thank you.\n"
     for text, labels in sorted(texts.items(), key=lambda t: t[1][0].lower()):
         out += "\n" + "=" * 80 + "\n" + "\n".join(dict.fromkeys(labels)) + "\n" + "-" * 80 + "\n" + text + "\n"

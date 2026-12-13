@@ -203,6 +203,11 @@ end
 render = function()
   zones, out = {}, {}
   if st.w == 0 then return end
+  -- While a video is cut, the page has the controls.
+  if st.cutting then
+    drop_thumb()
+    return overlay:remove()
+  end
   if st.shown and mp.get_property('path') then draw_controls() else drop_thumb() end
   if st.toast then
     local w = (#st.toast * 8.5 + 32) * st.s
@@ -381,6 +386,12 @@ mp.register_script_message('hz-info', function(json)
   info = v
   if v.resumed then toast('Picked up where you left off. Home starts over.') end
   if fresh then wake() else render() end
+end)
+
+mp.register_script_message('hz-cutting', function(v)
+  st.cutting = v == 'yes'
+  st.toast = nil
+  render()
 end)
 
 mp.register_script_message('hz-full', function(v)

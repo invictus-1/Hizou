@@ -14,6 +14,8 @@ import { hearts, slide, still } from './motion';
 import { lookFor, startLook, SURPRISE, worldOf, WORLDS } from './worlds';
 import { Details, Settings, Stats, Viewer, Welcome, type Taps, type Update } from './Panels';
 import { Editor } from './edit/Editor';
+import { Cutter } from './cut/Cutter';
+import { Join } from './cut/Join';
 import { saveCopies, VaultTrouble } from './Vault';
 import { vaultNews, vaultPart, vaultText, type VaultDone, type VaultJob } from './vaultText';
 import { Search, TagBox, TagsPage, taggerText, type TaggerNow } from './Tags';
@@ -81,6 +83,8 @@ export default function App() {
   const [menu, setMenu] = useState<{ e: Entry; x: number; y: number } | null>(null);
   const [viewer, setViewer] = useState<{ rows: Row[]; start: number; show?: boolean } | null>(null);
   const [editing, setEditing] = useState<Row | null>(null);
+  /** A video that's being cut, and videos that may become one. */
+  const [cutting, setCutting] = useState<Row | null>(null), [joining, setJoining] = useState<Row[]>([]);
   /** Videos open in the player, which keeps them while you're here. */
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [shapes, setShapes] = useState(0), reshape = useRef(0);
@@ -143,7 +147,7 @@ export default function App() {
   /** Hizou was started with --settings, as the Seikatsu hub does, or was open already and got told. */
   const askedForSettings = async () => {
     if (!(await invoke<boolean>('wants_settings'))) return;
-    setViewer(null); setEditing(null); setCompare([]); setPlaces(null); setMenu(null); setDetail(null); setPicked(new Set()); setFocus(-1); setSearch('');
+    setViewer(null); setEditing(null); setCutting(null); setJoining([]); setCompare([]); setPlaces(null); setMenu(null); setDetail(null); setPicked(new Set()); setFocus(-1); setSearch('');
     setHome(false); setView({ t: 'settings' });
   };
 
@@ -164,6 +168,8 @@ export default function App() {
   const vaultDone = (d: VaultDone) => {
     const news = vaultNews(d);
     if (d.sum?.failed) setTrouble(d); else if (news) say(news);
+    // Something new to make a cover of.
+    if (d.what === 'cut' || d.what === 'cut-over') { if (d.sum?.made) edited(); return; }
     if (d.what !== 'tidy' && d.what !== 'check' && d.what !== 'backup' && d.what !== 'off') reload();
   };
   /** Something may have gone on, or ended, behind shut gates. */
@@ -185,7 +191,7 @@ export default function App() {
       listen<string>('notice', (e) => say(e.payload)),
       // Asked while the gates are shut: it's looked at again once they open.
       listen('settings', () => askedForSettings().catch(() => {})),
-      listen<boolean>('locked', (e) => { era.current++; if (e.payload) { setShut(true); setAsking(false); setToast(''); } setLib((l) => (e.payload || l?.hasPin ? null : l)); setViewer(null); setEditing(null); setSaving(null); setSmartMenu(null); setPlaces(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setCompare([]); setMoving([]); setDeleting([]); setTrouble(null); setPast([]); setView({ t: 'videos' }); setHome(localStorage.getItem('hizou.home') !== 'false'); if (!e.payload) reload(); }),
+      listen<boolean>('locked', (e) => { era.current++; if (e.payload) { setShut(true); setAsking(false); setToast(''); } setLib((l) => (e.payload || l?.hasPin ? null : l)); setViewer(null); setEditing(null); setCutting(null); setJoining([]); setSaving(null); setSmartMenu(null); setPlaces(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setCompare([]); setMoving([]); setDeleting([]); setTrouble(null); setPast([]); setView({ t: 'videos' }); setHome(localStorage.getItem('hizou.home') !== 'false'); if (!e.payload) reload(); }),
     ];
     (async () => {
       const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -214,6 +220,7 @@ export default function App() {
         const note = sessionStorage.getItem('hizou.note');
         if (note) { sessionStorage.removeItem('hizou.note'); say(note); }
         if (!none) scan(false);
+        if (await invoke<boolean>('problem_crashed').catch(() => false)) say('Hizou ended without closing the last time. Problems, at the bottom of the settings, says more.');
       } finally { setGate(''); }
     })().catch(say);
     return () => off.forEach((p) => p.then((f) => f()));
@@ -267,7 +274,7 @@ export default function App() {
 
   /** Loading the page again now would close something. */
   const busyNow = useRef(false);
-  busyNow.current = !home && (!!viewer || !!detail || !!search || !!menu || compare.length > 0 || picked.size > 0 || moving.length > 0 || deleting.length > 0 || view.t !== 'videos');
+  busyNow.current = !home && (!!viewer || !!cutting || joining.length > 0 || !!detail || !!search || !!menu || compare.length > 0 || picked.size > 0 || moving.length > 0 || deleting.length > 0 || view.t !== 'videos');
   const compared = compare.flatMap((id) => byId.get(id) ?? []).filter((r) => !r.missing);
   const openRow = (r: Row, from?: number, place: 'front' | 'behind' = 'front') => {
     if (!lib) return;
@@ -332,6 +339,7 @@ export default function App() {
   const again = (rows: Row[]) => invoke('tag_again', { items: [...new Set(rows.map((r) => r.item))] }).then(() => say(`Tagging ${many(rows.length, 'file')} again.`), say);
   const changedFiles = () => { setPicked(new Set()); reload(); };
   const pictures = (rows: Row[]) => rows.length > 1 && rows.length < 5 && rows.every((r) => !r.video);
+  const savingCut = () => say('Saving the new video. You can go on meanwhile.');
   const allVideos = (rows: Row[]) => rows.length > 1 && rows.length <= MOST_TABS && rows.every((r) => r.video);
   const tagItems = async (items: number[], name: string, on: boolean) => {
     try {
@@ -361,6 +369,8 @@ export default function App() {
       '-',
       { icon: 'info', label: 'Details', keys: 'I', run: () => setDetail(r.id) },
       ...(pictures(some) ? [{ icon: 'columns', label: `Compare ${some.length} images`, run: () => setCompare(some.map((x) => x.id)) }] as MenuItem[] : []),
+      ...(r.video && !r.missing && !all ? [{ icon: 'cut', label: 'Trim and cut…', run: () => setCutting(r) }] as MenuItem[] : []),
+      ...(allVideos(some) ? [{ icon: 'join', label: `Join ${some.length} videos…`, run: () => setJoining(some) }] as MenuItem[] : []),
       { icon: 'spark', label: 'More like this', run: () => moreLike(r) },
       { icon: r.fav ? 'heart-on' : 'heart', label: r.fav ? 'Remove from favorites' : 'Add to favorites', run: () => favorite(r) },
       { icon: 'plus', label: 'Add one to the O-count', run: () => invoke('count_o', { item: r.item, up: true }).catch(say) },
@@ -528,12 +538,12 @@ export default function App() {
             : view.t === 'bin' ? <div className="hz-binpage"><Bin Frame={InDialog} say={say} locked={lib.locked} changed={() => { reload(); scan(false); }} title={() => null} /></div> : view.t === 'settings' ? <Settings openBin={() => go({ t: 'bin' })} {...{ lib, theme, setTheme, addFolder, reload, say, update, setUpdate, atHome, setAtHome, taps, setTaps, vault }} busy={!!job} scan={() => scan(true)} after={afterImport} />
               : list.length ? <Browse {...{ lib, list, size, shapes, mode, sort, acts, focus, picked }} setFocus={(i) => { setFocus(i); const r = list[i]?.row; if (detail != null && r) setDetail(r.id); }} place={viewKey(view)} onSort={pickSort} />
                 : <div className="hz-none"><p>{typed || filtering ? 'Nothing matches.' : view.t === 'favorites' ? 'Nothing here yet. Right-click a video or image to add it.' : 'Nothing here yet.'}</p></div>}
-          {shown && <Details lib={lib} row={shown} tagItems={tagItems} favorite={favorite} like={moreLike} go={(id) => go({ t: 'tag', id })} say={say} onClose={() => setDetail(null)} play={(from) => openRow(shown, from)} edit={setEditing} edited={edited} />}
+          {shown && <Details lib={lib} row={shown} tagItems={tagItems} favorite={favorite} like={moreLike} go={(id) => go({ t: 'tag', id })} say={say} onClose={() => setDetail(null)} play={(from) => openRow(shown, from)} edit={setEditing} cut={setCutting} edited={edited} />}
         </div>
         {browsing && picked.size > 0 && <div className="hz-picked"><b>{picked.size.toLocaleString()} selected</b>
           <TagBox className="hz-input" up fresh list={lib.tags} value={tagText[0]} onChange={(t) => setTagText([t, ''])} label="Add a tag to the selected files" placeholder="Add a tag" onPick={(n) => tagPicked(n, true)} />
           <TagBox className="hz-input" up list={pickedTags} value={tagText[1]} onChange={(t) => setTagText(['', t])} label="Remove a tag from the selected files" placeholder="Remove a tag" onPick={(n) => tagPicked(n, false)} />
-          <span className="hz-gap" />{allVideos(chosen()) && <Button icon="tabs" onClick={() => inTabs(chosen())}>Open in tabs</Button>}{pictures(chosen()) && <Button icon="columns" onClick={() => setCompare(chosen().map((r) => r.id))}>Compare</Button>}
+          <span className="hz-gap" />{allVideos(chosen()) && <Button icon="join" onClick={() => setJoining(chosen())}>Join</Button>}{allVideos(chosen()) && <Button icon="tabs" onClick={() => inTabs(chosen())}>Open in tabs</Button>}{pictures(chosen()) && <Button icon="columns" onClick={() => setCompare(chosen().map((r) => r.id))}>Compare</Button>}
           <IconButton icon="copy" label="Copy (Ctrl+C)" onClick={() => copy(chosen())} /><IconButton icon="folder" label="Move to another folder" onClick={() => setMoving(chosen())} />
           <IconButton icon="trash" label="Delete (Del)" onClick={() => setDeleting(chosen())} /><Button variant="ghost" onClick={() => setPicked(new Set())}>Done</Button></div>}
       </main>
@@ -549,6 +559,8 @@ export default function App() {
       {deleting.length > 0 && <Delete {...{ say }} rows={deleting} onClose={() => setDeleting([])} after={changedFiles} />}
       {viewer && <Viewer lib={lib} {...viewer} say={say} edit={setEditing} onClose={(r) => { setViewer(null); setFocus(list.findIndex((e) => e.row?.id === r.id)); }} />}
       {editing && lib && <Editor row={editing} onClose={() => setEditing(null)} onSaved={edited} say={say} />}
+      {cutting && lib && <Cutter row={cutting} onClose={() => setCutting(null)} onSaving={savingCut} say={say} />}
+      {joining.length > 1 && <Dialog title="Join videos" onClose={() => setJoining([])}><Join {...{ lib, say }} rows={joining} onClose={() => setJoining([])} onSaving={() => { savingCut(); setPicked(new Set()); }} /></Dialog>}
     </div>
     {trouble && <VaultTrouble done={trouble} close={() => setTrouble(null)} />}
     {places && <Menu key={String(!!places.worlds)} x={places.x} y={places.y} items={placeItems(places)} onDone={() => setPlaces(null)} />}

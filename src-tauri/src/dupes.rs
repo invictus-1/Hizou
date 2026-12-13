@@ -174,7 +174,7 @@ fn make_prints(lib: &Lib, all: &mut [One], progress: Progress) -> Res<()> {
                 if stopping() {
                     return;
                 }
-                let p = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(lib, o, ffmpeg.as_deref()))).unwrap_or(Some(Vec::new()));
+                let p = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::problems::quietly(|| make(lib, o, ffmpeg.as_deref())))).unwrap_or(Some(Vec::new()));
                 if let Some(p) = p {
                     o.print = p.clone();
                     let mut m = made.lock().unwrap_or_else(|e| e.into_inner());
@@ -270,7 +270,7 @@ fn check(lib: &Lib, all: &[One], pairs: Vec<(u32, u32)>, progress: Progress) -> 
     groups
         .into_par_iter()
         .flat_map_iter(|(first, list)| {
-            let look = |i: u32| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| picture(lib, &all[i as usize]).map(|p| closely(&p)))).ok().flatten();
+            let look = |i: u32| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::problems::quietly(|| picture(lib, &all[i as usize]).map(|p| closely(&p))))).ok().flatten();
             let a = if stopping() { None } else { look(first) };
             let out: Vec<_> = a.map_or(Vec::new(), |a| {
                 list.iter().filter_map(|(_, j)| Some((all[first as usize].item, all[*j as usize].item, compare(&a, &look(*j)?)?))).collect()
