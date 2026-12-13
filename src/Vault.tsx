@@ -64,7 +64,7 @@ function TurnOff({ close, start }: { close: () => void; start: (args: object) =>
   );
 }
 
-export function Vault({ lib, job, busy, say, reload }: { lib: Library; job: VaultJob; busy: boolean; say: Say; reload: () => void }) {
+export function Vault({ lib, job, busy, say, reload, openBin }: { lib: Library; job: VaultJob; busy: boolean; say: Say; reload: () => void; openBin: () => void }) {
   const [s, setS] = useState<Status | null>(null), [open, setOpen] = useState<'' | 'on' | 'remove' | 'off'>('');
   const look = useCallback(() => { invoke<Status>('vault_status').then(setS, say); }, []);
   // Looked at again whenever a job begins or ends, or the library changes.
@@ -109,9 +109,8 @@ export function Vault({ lib, job, busy, say, reload }: { lib: Library; job: Vaul
         <div className="hz-row">{s.backup && <Button disabled={!idle} onClick={() => go('vault_backup', { to: s.backup })}>Back up now</Button>}
           <Button disabled={!idle} onClick={backUp}>{s.backup ? 'Back up somewhere else…' : 'Back up the vault…'}</Button>
           <Button disabled={!idle} title="Reads every encrypted file and makes sure it's whole. Damaged ones come back from the backup." onClick={() => go('vault_check')}>Check every file</Button></div></>}
-      {s.deleted + s.replaced > 0 && <div className="hz-row"><span>{[s.deleted && many(s.deleted, 'deleted file'), s.replaced && many(s.replaced, 'older version')].filter(Boolean).join(' and ')} in the vault's bin, kept for 30 days.</span>
-        {<Button variant="ghost" disabled={!idle} title="Older versions come back beside the newer one" onClick={() => invoke<number>('vault_deleted', { back: true }).then((n) => { say(`${many(n, 'file')} back in your library.`); reload(); look(); }, say)}>Put them back</Button>}
-        <Button variant="ghost" disabled={!idle} onClick={() => invoke<number>('vault_deleted', { back: false }).then((n) => { say(`${many(n, 'file')} deleted for good.`); look(); }, say)}>Empty it</Button></div>}
+      {s.deleted + s.replaced > 0 && <div className="hz-row"><span>{[s.deleted && many(s.deleted, 'deleted file'), s.replaced && many(s.replaced, 'older version')].filter(Boolean).join(' and ')} in the Bin, kept for 30 days.</span>
+        <Button icon="trash" onClick={openBin}>Open the Bin</Button></div>}
       <div className="hz-row"><Button variant="ghost" disabled={!idle || busy || inside + s.deleted + s.replaced > 0} onClick={() => setOpen('off')}>Turn off encryption…</Button>{inside + s.deleted + s.replaced > 0 && <span>Put every folder back first{s.deleted + s.replaced > 0 && ', and empty the bin'}.</span>}</div>
       <p>If Hizou itself ever stops working, the program "Hizou Rescue" in the vault folder gets your files out without it, with the password or the recovery key.</p>
       {open === 'remove' && <RemoveOriginals roots={extra} safe={s.backedUp} backUp={backUp} close={() => setOpen('')} start={(a) => start('vault_remove_originals', { ...a, roots: extra.map((r) => r.id) })} />}

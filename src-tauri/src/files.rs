@@ -207,22 +207,33 @@ pub fn to_bin(owner: isize, paths: &[PathBuf]) {
     shell(owner, FO_DELETE, &paths.iter().filter(|p| fits(p)).cloned().collect::<Vec<_>>(), None, FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING);
 }
 
+const LOOK_AGAIN: &str = "The original isn't where it was. Its drive may not be connected, or it was moved. Scan again first.";
+
+/// Does the library say there's an ordinary file besides the encrypted copy?
+fn has_original(lib: &Lib, file: i64) -> Res<bool> {
+    lib.db().query_row("select original from files where id=?1", [file], |r| r.get(0)).map_err(err)
+}
+
 /// An encrypted copy goes to the vault's own bin (secure.rs), which keeps it for a month.
 pub fn delete(lib: &Lib, owner: isize, files: &[i64]) -> Res<Done> {
     let _turn = turn(lib)?;
+    lib.expires_before(); // keeps an eye on the clock
     let (mut paths, mut vault): (Vec<(i64, PathBuf)>, Vec<i64>) = Default::default();
+    let mut unsure = 0;
     for f in files {
         match reach(lib, *f) {
+            // The original should be there and isn't: its drive is out, or it was moved. It would come back.
+            Ok((_, Some(_))) if has_original(lib, *f)? && !crate::library::emptied(lib, *f) => unsure += 1,
             Ok((_, Some(_))) => vault.push(*f),
             Ok((p, None)) if p.is_file() => paths.push((*f, p)),
             _ => {}
         }
     }
     if paths.is_empty() && vault.is_empty() {
-        return Err("These files aren't on disk any more.".into());
+        return Err(if unsure > 0 { LOOK_AGAIN } else { "These files aren't on disk any more." }.into());
     }
     to_bin(owner, &paths.iter().map(|p| p.1.clone()).collect::<Vec<_>>());
-    let all = paths.len() + vault.len();
+    let all = paths.len() + vault.len() + unsure;
     let gone: Vec<i64> = paths.iter().filter(|p| !p.1.exists()).map(|p| p.0).chain(vault).collect();
     let mut db = lib.db();
     let tx = db.transaction().map_err(err)?;
@@ -255,6 +266,7 @@ fn move_to(lib: &Lib, owner: isize, files: &[i64], to: &str) -> Res<Done> {
     if !Path::new(to).is_absolute() || !Path::new(to).is_dir() {
         return Err("That folder can't be opened.".into());
     }
+    lib.expires_before(); // keeps an eye on the clock
     let _turn = turn(lib)?;
     let root = {
         let db = lib.db();
@@ -347,7 +359,9 @@ mod tests {
         assert_eq!(scan(), crate::scan::Summary::default());
         assert!(move_to(&lib, 0, &[id], &pics.join("b").to_string_lossy()).is_err());
         // out of the library and back by hand
+        lib.set_meta("clock", Some(&(db::now() + 100 * db::DAY).to_string())).unwrap();
         move_to(&lib, 0, &[id], &out.to_string_lossy()).unwrap();
+        assert!(lib.meta("clock_reset").is_some(), "it looks at the clock first");
         assert!(out.join("one (2).png").is_file());
         assert!(lib.db().query_row("select missing from files where id=?1", [id], |r| r.get::<_, bool>(0)).unwrap());
         std::fs::rename(out.join("one (2).png"), pics.join(r"a\one (2).png")).unwrap();

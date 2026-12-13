@@ -10,7 +10,7 @@ export async function launch(data, { exe = 'src-tauri/target/release/hizou.exe',
   const started = performance.now();
   const app = spawn(resolve(exe), args, { env: { ...process.env, ...env, HIZOU_DATA: resolve(data), HIZOU_E2E_PORT: String(port) }, stdio: 'ignore' });
   let page;
-  for (let i = 0; i < 200 && !page; i++) {
+  for (let i = 0; i < 1200 && !page; i++) { // up to a minute: a busy PC can be slow
     await sleep(50);
     page = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).then((l) => l.find((t) => t.type === 'page' && t.url.startsWith('http://tauri.localhost/') && !t.url.includes('blank')), () => null);
   }

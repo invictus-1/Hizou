@@ -149,6 +149,13 @@ pub fn reach(lib: &Lib, file: i64) -> Res<(PathBuf, Option<PathBuf>)> {
     Ok((path, sealed))
 }
 
+/// Is the library folder a file is in there, but empty? Looking through it never finds out that the originals
+/// are gone, because a drive that isn't connected can look like that too.
+pub fn emptied(lib: &Lib, file: i64) -> bool {
+    let root: Result<String, _> = lib.db().query_row("select r.path from files f join folders d on d.id=f.folder_id join roots r on r.id=d.root_id where f.id=?1", [file], |r| r.get(0));
+    root.is_ok_and(|r| std::fs::read_dir(r).is_ok_and(|mut d| d.next().is_none()))
+}
+
 /// For handing a file to Windows or another program.
 pub fn on_disk(lib: &Lib, file: i64) -> Res<PathBuf> {
     match reach(lib, file)? {

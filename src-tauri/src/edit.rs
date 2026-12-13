@@ -17,6 +17,7 @@ use crate::db::{self, Lib, HAS_COVER, HAS_PREVIEW, HAS_SPRITE, IMAGE, TRIED};
 use crate::{exif, library, secure, vault};
 use rusqlite::{params, Connection};
 use serde::Serialize;
+use rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use tauri::State;
@@ -28,11 +29,11 @@ fn err(e: impl ToString) -> String {
 }
 
 /// How long an older version is kept.
-const KEPT: i64 = 30 * 24 * 3600 * 1000;
+pub const KEPT: i64 = 30 * 24 * 3600 * 1000;
 /// Larger than any photo a phone takes today.
 const MOST: usize = 400 << 20;
 /// What Hizou writes as it is.
-const OLDER: &str = "older";
+pub const OLDER: &str = "older";
 const BUSY: &str = "Hizou is busy with the vault. Try again when it's done.";
 
 fn ext_of(name: &str) -> String {
@@ -142,6 +143,7 @@ pub fn save(lib: &Lib, id: i64, bytes: Vec<u8>, ext: &str) -> Res<i64> {
 /// Puts `bytes` in the place of picture `id`. An edited one gets the photo information of the one it
 /// replaces; one brought back is written exactly as it was kept.
 fn put(lib: &Lib, id: i64, bytes: Vec<u8>, ext: &str, edited: bool) -> Res<i64> {
+    lib.expires_before(); // keeps an eye on the clock
     let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
     if secure::running() {
         return Err(BUSY.into());
@@ -266,18 +268,36 @@ fn in_vault(lib: &Lib, p: &Pic, bytes: &[u8], name: &str) -> Res<i64> {
 fn made_again(tx: &Connection, p: &Pic) -> Res<()> {
     tx.execute("update files set oshash=null,md5=null,phash=null,dur=null,w=null,h=null where id=?1", [p.id]).map_err(err)?;
     let shared: bool = tx.query_row("select exists(select 1 from files where item_id=?1 and id<>?2)", [p.item, p.id], |r| r.get(0)).map_err(err)?;
-    let item = if shared {
-        // Its copies stay as they were. The edited one gets an entry of its own, with the same tags.
-        tx.execute("insert into items(kind,title,details,date,code,director,added,favorite,organized,rating) select kind,title,details,date,code,director,added,favorite,organized,rating from items where id=?1", [p.item]).map_err(err)?;
-        let new = tx.last_insert_rowid();
-        tx.execute("insert into item_tags(item_id,tag_id,src) select ?2,tag_id,src from item_tags where item_id=?1", [p.item, new]).map_err(err)?;
-        tx.execute("insert into not_tags(item_id,tag_id) select ?2,tag_id from not_tags where item_id=?1", [p.item, new]).map_err(err)?;
-        tx.execute("update files set item_id=?2,main=1 where id=?1", [p.id, new]).map_err(err)?;
-        tx.execute("update files set main=1 where id=(select min(id) from files where item_id=?1) and not exists(select 1 from files where item_id=?1 and main=1)", [p.item]).map_err(err)?;
-        new
-    } else {
-        p.item
-    };
+    let item = if shared { own_entry(tx, p.id, p.item)? } else { p.item };
+    fresh_look(tx, item)
+}
+
+/// The file gets an entry of its own, with the same tags. Its copies stay as they were.
+fn own_entry(tx: &Connection, id: i64, item: i64) -> Res<i64> {
+    tx.execute("insert into items(kind,title,details,date,code,director,added,favorite,organized,rating) select kind,title,details,date,code,director,added,favorite,organized,rating from items where id=?1", [item]).map_err(err)?;
+    let new = tx.last_insert_rowid();
+    tx.execute("insert into item_tags(item_id,tag_id,src) select ?2,tag_id,src from item_tags where item_id=?1", [item, new]).map_err(err)?;
+    tx.execute("insert into not_tags(item_id,tag_id) select ?2,tag_id from not_tags where item_id=?1", [item, new]).map_err(err)?;
+    tx.execute("update files set item_id=?2,main=1 where id=?1", [id, new]).map_err(err)?;
+    tx.execute("update files set main=1 where id=(select min(id) from files where item_id=?1) and not exists(select 1 from files where item_id=?1 and main=1)", [item]).map_err(err)?;
+    Ok(new)
+}
+
+/// A deleted copy of a video is back. If the copies that stayed were changed meanwhile, it isn't one of
+/// them any more.
+pub fn apart(tx: &Connection, id: i64) -> Res<()> {
+    let item: Option<i64> = tx
+        .query_row("select f.item_id from files f where f.id=?1 and f.oshash is not null and exists(select 1 from files g where g.item_id=f.item_id and g.id<>f.id and g.missing=0 and g.oshash is not null)
+            and not exists(select 1 from files g where g.item_id=f.item_id and g.id<>f.id and g.missing=0 and g.oshash=f.oshash and g.size=f.size)", [id], |r| r.get(0))
+        .optional()
+        .map_err(err)?;
+    let Some(item) = item else { return Ok(()) };
+    let new = own_entry(tx, id, item)?;
+    fresh_look(tx, new)
+}
+
+/// The entry's cover and automatic tags are made again.
+fn fresh_look(tx: &Connection, item: i64) -> Res<()> {
     tx.execute("update items set media=media&~?2 where id=?1", params![item, HAS_COVER | HAS_PREVIEW | HAS_SPRITE | TRIED]).map_err(err)?;
     for sql in ["delete from auto.found where item_id=?1", "delete from auto.prints where item_id=?1", "delete from auto.alike where a=?1 or b=?1"] {
         tx.execute(sql, [item]).map_err(err)?;
@@ -300,6 +320,10 @@ fn keep(lib: &Lib, id: i64, path: &Path) -> Res<()> {
     let plain = std::fs::read(path).map_err(|e| format!("Couldn't read {}: {e}", path.display()))?;
     let ext = ext_of(&path.file_name().unwrap_or_default().to_string_lossy());
     let ext = if ext.is_empty() || !ext.bytes().all(|b| b.is_ascii_alphanumeric()) { "bin".to_string() } else { ext };
+    keep_this(lib, id, &ext, &plain)
+}
+
+fn keep_this(lib: &Lib, id: i64, ext: &str, plain: &[u8]) -> Res<()> {
     std::fs::create_dir_all(lib.media(OLDER)).map_err(err)?;
     let mut at = db::now();
     let rel = loop {
@@ -312,10 +336,10 @@ fn keep(lib: &Lib, id: i64, path: &Path) -> Res<()> {
     };
     // With Maximum security on, it's never on the disk as it is.
     match lib.keys() {
-        Some(k) => vault::write_whole(&lib.media(&format!("{rel}.{}", db::PICTURE)), &vault::seal_picture(&k, &rel, &plain)?)?,
-        None => vault::write_whole(&lib.media(&rel), &plain)?,
+        Some(k) => vault::write_whole(&lib.media(&format!("{rel}.{}", db::PICTURE)), &vault::seal_picture(&k, &rel, plain)?)?,
+        None => vault::write_whole(&lib.media(&rel), plain)?,
     }
-    if lib.picture(&rel).as_deref() != Some(&plain[..]) {
+    if lib.picture(&rel).as_deref() != Some(plain) {
         return Err("The picture as it was couldn't be kept, so nothing was changed.".into());
     }
     Ok(())
@@ -352,7 +376,7 @@ pub fn older(lib: &Lib, id: i64) -> Res<Vec<Older>> {
 }
 
 /// Everything in `media/older`: its name (without the sealed ending), time and kind.
-fn kept(lib: &Lib) -> Vec<(String, i64, String)> {
+pub fn kept(lib: &Lib) -> Vec<(String, i64, String)> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(lib.media(OLDER)).into_iter().flatten().flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
@@ -414,12 +438,23 @@ pub fn tidy_up(lib: &Lib) {
 
 /// Deletes older versions that waited 30 days. (Those in the vault's bin go with it: secure.rs.)
 pub fn forget_old(lib: &Lib) {
-    let limit = db::now() - KEPT;
+    let limit = lib.expires_before().unwrap_or(0);
+    let now = db::now();
     for e in std::fs::read_dir(lib.media(OLDER)).into_iter().flatten().flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
         let at = n.split('.').nth(1).and_then(|a| a.parse::<i64>().ok());
-        if at.is_some_and(|a| a < limit) || n.ends_with(".partial") {
+        if at.is_some_and(|a| (db::SANE..limit).contains(&a)) || n.ends_with(".partial") {
             let _ = std::fs::remove_file(e.path());
+        } else if now >= db::SANE && at.is_some_and(|a| a < db::SANE || a > now + db::DAY) {
+            // Kept while the clock was wrong: the 30 days begin now. (Each is sealed to its name, so it's
+            // kept again under the right one, and goes only when that was read back.)
+            let name = n.strip_suffix(&format!(".{}", db::PICTURE)).unwrap_or(&n);
+            let part: Vec<&str> = name.split('.').collect();
+            if let (&[id, _, ext], Some(b)) = (&part[..], lib.picture(&format!("{OLDER}/{name}"))) {
+                if id.parse().is_ok_and(|id| keep_this(lib, id, ext, &b).is_ok()) {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
         }
     }
 }
@@ -707,6 +742,39 @@ mod tests {
         std::fs::rename(s.lib.media(&format!("{OLDER}/{name}")), s.lib.media(&format!("{OLDER}/{old}"))).unwrap();
         forget_old(&s.lib);
         assert!(kept_files(&s).is_empty());
+    }
+
+    #[test]
+    fn older_versions_with_a_wrong_date_wait_from_today() {
+        for sealed in [false, true] {
+            let s = set(if sealed { "wrong-sealed" } else { "wrong" });
+            if sealed {
+                on(&s, 0);
+            }
+            let sea = id(&s.lib, "sea.png");
+            let was = std::fs::read(s.pics.join("sea.png")).unwrap();
+            // Two of the same picture, so that they'd get the same name: one from 2010, one from next year.
+            for at in [1_262_304_000_000, db::now() + 365 * db::DAY] {
+                let rel = format!("{OLDER}/{sea}.{at}.png");
+                std::fs::create_dir_all(s.lib.media(OLDER)).unwrap();
+                match s.lib.keys() {
+                    Some(k) => std::fs::write(s.lib.media(&format!("{rel}.{}", db::PICTURE)), vault::seal_picture(&k, &rel, &was).unwrap()).unwrap(),
+                    None => std::fs::write(s.lib.media(&rel), &was).unwrap(),
+                }
+            }
+            forget_old(&s.lib);
+            let files = kept_files(&s);
+            assert_eq!(files.len(), 2, "{files:?}");
+            for n in &files {
+                let at: i64 = n.split('.').nth(1).unwrap().parse().unwrap();
+                assert!((at - db::now()).abs() < db::DAY);
+                assert_eq!(n.ends_with(db::PICTURE), sealed);
+                assert_eq!(s.lib.picture(&format!("{OLDER}/{}", n.trim_end_matches(&format!(".{}", db::PICTURE)))).unwrap(), was);
+            }
+            // The next time, they stay as they are.
+            forget_old(&s.lib);
+            assert_eq!(kept_files(&s), files);
+        }
     }
 
     #[test]

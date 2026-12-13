@@ -8,7 +8,7 @@ import { Button, cx, Icon, IconButton, type IconName } from '../ui';
 import { Grid } from './Grid';
 import { Choice } from './Sheet';
 
-export type Place = View | { t: 'hall' } | { t: 'search' };
+export type Place = View | { t: 'hall' } | { t: 'search' } | { t: 'bin' };
 /** A page, and what was typed and chosen on it, so going back finds it as it was. */
 export type Page = { v: Place; text: string; filter: Filter; /** The picture you were on when you closed it. */ seen: number };
 export const page = (v: Place): Page => ({ v, text: '', filter: NO_FILTER, seen: -1 });
@@ -20,9 +20,10 @@ const tidy = (f: Filter) => (JSON.stringify(f) === JSON.stringify(NO_FILTER) ? N
 type List = ReturnType<typeof entries>;
 const count = (list: List) => { const f = list.filter((e) => e.folder).length, n = list.length - f; return [f && many(f, 'folder'), n && many(n, 'file')].filter(Boolean).join(', '); };
 
-export function Wall({ lib, top, change, back, go, list, sort, mode, size, asked, deep, tools, open, hold }: {
+export function Wall({ lib, top, change, back, go, list, sort, mode, size, asked, deep, tools, open, hold, picked, setPicked }: {
   lib: Library; top: Page; change: (c: Partial<Page>) => void; back: () => void; go: (v: Place) => void; list: List; sort: Sort; mode: Mode; size: number; asked: boolean;
   /** Not one of the pages in the bar, so it needs a way back. */ deep: boolean; tools: () => void; open: (i: number) => void; hold: (i: number) => void;
+  /** The files that are selected, by number. */ picked: ReadonlySet<number>; setPicked: (p: ReadonlySet<number>) => void;
 }) {
   const { v, text, filter } = top, searching = v.t === 'search', key = viewKey(v as View);
   const [finding, setFinding] = useState(searching || !!text), field = useRef<HTMLInputElement>(null);
@@ -33,7 +34,8 @@ export function Wall({ lib, top, change, back, go, list, sort, mode, size, asked
   const hot = tidy({ ...filter, tags: [] }) !== NO_FILTER;
   return (
     <div className="ph-page">
-      <header className="ph-bar">
+      {picked.size > 0 ? <header className="ph-bar ph-picking"><IconButton icon="close" label="Stop selecting" onClick={() => setPicked(new Set())} /><b role="status">{picked.size.toLocaleString()} selected</b>
+        <Button variant="ghost" onClick={() => { const all = list.flatMap((e) => (e.row ? [e.row.id] : [])); setPicked(new Set(all.every((id) => picked.has(id)) ? [] : all)); }}>All</Button></header> : <header className="ph-bar">
         {(deep || (finding && !searching)) && <IconButton icon="back" label="Back" onClick={() => { if (finding && !searching) { setFinding(false); change({ text: '' }); } else back(); }} />}
         {finding ? <label className="ph-find"><Icon name="search" size={18} /><input ref={field} value={text} autoFocus={!searching} enterKeyHint="search" autoComplete="off" autoCapitalize="none" spellCheck={false} aria-label="Search" placeholder={title ? `Search in ${title}` : 'Names and tags'}
           onChange={(e) => change({ text: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
@@ -41,7 +43,7 @@ export function Wall({ lib, top, change, back, go, list, sort, mode, size, asked
           : <b className={cx(!deep && 'first')}>{title}</b>}
         {!finding && <IconButton icon="search" label="Search here" onClick={() => setFinding(true)} />}
         <IconButton icon="filter" label="Sort and filter" className={cx(hot && 'hz-hot')} onClick={tools} />
-      </header>
+      </header>}
       {(ideas.length > 0 || filter.tags.length > 0) && <div className="ph-ideas">
         {filter.tags.map((id) => <button key={id} type="button" className="on" aria-label={`Without ${lib.tagById.get(id)?.name} again`} onClick={() => change({ filter: tidy({ ...filter, tags: filter.tags.filter((x) => x !== id) }) })}>{lib.tagById.get(id)?.name}<Icon name="close" size={14} /></button>)}
         {ideas.map((t) => <button key={t.id} type="button" onClick={() => change({ text: '', filter: { ...filter, tags: [...filter.tags, t.id] } })}>{t.name}<em>{t.n.toLocaleString()}</em></button>)}</div>}
@@ -49,7 +51,7 @@ export function Wall({ lib, top, change, back, go, list, sort, mode, size, asked
         {used.length > 0 ? <section><h2>Tags</h2><div className="ph-tags">{used.slice(0, 300).map((t) => <button key={t.id} type="button" className={cx(t.kind === 1 && 'who')} onClick={() => go({ t: 'tag', id: t.id })}>{t.name}<em>{t.n.toLocaleString()}</em></button>)}</div>
           {used.length > 300 && <p>These are the 300 most used. Search for any of the other {(used.length - 300).toLocaleString()}.</p>}</section>
           : <section><p>Tags show up here once your library has some.</p></section>}</div>
-        : list.length ? <Grid {...{ lib, list, size, mode, sort }} seen={top.seen} place={key + (asked ? '?' : '')} acts={{ open, hold }} head={<p className="ph-count">{count(list)}</p>} />
+        : list.length ? <Grid {...{ lib, list, size, mode, sort, picked }} seen={top.seen} place={key + (asked ? '?' : '')} acts={{ open, hold }} head={<p className="ph-count">{count(list)}</p>} />
         : <div className="hz-none"><p>{asked ? 'Nothing here fits that.' : v.t === 'favorites' ? 'What you give a heart ends up here.' : v.t === 'continue' ? 'Videos you stop halfway wait here.' : 'There is nothing here.'}</p></div>}
     </div>
   );
@@ -57,7 +59,7 @@ export function Wall({ lib, top, change, back, go, list, sort, mode, size, asked
 
 /** What isn't in the bar. */
 function Shelf({ lib, go }: { lib: Library; go: (v: Place) => void }) {
-  const list: Array<[Place, IconName, string]> = [[{ t: 'recent' }, 'history', 'Recently played'], [{ t: 'continue' }, 'resume', 'Continue watching'], [{ t: 'favorites' }, 'heart', 'Favorites'],
+  const list: Array<[Place, IconName, string]> = [[{ t: 'recent' }, 'history', 'Recently played'], [{ t: 'continue' }, 'resume', 'Continue watching'], [{ t: 'favorites' }, 'heart', 'Favorites'], [{ t: 'bin' }, 'trash', 'Bin'],
     ...lib.collections.map((c): [Place, IconName, string] => [{ t: 'collection', id: c.id }, 'stack', c.name]), ...lib.smart.map((s): [Place, IconName, string] => [{ t: 'smart', id: s.id }, 'spark', s.name])];
   return <section className="ph-shelf">{list.map(([to, icon, name]) => <button key={viewKey(to as View)} type="button" onClick={() => go(to)}><Icon name={icon} /><span>{name}</span></button>)}</section>;
 }

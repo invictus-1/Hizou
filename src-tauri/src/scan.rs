@@ -156,7 +156,7 @@ fn md5_of(path: &Path) -> std::io::Result<String> {
 }
 
 /// Saved again since? An hour exactly is summer time on an old drive, and Stash kept whole seconds.
-fn touched(a: i64, b: i64) -> bool {
+pub fn touched(a: i64, b: i64) -> bool {
     let d = (a - b).abs();
     d >= 1000 && (d - 3_600_000).abs() > 2000
 }
@@ -175,6 +175,7 @@ pub fn another_name(db: &rusqlite::Connection, folder: i64, dir: &str, name: &st
 }
 
 pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
+    lib.expires_before(); // keeps an eye on the clock
     let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
     let mut sum = Summary::default();
     progress("Looking through your folders", 0, 0);
@@ -256,6 +257,23 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
         }
     }
 
+    // Deleted ones whose encrypted copy waits in the bin. Their entry is kept for them: another file that
+    // gets their name is a file of its own, or else the one in the bin would pass for it.
+    let waits: HashSet<i64> = {
+        let db = lib.db();
+        let mut st = db.prepare("select file_id from vault_trash where replaced=0 and at>0").map_err(err)?;
+        let ids = st.query_map([], |r| r.get(0)).map_err(err)?;
+        ids.collect::<Result<_, _>>().map_err(err)?
+    };
+    // Put back by another app, or another file with its name? Its encrypted copy in the bin says, if it can
+    // be opened.
+    let returned: HashMap<i64, Option<bool>> = found
+        .par_iter()
+        .filter_map(|f| {
+            let k = known.get(&key(&f.dir, &f.name)).filter(|k| k.missing && waits.contains(&k.id))?;
+            Some((k.id, crate::secure::same_as_waiting(lib, k.id, &Path::new(&f.dir).join(&f.name))))
+        })
+        .collect();
     // A new date on a video is often only that. Its content says whether it was really changed.
     let same: HashSet<i64> = found
         .par_iter()
@@ -265,6 +283,9 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
             // The original is back: only if it's the same to the last byte.
             if k.copy == Copy_::Only {
                 return (k.size == f.size && crate::secure::same_as(lib, k.id, &path)).then_some(k.id);
+            }
+            if let Some(sure) = returned.get(&k.id) {
+                return sure.unwrap_or(k.size == f.size && !touched(k.mtime, f.mtime)).then_some(k.id);
             }
             let ask = f.kind == VIDEO && k.size == f.size && touched(k.mtime, f.mtime) && k.oshash.is_some();
             (ask && oshash(&path).ok() == k.oshash).then_some(k.id)
@@ -278,6 +299,7 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
     // Files where we left them
     let mut fresh: Vec<Found> = Vec::new();
     let mut edits: Vec<Known> = Vec::new();
+    let mut came: Vec<i64> = Vec::new(); // missing ones that are back
     {
         let mut db = lib.db();
         let tx = db.transaction().map_err(err)?;
@@ -300,15 +322,25 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
                     tx.execute("update files set name=?2 where id=?1", params![k.id, name]).map_err(err)?;
                     fresh.push(f);
                 }
+                Some(k) if returned.contains_key(&k.id) && !same.contains(&k.id) => {
+                    let name = another_name(&tx, k.folder, &f.dir, &k.name)?;
+                    tx.execute("update files set name=?2 where id=?1", params![k.id, name]).map_err(err)?;
+                    fresh.push(f);
+                }
                 Some(k) => {
                     let edited = k.size != f.size || (touched(k.mtime, f.mtime) && !same.contains(&k.id));
                     if edited || (k.mtime - f.mtime).abs() >= 1000 || k.btime != f.btime || k.missing {
-                        tx.execute("update files set size=?2,mtime=?3,btime=?4,missing=0 where id=?1", params![k.id, f.size, f.mtime, f.btime]).map_err(err)?;
+                        tx.execute("update files set size=?2,mtime=?3,btime=?4,missing=0,original=1 where id=?1", params![k.id, f.size, f.mtime, f.btime]).map_err(err)?;
                         sum.back += k.missing as usize;
                         sum.changed += !k.missing as usize;
                     }
+                    if returned.get(&k.id) == Some(&Some(true)) {
+                        crate::secure::take_back(&tx, k.id)?;
+                    }
                     if edited {
                         edits.push(k);
+                    } else if k.missing {
+                        came.push(k.id);
                     }
                 }
                 None => fresh.push(f),
@@ -371,17 +403,21 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
                 }
             })
             .collect();
-        // Ones that have an encrypted copy, which says for sure whether this is something else.
-        let others: Vec<HashSet<i64>> = batch
+        // Ones that have an encrypted copy, which says for sure whether this is something else. (Deleted ones
+        // have theirs in the bin. They only count if it says that this is the same file.)
+        let (others, sures): (Vec<HashSet<i64>>, Vec<HashSet<i64>>) = batch
             .par_iter()
             .map(|f| {
                 let path = Path::new(&f.dir).join(&f.name);
-                gone.get(&(f.kind, f.size)).into_iter().flatten().filter(|k| k.copy == Copy_::Beside && crate::secure::differs(lib, k.id, &path)).map(|k| k.id).collect()
+                let all = || gone.get(&(f.kind, f.size)).into_iter().flatten();
+                let (yes, no): (Vec<&Known>, Vec<&Known>) = all().filter(|k| k.missing && waits.contains(&k.id)).partition(|k| crate::secure::same_as_waiting(lib, k.id, &path) == Some(true));
+                let other: HashSet<i64> = all().filter(|k| k.copy == Copy_::Beside && crate::secure::differs(lib, k.id, &path)).chain(no).map(|k| k.id).collect();
+                (other, yes.into_iter().map(|k| k.id).collect::<HashSet<i64>>())
             })
-            .collect();
+            .unzip();
         let mut db = lib.db();
         let tx = db.transaction().map_err(err)?;
-        for ((f, hash), other) in batch.iter().zip(hashes).zip(others) {
+        for (((f, hash), other), sure) in batch.iter().zip(hashes).zip(others).zip(sures) {
             let (root_id, root, ..) = &roots[f.root];
             let folder = db::ensure_folder(&tx, *root_id, root, &f.dir).map_err(err)?;
             let old = gone.get_mut(&(f.kind, f.size)).and_then(|list| {
@@ -395,7 +431,9 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
                     let mut all = list.iter().enumerate().filter(|(_, k)| maybe(k) && date(k)).map(|x| x.0);
                     all.next().filter(|_| all.next().is_none())
                 };
-                let at = exact
+                let certain = list.iter().position(|k| sure.contains(&k.id));
+                let at = certain
+                    .or(exact)
                     .or_else(|| list.iter().position(|k| maybe(k) && date(k) && name(k)))
                     .or_else(only)
                     // A name alone isn't enough to give it someone else's encrypted copy.
@@ -404,6 +442,12 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
             });
             if let Some(k) = old {
                 tx.execute("update files set folder_id=?2,name=?3,mtime=?4,btime=?5,missing=0,original=1 where id=?1", params![k.id, folder, f.name, f.mtime, f.btime]).map_err(err)?;
+                if sure.contains(&k.id) {
+                    crate::secure::take_back(&tx, k.id)?;
+                }
+                if k.missing {
+                    came.push(k.id);
+                }
                 sum.moved += 1;
                 sum.missing = sum.missing.saturating_sub((!k.missing && k.copy == Copy_::None) as usize);
                 continue;
@@ -445,6 +489,9 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
         if let Ok(h) = oshash(&Path::new(&dir).join(name)).or_else(|_| sealed()) {
             lib.db().execute("update files set oshash=?2 where id=?1", params![id, h]).map_err(err)?;
         }
+    }
+    for id in came {
+        crate::edit::apart(&lib.db(), id)?;
     }
     // A copy is as long and as big as the one it's a copy of.
     lib.db()

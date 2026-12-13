@@ -279,6 +279,38 @@ impl Lib {
         }
     }
 
+    /// What was deleted before this has waited its 30 days. None if nothing may go for its age right now:
+    /// the clock can't be right, or it jumped. Then everything waits another 30 days from here, because
+    /// nobody can say which of the dates are true. More than 35 days since the last time also counts as a
+    /// jump: an empty battery or a clock set ahead looks just the same. Whatever
+    /// deletes or replaces something asks too, so that a jump around that moment is noticed. (Never call it
+    /// while holding `db()`.)
+    pub fn expires_before(&self) -> Option<i64> {
+        const KEPT: i64 = 30 * DAY;
+        let now = now();
+        if now < SANE || self.waiting() {
+            return None;
+        }
+        let get = |k: &str| self.meta(k).and_then(|v| v.parse::<i64>().ok());
+        let set = |k: &str, v: i64| self.set_meta(k, Some(&v.to_string())).ok();
+        let (seen, high) = (get("clock"), get("clock_high"));
+        let back = seen.filter(|s| now < s - DAY);
+        // Back where it was before it went back: what was deleted in between has a date that's too early.
+        let again = back.is_none() && high.is_some_and(|h| now >= h - DAY);
+        if back.is_some() || again || seen.is_some_and(|s| now > s + 35 * DAY) {
+            set("clock_reset", now)?;
+            match back {
+                Some(s) => set("clock_high", s.max(high.unwrap_or(0)))?,
+                None if again => self.set_meta("clock_high", None).ok()?,
+                None => {}
+            }
+        }
+        if seen != Some(now) {
+            set("clock", now)?;
+        }
+        get("clock_reset").is_none_or(|r| r < now - KEPT).then_some(now - KEPT)
+    }
+
     pub fn meta(&self, key: &str) -> Option<String> {
         self.db().query_row("select value from meta where key=?1", [key], |r| r.get(0)).ok()
     }
@@ -548,6 +580,11 @@ pub fn open_readonly(path: &Path) -> Result<Connection, String> {
 pub fn err(e: rusqlite::Error) -> String {
     format!("Library database: {e}")
 }
+
+/// The first of January 2026. No Hizou that keeps deleted files is older, so a clock that says less is
+/// wrong, and so is a date from before it. Nothing is deleted for its age by one of those.
+pub const SANE: i64 = 1_767_225_600_000;
+pub const DAY: i64 = 24 * 3600 * 1000;
 
 pub fn now() -> i64 {
     chrono::Utc::now().timestamp_millis()

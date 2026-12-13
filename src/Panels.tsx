@@ -1,4 +1,5 @@
 // Details, the image viewer, stats, settings and the first-run screen.
+import { Filmstrip } from './Filmstrip';
 import { useZoom } from './Files';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -173,6 +174,7 @@ export function Viewer({ lib, rows, start, show, onClose, say, edit }: { lib: Li
   const [strip, setStrip] = useState(false);
   const [playing, setPlaying] = useState(!!show);
   const [pace, setPace] = useSaved<string>('pace', '7');
+  const [film, setFilm] = useSaved('film', true), small = film && !strip && rows.length > 1;
   const [quiet, setQuiet] = useState(false);
   const zoom = useZoom();
   useEffect(zoom.reset, [i, strip]);
@@ -181,7 +183,7 @@ export function Viewer({ lib, rows, start, show, onClose, say, edit }: { lib: Li
   const last = useRef(0);
   const go = (by: number) => setI((n) => Math.max(0, Math.min(rows.length - 1, n + by)));
   const shell = useRef<HTMLDivElement>(null);
-  const page = () => { const b = shell.current!.getBoundingClientRect(); return new DOMRect(b.x, b.y + 44, b.width, b.height - 44); };
+  const page = () => { const b = shell.current!.getBoundingClientRect(); return new DOMRect(b.x, b.y + 44, b.width, b.height - 44 - (shell.current!.querySelector<HTMLElement>('.hz-film')?.offsetHeight ?? 0)); };
   useLayoutEffect(() => { if (!show) grow(rows[start], page()); return settle; }, []);
   useEffect(() => { if (i !== start || strip) settle(); }, [i, strip]);
   const close = async () => {
@@ -200,6 +202,7 @@ export function Viewer({ lib, rows, start, show, onClose, say, edit }: { lib: Li
       if (e.ctrlKey) return;
       if (k === 'Escape' || k === 'Backspace') close();
       else if (k === 's' || k === 'S') setStrip((s) => !s);
+      else if ((k === 't' || k === 'T') && !strip) setFilm(!film);
       else if ((k === 'p' || k === 'P') && !strip) setPlaying(!playing);
       else if (k === ' ' && playing) { e.preventDefault(); setPlaying(false); }
       else if ((k === 'e' || k === 'E') && editable(r)) { setPlaying(false); edit(r); }
@@ -244,12 +247,14 @@ export function Viewer({ lib, rows, start, show, onClose, say, edit }: { lib: Li
         {on && <Pick label="" value={pace} options={PACES as Record<string, string>} onChange={setPace} />}
         {rows.length > 1 && !strip && <IconButton icon={on ? 'pause' : 'play'} label={on ? 'Stop the slideshow (P)' : 'Slideshow (P)'} onClick={() => setPlaying(!playing)} />}
         {!strip && editable(r) && <IconButton icon="pen" label="Edit (E)" onClick={() => { setPlaying(false); edit(r); }} />}
+        {rows.length > 1 && !strip && <IconButton icon="film" label={film ? 'Hide the small pictures (T)' : 'Show the small pictures (T)'} active={film} onClick={() => setFilm(!film)} />}
         <IconButton icon={strip ? 'image' : 'list'} label={strip ? 'One page at a time (S)' : 'Scroll all pages (S)'} onClick={() => setStrip(!strip)} />
       </div>
       {strip
         ? <div ref={box} className="hz-strip" onScroll={track}>{rows.map((p, n) => <img key={p.id} data-p={n} src={fileUrl(lib, p)} alt="" loading="lazy" style={{ aspectRatio: p.w && p.h ? `${p.w} / ${p.h}` : '3 / 4' }} />)}</div>
         : <div className={cx('hz-page', zoom.at.k > 1 && 'zoomed')} {...zoom.hand} onDoubleClick={zoom.reset} onClick={(e) => { if (zoom.at.k === 1) go(e.clientX < innerWidth / 3 ? -1 : 1); }} onWheel={(e) => { if (e.ctrlKey || zoom.at.k > 1) return zoom.wheel(e); const t = performance.now(); if (t - last.current > 60) { last.current = t; go(Math.sign(e.deltaY)); } }}>
           <img key={r.id} src={fileUrl(lib, r)} alt="" draggable={false} style={zoom.style} /></div>}
+      {small && <Filmstrip {...{ lib, rows }} at={i} go={setI} size={56} />}
     </div>
   );
 }
@@ -396,8 +401,8 @@ function GatePassword({ has, vault, say, done }: { has: boolean; vault: boolean;
 export type Taps = { image: 'details' | 'open'; video: 'details' | 'open' };
 const TAPS = { details: 'Shows its details', open: 'Opens it right away' };
 
-export function Settings({ vault, lib, busy, theme, setTheme, addFolder, scan, reload, after, say, update, setUpdate, atHome, setAtHome, taps, setTaps }: {
-  vault: VaultJob; atHome: boolean; setAtHome: (on: boolean) => void; taps: Taps; setTaps: (t: Taps) => void;
+export function Settings({ openBin, vault, lib, busy, theme, setTheme, addFolder, scan, reload, after, say, update, setUpdate, atHome, setAtHome, taps, setTaps }: {
+  openBin: () => void; vault: VaultJob; atHome: boolean; setAtHome: (on: boolean) => void; taps: Taps; setTaps: (t: Taps) => void;
   lib: Library; busy: boolean; theme: string; setTheme: (t: string) => void; addFolder: () => void; scan: () => void; reload: () => void; after: () => Promise<void>; say: Say; update: Update | null; setUpdate: (u: Update) => void;
 }) {
   const [old, setOld] = useState('');
@@ -416,7 +421,7 @@ export function Settings({ vault, lib, busy, theme, setTheme, addFolder, scan, r
         <p>Hizou shows these folders and everything inside them, right where they are, and checks them each time it starts. Files only move or go to the Recycle Bin when you say so.</p>
         {!lib.ffmpeg && <p>The short clips that play when the mouse is over a video, and automatic tags for videos, need ffmpeg. It's a free program that isn't on this PC. To add it, type <code>winget install Gyan.FFmpeg</code> in Windows Terminal, then restart Hizou.</p>}</section>
       <GatePassword has={lib.hasGate} vault={lib.sealed} say={say} done={reload} />
-      <Vault lib={lib} job={vault} busy={busy} say={say} reload={reload} />
+      <Vault lib={lib} job={vault} busy={busy} say={say} reload={reload} openBin={openBin} />
       <section><h2>Private folders</h2>
         <p>Folders ticked Private stay out of sight, with their plays and stats, until you enter the PIN. This hides them inside Hizou, and doesn't encrypt anything by itself.</p>
         <div className="hz-row">{lib.hasPin && <input className="hz-input" type="password" placeholder="Current PIN" aria-label="Current PIN" value={old} onChange={(e) => setOld(e.target.value)} />}

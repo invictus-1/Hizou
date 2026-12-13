@@ -17,9 +17,9 @@ export function Worlds({ theme, setTheme, plain }: { theme: string; setTheme: (t
     {plain && <><h3>Or just colors, with the storehouse doors</h3><div className="hz-themes">{swatches(THEMES)}</div></>}</>;
 }
 
-export function Settings({ lib, job, vault, start, reload, from, away, patience, setPatience, theme, setTheme, autoTurn, setAutoTurn, shut, bring, back, say }: {
+export function Settings({ lib, job, vault, start, reload, from, away, patience, setPatience, theme, setTheme, autoTurn, setAutoTurn, film, setFilm, openBin, shut, bring, back, say }: {
   lib: Library | null; /** What's being done in the background. */ job: string; vault: VaultJob; start: Start; reload: () => void; from: string | null; /** Files in the library that aren't on this phone. */ away: number; patience: number; setPatience: (m: number) => void;
-  theme: string; setTheme: (t: string) => void; autoTurn: boolean; setAutoTurn: (on: boolean) => void; shut: () => void; bring: (what: What) => void; back: () => void; say: Say;
+  theme: string; setTheme: (t: string) => void; autoTurn: boolean; setAutoTurn: (on: boolean) => void; film: boolean; setFilm: (on: boolean) => void; openBin: () => void; shut: () => void; bring: (what: What) => void; back: () => void; say: Say;
 }) {
   const [own, setOwn] = useState<Own | null>(null), [asked, setAsked] = useState<OwnFolder | null>(null), [s, setS] = useState<VaultStatus | null>(null);
   const [page, setPage] = useState<'' | 'gate' | 'change' | 'keys' | 'where'>(''), [plan, setPlan] = useState<{ id: number; guard: number } | null>(null), [removing, setRemoving] = useState(false);
@@ -74,7 +74,7 @@ export function Settings({ lib, job, vault, start, reload, from, away, patience,
             {left > 0 && now && <><p>{many(left, 'file')} in these folders {left === 1 ? "isn't" : "aren't"} encrypted yet.</p><Button variant="primary" icon="lock" onClick={() => run('vault_encrypt')}>Encrypt {left === 1 ? 'it' : 'them'}</Button></>}
             {extra.length > 0 && <><p>{many(extra.reduce((n, f) => n + f.originals, 0), 'original')} of encrypted files {extra.reduce((n, f) => n + f.originals, 0) === 1 ? 'is' : 'are'} still in {extra.map((f) => last(f.path)).join(', ')}.</p><Button variant="danger" icon="trash" onClick={() => setRemoving(true)}>Remove the originals…</Button></>}</>}
           <Button icon="plus" onClick={() => bring('own')}>Add folders</Button></section>
-        {s && <Looking {...{ s, from, busy, run, say, reload }} />}
+        {s && <Looking {...{ s, from, busy, run, openBin }} />}
         {start.left && <section><h2>From before</h2><p>An earlier Hizou on this phone left encrypted files behind.</p><Button icon="lock" onClick={() => bring('left')}>Open them again</Button></section>}
         <section><h2>Library from your PC</h2>
           {from ? <><p>{away > 0 && `${many(away, 'more file')} ${away === 1 ? 'is' : 'are'} in the library but not in the folder you copied, so ${away === 1 ? "it isn't" : "they aren't"} shown.`}</p>
@@ -82,6 +82,8 @@ export function Settings({ lib, job, vault, start, reload, from, away, patience,
           <p>Hizou only reads this folder. Favorites, tags and counts you change here stay on this phone, and opening a newer copy replaces them. Folders on this phone keep theirs.</p></> : <p>An encrypted copy of your PC's library opens here too, next to what's on the phone.</p>}
           <Button icon="folder" onClick={() => bring('pc')}>{from ? 'Open a newer copy, or another one' : 'Open a copy'}</Button></section>
         <section><h2>Videos</h2><Choice label="When one opens" value={autoTurn ? 1 : 0} options={[[1, 'Turn it the way it fits'], [0, 'Leave it as I hold the phone']]} onChange={(v) => setAutoTurn(!!v)} /></section>
+        <section><h2>Full screen</h2><Choice label="Small pictures at the bottom" value={film ? 1 : 0} options={[[1, 'Show them'], [0, 'Leave them out']]} onChange={(v) => setFilm(!!v)} /></section>
+        <section><h2>Bin</h2><p>What you delete waits there for 30 days.</p><Button icon="trash" onClick={openBin}>Open the Bin</Button></section>
         <section><h2>World</h2><Worlds theme={theme} setTheme={setTheme} plain /></section>
         <section><h2>Internet</h2><p>Hizou on the phone doesn't have Android's permission for the internet. It can't send or fetch anything, not even by mistake.</p></section>
       </div>

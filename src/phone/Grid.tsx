@@ -6,28 +6,29 @@ import { cx, Icon } from '../ui';
 
 export type GridActs = { open: (i: number) => void; hold: (i: number) => void };
 
-/** A tap opens, holding shows the details. Scrolling is neither. */
+/** A tap opens, holding selects. Scrolling is neither. */
 function useHold(acts: React.MutableRefObject<GridActs>, i: number) {
   const at = useRef({ x: 0, y: 0, t: 0, held: false });
   const stop = () => clearTimeout(at.current.t);
   useEffect(() => stop, []);
   return {
-    onPointerDown: (e: React.PointerEvent) => { stop(); at.current = { x: e.clientX, y: e.clientY, held: false, t: window.setTimeout(() => { at.current.held = true; acts.current.hold(i); }, 420) }; },
+    onPointerDown: (e: React.PointerEvent) => { stop(); at.current = { x: e.clientX, y: e.clientY, held: false, t: window.setTimeout(() => { at.current.held = true; navigator.vibrate?.(12); acts.current.hold(i); }, 420) }; },
     onPointerMove: (e: React.PointerEvent) => { if (Math.hypot(e.clientX - at.current.x, e.clientY - at.current.y) > 10) stop(); },
     onPointerUp: stop, onPointerCancel: stop,
     onClick: () => { if (!at.current.held) acts.current.open(i); at.current.held = false; },
   };
 }
 
-const Cell = memo(function Cell({ lib, e, i, acts, style, pic, names, sort }: { lib: Library; e: Entry; i: number; acts: React.MutableRefObject<GridActs>; style: React.CSSProperties; pic: number; names: boolean; sort: Sort['by'] }) {
+const Cell = memo(function Cell({ lib, e, i, acts, style, pic, names, sort, mark }: { lib: Library; e: Entry; i: number; /** Selecting: whether this one is. */ mark: boolean | null; acts: React.MutableRefObject<GridActs>; style: React.CSSProperties; pic: number; names: boolean; sort: Sort['by'] }) {
   const r = e.row ?? e.folder.cover, src = r && coverUrl(lib, r), x = e.row ?? e.folder;
   const when = sort === 'created' ? x.created : sort === 'added' ? x.added : sort === 'played' ? x.played : x.modified;
   const sub = e.folder ? [e.folder.videos && many(e.folder.videos, 'video'), e.folder.images && many(e.folder.images, 'image')].filter(Boolean).join(', ')
     : [date(when), e.row.o > 0 && `O ${e.row.o}`].filter(Boolean).join(' · ');
   return (
-    <div className={cx('hz-card ph-cell', e.folder && 'hz-card-folder')} style={style} data-file={e.row?.id} role="button" aria-label={e.folder ? e.folder.name : label(e.row)} {...useHold(acts, i)}>
+    <div className={cx('hz-card ph-cell', e.folder && 'hz-card-folder', mark != null && 'picking', mark && 'picked')} style={style} data-file={e.row?.id} role={mark != null && e.row ? 'checkbox' : 'button'} aria-checked={mark != null && e.row ? mark : undefined} aria-label={e.folder ? e.folder.name : label(e.row)} {...useHold(acts, i)}>
       <div className="hz-pic" style={{ height: pic }}>
         {src ? <img src={src} alt="" decoding="async" draggable={false} /> : <Icon name={e.folder ? 'folder' : e.row.video ? 'film' : 'image'} size={28} />}
+        {mark != null && e.row && <span className="ph-pick">{mark && <Icon name="check" size={16} />}</span>}
         {e.folder && <span className="hz-badge hz-badge-folder"><Icon name="folder" size={14} /></span>}
         {e.row?.video && <span className="hz-badge">{[quality(e.row), e.row.dur > 0 && clock(e.row.dur)].filter(Boolean).join('  ')}</span>}
         {e.row?.fav && <span className="hz-fav"><Icon name="heart-on" size={15} /></span>}
@@ -42,7 +43,7 @@ const scrolls = new Map<string, number>();
 export const forgetScrolls = () => scrolls.clear();
 const month = new Intl.DateTimeFormat(WORDS, { year: 'numeric', month: 'short' });
 
-export function Grid({ lib, list, place, size, mode, sort, acts, head, seen }: { lib: Library; list: Entry[]; place: string; size: number; mode: Mode; sort: Sort; acts: GridActs; /** Scrolls along above it. */ head?: React.ReactNode; /** The picture you were on when you closed it. */ seen: number }) {
+export function Grid({ lib, list, place, size, mode, sort, acts, head, seen, picked }: { lib: Library; list: Entry[]; /** Empty while nothing is being selected. */ picked: ReadonlySet<number>; place: string; size: number; mode: Mode; sort: Sort; acts: GridActs; /** Scrolls along above it. */ head?: React.ReactNode; /** The picture you were on when you closed it. */ seen: number }) {
   const ref = useRef<HTMLDivElement>(null), top = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0, head: 0 });
   const [[from, to], setRange] = useState([0, 0]);
@@ -110,7 +111,7 @@ export function Grid({ lib, list, place, size, mode, sort, acts, head, seen }: {
   const shown: React.ReactNode[] = [];
   if (box.w && list.length) for (let r = from; r <= Math.min(to, p.rows - 1); r++) p.cells(r).forEach(([x, w], c) => {
     const i = p.first(r) + c, e = list[i];
-    if (e) shown.push(<Cell key={e.row ? 'f' + e.row.id : 'd' + e.folder.id} {...{ lib, e, i, names }} sort={sort.by} pic={p.pic(r)} acts={live} style={{ transform: `translate(${x}px,${p.top(r)}px)`, width: w }} />);
+    if (e) shown.push(<Cell key={e.row ? 'f' + e.row.id : 'd' + e.folder.id} {...{ lib, e, i, names }} mark={picked.size ? !!e.row && picked.has(e.row.id) : null} sort={sort.by} pic={p.pic(r)} acts={live} style={{ transform: `translate(${x}px,${p.top(r)}px)`, width: w }} />);
   });
   return (
     <div className="ph-wall">

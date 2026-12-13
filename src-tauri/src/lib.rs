@@ -17,6 +17,7 @@ mod scan;
 mod secure;
 mod tags;
 mod thumbs;
+mod trash;
 pub mod vault;
 mod vfs;
 

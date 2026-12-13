@@ -9,7 +9,7 @@ import { launch, sleep } from './drive.mjs';
 const [demo, root] = process.argv.slice(2);
 const work = join(root, 'v' + Date.now()), data = join(work, 'data'), lib = join(work, 'lib'), vault = join(work, 'vault'), saved = join(work, 'saved'), backup = join(work, 'backup'), out = join(work, 'rescued');
 for (const d of [data, vault, saved, backup, out]) mkdirSync(d, { recursive: true });
-cpSync(demo, lib, { recursive: true });
+cpSync(demo, lib, { recursive: true, filter: () => true }); // (without the filter, Node stops without a word on folders with Japanese names)
 writeFileSync(join(lib, 'Clips', 'Waves.srt'), '1\n00:00:00,500 --> 00:00:30,000\nA line of subtitles\n');
 // What the setup does: the rescue program lies beside Hizou.
 copyFileSync('src-tauri/target/release/hizou-rescue.exe', 'src-tauri/target/release/Hizou Rescue.exe');
@@ -37,7 +37,7 @@ const status = () => h.invoke('vault_status');
 const idle = async (ms = 120000) => { await sleep(300); for (const t = Date.now(); Date.now() - t < ms; await sleep(200)) if (!(await status()).running) { await sleep(300); return; } throw new Error('A job took too long'); };
 const rows = () => h.run(`return (await window.__TAURI_INTERNALS__.invoke('library')).rows`);
 const refused = (cmd, args) => h.invoke(cmd, args).then(() => null, (e) => e.message);
-const enter = async (p = PASSWORD) => { await h.until(`document.querySelector('#wl-field')`); await sleep(500); await h.run(`document.querySelector('#wl-field').focus()`); await h.send('Input.insertText', { text: p }); await h.key('Enter', 'Enter', 13); await h.send('Input.dispatchKeyEvent', { type: 'char', text: '\r', key: 'Enter', windowsVirtualKeyCode: 13 }); await sleep(600); };
+const enter = async (p = PASSWORD) => { await h.until(`document.querySelector('#wl-field')`); await sleep(500); for (let i = 0; i < 5 && (await h.run(`const f=document.querySelector('#wl-field'); f.focus(); f.select(); return f.value`)) !== p; i++) await h.send('Input.insertText', { text: p }); /* (again if somebody's own typing landed in it) */ await h.key('Enter', 'Enter', 13); await h.send('Input.dispatchKeyEvent', { type: 'char', text: '\r', key: 'Enter', windowsVirtualKeyCode: 13 }); await sleep(600); };
 const inside = async () => { await h.until(`!document.querySelector('.wg')&&document.querySelector('.hz-side,.hm')`, 30000); await sleep(800); };
 const pictures = (sel = '.hz-body img') => h.run(`const l=[...document.querySelectorAll('${sel}')]; await Promise.all(l.map(i=>i.complete||new Promise(r=>{i.onload=i.onerror=r;setTimeout(r,5000)}))); return {all:l.length,broken:l.filter(i=>!i.naturalWidth).map(i=>i.src),from:[...new Set(l.map(i=>new URL(i.src).origin))]}`);
 const toast = () => h.run(`return document.querySelector('.hz-toast')?.textContent ?? ''`);

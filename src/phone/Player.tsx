@@ -2,13 +2,15 @@
 // see-through while this is open.
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import React, { useEffect, useRef, useState } from 'react';
-import { clock, WORDS, type Row } from '../model';
-import { hearts } from '../motion';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Filmstrip } from '../Filmstrip';
+import { clock, WORDS, type Library, type Row } from '../model';
+import { hearts, still } from '../motion';
 import { sheetOf, shotsOf, type Shot } from '../Panels';
 import { cx, Icon, IconButton, Ticker } from '../ui';
 import { useBack } from './back';
 import { Choice, Sheet } from './Sheet';
+import { Still } from './Still';
 
 export type Playing = { title: string; plays: number; o: number; index: number; total: number; marks: Array<{ t: number; name: string }>; resumed: boolean; autoplay: boolean };
 type Time = { pos: number; dur: number; paused: boolean; end: boolean; busy: boolean; w: number | null; h: number | null; speed: number | null };
@@ -27,14 +29,19 @@ function Peek({ shots, item, at, t }: { shots: Shot[]; item: number; at: number;
   return <span className="ph-peek" style={{ width: s.w * k, height: s.h * k }}><i style={{ width: s.w, height: s.h, transform: `scale(${k})`, backgroundImage: `url(${sheetOf(item, at)})`, backgroundPosition: `-${s.x}px -${s.y}px` }} /></span>;
 }
 
-export function Player({ info, row, favorite, autoTurn }: { info: Playing; row: Row | undefined; favorite: (r: Row) => void; autoTurn: boolean }) {
+export function Player({ lib, info, row, rows, i, go, film, favorite, details, del, turns, hush }: {
+  lib: Library; info: Playing; row: Row | undefined; /** Everything you can swipe to from here, pictures too. */ rows: Row[]; i: number; go: (i: number) => void; /** The strip of small pictures. */ film: boolean;
+  favorite: (r: Row) => void; details: (r: Row) => void; del: ((r: Row) => void) | null; /** Turns the screen the way a video fits. */ turns: boolean; /** Something is open on top, which the back button closes. */ hush: boolean;
+}) {
+  const [autoTurn] = useState(turns);
   const [time, setTime] = useState<Time>({ pos: 0, dur: row?.dur ?? 0, paused: false, end: false, busy: true, w: null, h: null, speed: 1 });
   const [bars, setBars] = useState(true), [more, setMore] = useState(false), [tracks, setTracks] = useState<Track[]>([]), [fill, setFill] = useState(false), [fast, setFast] = useState(false);
   const [drag, setDrag] = useState<number | null>(null), [jump, setJump] = useState(0), [shots, setShots] = useState<Shot[]>([]), [from, setFrom] = useState(false);
   const [way, setWay] = useState<'' | 'wide' | 'tall'>('');
   const t = useRef(time); t.current = time;
   const held = useRef<number | null>(null), sent = useRef(0);
-  useBack(() => tell('close'));
+  useBack(!hush && (() => tell('close')));
+  useEffect(() => { if (hush) tell('pause', 'yes'); }, [hush]);
 
   useEffect(() => { const off = listen<Time>('player-time', (e) => { if (held.current == null) setTime(e.payload); }); return () => { off.then((f) => f()); }; }, []);
   // Each video: its little pictures, and the way round it fits best.
@@ -59,34 +66,59 @@ export function Player({ info, row, favorite, autoTurn }: { info: Playing; row: 
   const toggle = () => { const go = time.paused || time.end; tell('pause', go ? 'no' : 'yes'); setTime((x) => ({ ...x, paused: !go, end: false, pos: x.end ? 0 : x.pos })); };
   const openMore = () => { invoke<string | null>('player_tracks').then((s) => setTracks(s ? JSON.parse(s) : []), () => {}); setMore(true); };
 
+  /** Until the video moves, its cover is in front: the engine may still show the one before. */
+  const [clear, setClear] = useState(0), hidden = clear !== row?.id, began = useRef(0);
+  useEffect(() => { began.current = 0; const id = setTimeout(() => setClear(row?.id ?? 0), 2500); return () => clearTimeout(id); }, [row?.id]);
+  useEffect(() => { if (hidden && !time.busy && time.w && ++began.current > 2) setClear(row?.id ?? 0); }, [time]);
+  /** On to a picture: it's in front already, while the engine is still closing the video. */
+  const away = !!rows[i] && rows[i].id !== row?.id;
+
   // The line: the place under the finger shows at once, the video follows a few times a second.
   const line = useRef<HTMLDivElement>(null);
   const place = (e: React.PointerEvent) => { const b = line.current!.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) * t.current.dur; };
   const scrub = (to: number) => { held.current = to; setDrag(to); if (!shots.length && performance.now() - sent.current > 180) { sent.current = performance.now(); tell('scrub', to.toFixed(2)); } };
   const release = () => { const to = held.current; held.current = null; setDrag(null); if (to != null) seek(to); wake(); };
 
-  // On the picture: a tap for the controls, two at a side to skip, sideways to go through it, holding for double speed.
-  const g = useRef({ x: 0, y: 0, t: 0, kind: '' as '' | 'seek' | 'fast' | 'no', pos: 0, timer: 0, tapAt: 0, tapTimer: 0, skip: 0 });
+  // Next to it are the files before and after. They slide in over the video, which itself can't be moved.
+  const side = useRef<HTMLDivElement>(null), dusk = useRef<HTMLDivElement>(null), going = useRef(false);
+  const slideTo = (x: number, smooth = false) => { const el = side.current!; el.style.transition = smooth && !still() ? 'transform 220ms cubic-bezier(.2,.8,.2,1)' : 'none'; el.style.transform = `translateX(${x}px)`; };
+  const dim = (n: number) => { dusk.current!.style.opacity = String(n); };
+  const next = useRef(go); next.current = go;
+  const swipe = (by: number) => {
+    if (!rows[i + by]) return slideTo(0, true);
+    going.current = true;
+    slideTo(-by * innerWidth, true);
+    setTimeout(() => next.current(i + by), still() ? 0 : 215);
+  };
+  // There: what slid in is now the one in front.
+  useLayoutEffect(() => { going.current = false; slideTo(0); dim(0); }, [row?.id, i]);
+
+  // On the picture: a tap for the controls, two at a side to skip, sideways for the next one, down to close, holding for double speed.
+  const g = useRef({ x: 0, y: 0, t: 0, kind: '' as '' | 'side' | 'down' | 'fast' | 'no', timer: 0, tapAt: 0, tapTimer: 0, skip: 0 });
   const down = (e: React.PointerEvent) => {
     const a = g.current;
-    if (!e.isPrimary) { clearTimeout(a.timer); a.kind = 'no'; return; }
+    if (!e.isPrimary) { clearTimeout(a.timer); if (a.kind === 'side') slideTo(0, true); dim(0); a.kind = 'no'; return; }
+    if (going.current) { a.kind = 'no'; return; }
     e.currentTarget.setPointerCapture(e.pointerId);
-    Object.assign(a, { x: e.clientX, y: e.clientY, t: performance.now(), kind: '', pos: t.current.pos });
+    Object.assign(a, { x: e.clientX, y: e.clientY, t: performance.now(), kind: '' });
     a.timer = window.setTimeout(() => { if (!t.current.paused) { a.kind = 'fast'; setFast(true); tell('speed', 2); } }, 480);
   };
   const move = (e: React.PointerEvent) => {
     const a = g.current, dx = e.clientX - a.x;
     if (!e.isPrimary || a.kind === 'fast' || a.kind === 'no') return;
-    if (!a.kind) { if (Math.hypot(dx, e.clientY - a.y) < 14) return; clearTimeout(a.timer); a.kind = Math.abs(dx) > Math.abs(e.clientY - a.y) && t.current.dur ? 'seek' : 'no'; }
-    // From one side to the other is two minutes, or all of a short one.
-    if (a.kind === 'seek') scrub(Math.max(0, Math.min(t.current.dur, a.pos + (dx / innerWidth) * Math.min(120, t.current.dur))));
+    const dy = e.clientY - a.y;
+    if (!a.kind) { if (Math.hypot(dx, dy) < 14) return; clearTimeout(a.timer); a.kind = Math.abs(dx) > Math.abs(dy) ? 'side' : dy > 0 ? 'down' : 'no'; }
+    if (a.kind === 'side') slideTo(rows[i - Math.sign(dx)] ? dx : dx / 4);
+    if (a.kind === 'down') dim(Math.max(0, Math.min(0.8, dy / 400)));
   };
   const up = (e: React.PointerEvent) => {
     const a = g.current;
     if (!e.isPrimary) return;
     clearTimeout(a.timer);
     if (a.kind === 'fast') { setFast(false); return tell('speed', speed); }
-    if (a.kind === 'seek') return release();
+    const dx = e.clientX - a.x, dy = e.clientY - a.y, quick = performance.now() - a.t < 250, off = e.type === 'pointercancel';
+    if (a.kind === 'side') return !off && (Math.abs(dx) > innerWidth * 0.3 || (quick && Math.abs(dx) > 40)) ? swipe(dx < 0 ? 1 : -1) : slideTo(0, true);
+    if (a.kind === 'down') { if (!off && (dy > 130 || (quick && dy > 60))) tell('close'); else dim(0); return; }
     if (a.kind || e.type === 'pointercancel') return;
     const side = e.clientX < innerWidth / 3 ? -1 : e.clientX > (innerWidth * 2) / 3 ? 1 : 0, at = performance.now();
     if (at - a.tapAt < 300) {
@@ -109,20 +141,24 @@ export function Player({ info, row, favorite, autoTurn }: { info: Playing; row: 
   const choose = (what: 'aid' | 'sid', id: number) => { tell(what, id || 'no'); setTracks(tracks.map((x) => (x.type === (what === 'aid' ? 'audio' : 'sub') ? { ...x, selected: x.id === id } : x))); };
   return (
     <div className={cx('ph-player', !seen && 'bare')} role="dialog" aria-label="Video player">
+      {hidden && row && <div className="ph-panel"><Still lib={lib} r={row} /></div>}
+      <div ref={dusk} className="ph-dusk" />
+      <div ref={side} className="ph-sides">{!away && [-1, 1].map((by) => rows[i + by] && <div key={rows[i + by].id} className="ph-panel" style={{ transform: `translateX(${by * 100}%)` }}><Still lib={lib} r={rows[i + by]} /></div>)}</div>
+      {away && <div className="ph-panel"><Still lib={lib} r={rows[i]} /></div>}
       <div className="ph-hand" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} />
       {jump !== 0 && <div className={cx('ph-jump', jump < 0 ? 'l' : 'r')}><Icon name={jump < 0 ? 'back' : 'next'} size={30} />{Math.abs(jump)} s</div>}
       {fast && <div className="ph-fastnote">2×</div>}
-      {drag != null && g.current.kind === 'seek' && <div className="ph-note">{clock(drag)}<em>{drag >= g.current.pos ? '+' : '−'}{clock(Math.abs(drag - g.current.pos))}</em></div>}
       {time.busy && !time.paused && drag == null && <div className="ph-spin" role="status" aria-label="Loading" />}
-      <div className="ph-vbar top"><IconButton icon="back" label="Close the video" onClick={() => tell('close')} /><span>{info.title.replace(/\.[^.\s]{2,4}$/, '')}</span>{info.total > 1 && <em>{info.index} / {info.total}</em>}<IconButton icon="settings" label="Speed, sound and subtitles" onClick={openMore} /></div>
+      <div className="ph-vbar top"><IconButton icon="back" label="Close the video" onClick={() => tell('close')} /><span>{info.title.replace(/\.[^.\s]{2,4}$/, '')}</span>{rows.length > 1 && <em>{(i + 1).toLocaleString()} / {rows.length.toLocaleString()}</em>}{row && <IconButton icon="info" label="Details" onClick={() => details(row)} />}<IconButton icon="settings" label="Speed, sound and subtitles" onClick={openMore} /></div>
       <div className={cx('ph-mid', jump !== 0 && 'away')}>
-        {info.total > 1 && <button type="button" className="ph-round" aria-label="The one before" disabled={info.index <= 1} onClick={() => tell('prev')}><Icon name="last" /></button>}
+        {info.total > 1 && <button type="button" className="ph-round" aria-label="The video before" disabled={info.index <= 1} onClick={() => tell('prev')}><Icon name="last" /></button>}
         <button type="button" className="ph-round big" aria-label={time.end ? 'Play again' : time.paused ? 'Play' : 'Pause'} onClick={toggle}><Icon name={time.end ? 'again' : time.paused ? 'play' : 'pause'} /></button>
-        {info.total > 1 && <button type="button" className="ph-round" aria-label="The next one" disabled={info.index >= info.total} onClick={() => tell('next')}><Icon name="following" /></button>}</div>
+        {info.total > 1 && <button type="button" className="ph-round" aria-label="The next video" disabled={info.index >= info.total} onClick={() => tell('next')}><Icon name="following" /></button>}</div>
       <div className="ph-low">
         {from && <button type="button" className="ph-pill" onClick={() => { seek(0); setFrom(false); }}>Carried on where you stopped. Start over?</button>}
         <div className="ph-acts">{row && <IconButton icon={row.fav ? 'heart-on' : 'heart'} label={row.fav ? 'Remove from favorites' : 'Add to favorites'} active={row.fav} onClick={() => favorite(row)} />}
           <button type="button" className="ph-o" aria-label="Add one to the O-count" onClick={() => { hearts(); tell('o'); }}>O <Ticker n={info.o} /></button><span />
+          {del && row && <IconButton icon="trash" label="Delete" onClick={() => del(row)} />}
           <IconButton icon="fill" label={fill ? 'Show the whole picture' : 'Fill the screen'} active={fill} onClick={() => { setFill(!fill); tell('fill', fill ? 'no' : 'yes'); }} />
           <IconButton icon="turn" label="Turn the picture" onClick={turn} /></div>
         <div className="ph-time"><span>{clock(pos)}</span>
@@ -130,7 +166,8 @@ export function Player({ info, row, favorite, autoTurn }: { info: Playing; row: 
             onPointerDown={(e) => { g.current.kind = ''; e.currentTarget.setPointerCapture(e.pointerId); scrub(place(e)); }} onPointerMove={(e) => { if (held.current != null) scrub(place(e)); }} onPointerUp={release} onPointerCancel={release}>
             <i style={{ width: `${part}%` }} />{info.marks.map((m) => time.dur > 0 && <u key={m.t} style={{ left: `${(m.t / time.dur) * 100}%` }} />)}<b style={{ left: `${part}%` }} />
             {drag != null && <span className="ph-at" style={{ left: `clamp(75px, ${part}%, calc(100% - 75px))` }}>{shots.length > 0 && row && <Peek {...{ shots }} item={row.item} at={row.modified} t={drag} />}{clock(drag)}</span>}</div>
-          <span>{clock(time.dur)}</span></div></div>
+          <span>{clock(time.dur)}</span></div>
+        {film && rows.length > 1 && <Filmstrip {...{ lib, rows }} at={i} go={(to) => next.current(to)} touched={wake} />}</div>
       {more && <Sheet title="This video" onClose={() => setMore(false)}>
         <Choice label="Speed" value={speed} options={SPEEDS} onChange={(v) => { setSpeed(v); tell('speed', v); }} />
         {sound.length > 1 && <Choice label="Sound" value={sound.find((x) => x.selected)?.id ?? 0} options={sound.map((x, n) => [x.id, trackName(x, n)])} onChange={(v) => choose('aid', v)} />}

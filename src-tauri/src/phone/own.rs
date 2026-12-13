@@ -1,11 +1,11 @@
 //! The phone's own photos and videos: choosing folders, looking through them and making covers.
 //!
-//! Folders are read where they are. Nothing in here changes a file. Encrypting them and removing
-//! originals is secure.rs, the same as on the PC.
+//! Folders are read where they are. Encrypting them and removing originals is secure.rs, the same as on
+//! the PC. Deleting and putting back is trash.rs; in here is only what Android does for it.
 
 use crate::db::{self, err, Lib, PHONE};
 use crate::library::{self, Res};
-use crate::{media, scan, secure};
+use crate::{media, scan, secure, trash};
 use jni::objects::{GlobalRef, JByteArray, JClass, JValue};
 use jni::{JNIEnv, JavaVM};
 use serde_json::{json, Value};
@@ -124,6 +124,10 @@ pub fn look(app: &AppHandle) {
                         let _ = app.emit("looked", v);
                     }
                 };
+                // What has waited 30 days goes, where Android doesn't see to that.
+                if matches!(has_bin(), Ok(false)) && may_read().is_ok() {
+                    let _ = trash::forget_hidden(&app.state::<Lib>());
+                }
                 match may_read().and_then(|_| job(&app, scan::run)) {
                     Ok(s) => tell(json!({ "new": s.added, "changed": s != scan::Summary::default() })),
                     Err(e) => tell(json!({ "error": e })),
@@ -264,6 +268,84 @@ pub fn to_bin(paths: &[PathBuf], was: &[(u64, i64)]) -> Vec<PathBuf> {
     let (sizes, times): (Vec<u64>, Vec<i64>) = was.iter().copied().unzip();
     let kept = super::ask("bin", json!({ "paths": paths, "sizes": sizes, "times": times })).unwrap_or_default();
     kept["kept"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(PathBuf::from)).collect()
+}
+
+/// Android 9 and 10 have no bin.
+fn has_bin() -> Res<bool> {
+    Ok(super::ask("access", json!({}))?["bin"] == true)
+}
+
+/// Out of the bin again, each into the folder it's from. Gives the ones that are out.
+pub fn from_bin(all: &[(PathBuf, PathBuf)]) -> Vec<PathBuf> {
+    let mut out = some_from_bin(all);
+    // Android can be busy with a file it only just got. A moment later it works.
+    for wait in [400, 1200] {
+        let left: Vec<_> = all.iter().filter(|a| !out.contains(&a.0) && a.0.is_file()).cloned().collect();
+        if left.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(wait));
+        out.extend(some_from_bin(&left));
+    }
+    out
+}
+
+fn some_from_bin(all: &[(PathBuf, PathBuf)]) -> Vec<PathBuf> {
+    let paths: Vec<&PathBuf> = all.iter().map(|a| &a.0).collect();
+    let asked = if has_bin().unwrap_or(false) { super::ask("unbin", json!({ "paths": paths })).unwrap_or_default() } else { Value::Null };
+    let list = |k: &str| -> Vec<PathBuf> { asked[k].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(PathBuf::from)).collect() };
+    let (mut out, at) = (list("out"), list("at"));
+    // Android didn't do it, or never had them. The file is right there under its hidden name.
+    let mut new = Vec::new();
+    // Android did it, but it has to be in its own folder. Not every phone's bin is the same.
+    for (from, now) in out.clone().iter().zip(&at) {
+        let Some((_, home)) = all.iter().find(|a| &a.0 == from) else { continue };
+        if now.parent() != Some(home.as_path()) {
+            match trash::unhide(now, home) {
+                Some(to) => new.extend([to, now.clone()]),
+                None => out.retain(|p| p != from),
+            }
+        }
+    }
+    for (p, home) in all {
+        if out.contains(p) || !p.is_file() {
+            continue;
+        }
+        if let Some(to) = trash::unhide(p, home) {
+            new.extend([to, p.clone()]);
+            out.push(p.clone());
+        }
+    }
+    if !new.is_empty() {
+        known(&new);
+    }
+    out
+}
+
+/// Deletes photos and videos of this phone's folders: into the bin, for 30 days.
+#[tauri::command(async)]
+pub fn phone_delete(app: AppHandle, lib: State<Lib>, files: Vec<i64>) -> Res<trash::Done> {
+    let _quiet = secure::Quiet::take()?;
+    hold(&app); // Android lets it finish with the screen off
+    let _turn = Turn::take(&lib)?;
+    may_read()?;
+    let bin = has_bin()?;
+    let put = |paths: &[PathBuf], was: &[(u64, i64)]| {
+        if bin {
+            known(paths);
+            return to_bin(paths, was);
+        }
+        let kept: Vec<PathBuf> = paths.iter().zip(was).filter(|(p, w)| trash::hide(&lib, p, **w).is_some()).map(|p| p.0.clone()).collect();
+        known(&kept); // its gallery doesn't show them any more
+        kept
+    };
+    let gone = |p: &Path| !p.exists() && reachable(p);
+    trash::delete(&lib, &files, &put, &gone, &|done, all| {
+        if all > 25 {
+            let _ = app.emit("job", json!({ "what": "Deleting", "done": done, "total": all }));
+        }
+    })
+    .inspect(|_| drop(app.emit("job", Value::Null)))
 }
 
 /// Waits until Android has looked at these.

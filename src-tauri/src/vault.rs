@@ -528,6 +528,11 @@ pub const STOPPED: &str = "stopped";
 /// Seals `from` into a new file in `dir` and returns its name and details. `go` hears how many bytes
 /// are done and says whether to carry on. What's written isn't proven yet: see `check`.
 pub fn seal_file(keys: &Keys, from: &Path, root: &str, dir: &Path, go: &mut dyn FnMut(u64) -> bool) -> Res<(String, Meta)> {
+    seal_as(keys, from, from, root, dir, go)
+}
+
+/// The same for a file that belongs somewhere else than where it is now: at `home`.
+pub fn seal_as(keys: &Keys, from: &Path, home: &Path, root: &str, dir: &Path, go: &mut dyn FnMut(u64) -> bool) -> Res<(String, Meta)> {
     let id: [u8; 16] = random()?;
     let name = format!("{}.{EXT}", hex(&id));
     let to = place(dir, &name);
@@ -536,7 +541,7 @@ pub fn seal_file(keys: &Keys, from: &Path, root: &str, dir: &Path, go: &mut dyn 
         let read = |e| io_err("Couldn't read", from, e);
         let mut src = open_held(from).map_err(read)?;
         let info = src.metadata().map_err(read)?;
-        let meta = Meta { path: from.to_string_lossy().into_owned(), root: root.into(), size: info.len(), mtime: ms(info.modified()).unwrap_or(0), btime: ms(info.created()), sha256: "0".repeat(64) };
+        let meta = Meta { path: home.to_string_lossy().into_owned(), root: root.into(), size: info.len(), mtime: ms(info.modified()).unwrap_or(0), btime: ms(info.created()), sha256: "0".repeat(64) };
         seal_into(keys, &id, &mut src, meta, from, &tmp, go)
     })();
     match sealed.and_then(|m| rename_flushed(&tmp, &to).map(|_| m).map_err(|e| io_err("Couldn't write to", dir, e))) {

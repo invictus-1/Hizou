@@ -1,6 +1,6 @@
 //! Hizou on the PC: the window, the commands and starting up.
 
-use crate::{ai, db, dupes, edit, files, folderhost, gate, import, library, media, player, scan, secure, tagger, tags, update, vault, win, winstate};
+use crate::{ai, db, dupes, edit, files, folderhost, gate, import, library, media, player, scan, secure, tagger, tags, trash, update, vault, win, winstate};
 use crate::db::Lib;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -401,6 +401,10 @@ pub fn run() {
             secure::vault_backup,
             secure::vault_export,
             secure::vault_deleted,
+            trash::bin_list,
+            trash::bin_picture,
+            trash::bin_restore,
+            trash::bin_delete,
             secure::vault_off,
             secure::vault_stop,
             winstate::show_main,

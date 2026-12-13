@@ -6,11 +6,13 @@ import { listen } from '@tauri-apps/api/event';
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Gate, Lock } from '../Home';
 import type { Mode } from '../layout';
-import { entries, inPageOrder, loadLibrary, loadTags, many, newCovers, NO_FILTER, patch, retag, tagsOf, viewKey, type Library, type Row, type Sort, type View } from '../model';
+import { Bin, type Frame } from '../Bin';
+import { entries, inPageOrder, loadLibrary, loadTags, many, newCovers, NO_FILTER, patch, PHONE, retag, tagsOf, viewKey, type Library, type Row, type Sort, type View } from '../model';
 import { hearts, slide, still } from '../motion';
 import { Details } from '../Panels';
-import { Button, cx, Icon, useSaved } from '../ui';
+import { Button, cx, Icon, IconButton, useSaved } from '../ui';
 import { lookFor, startLook, worldOf } from '../worlds';
+import { Ask } from './Ask';
 import { useBack } from './back';
 import { forgetScrolls } from './Grid';
 import { Hall } from './Hall';
@@ -23,6 +25,9 @@ import { Viewer } from './Viewer';
 import { BAR, page, Pin, Tools, Wall, type Page, type Place } from './Wall';
 
 const HALL = [page({ t: 'hall' })];
+const NONE: ReadonlySet<number> = new Set();
+/** The Bin's questions come up from the bottom, like all of the phone's. */
+const InSheet: Frame = ({ title, onClose, children }) => <Sheet title={title} onClose={onClose}>{children}</Sheet>;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
@@ -36,10 +41,12 @@ export default function Phone() {
   const [pages, setPages] = useState<Page[]>(HALL);
   const [theme, saveTheme] = useSaved('theme', 'dark'), [look, setLook] = useState(() => startLook(theme)), [gateLook, setGateLook] = useState('');
   const [sort, setSort] = useSaved<Sort>('sort', { by: 'added', desc: true, seed: 1 }), [mode, setMode] = useSaved<Mode>('mode', 'grid'), [size, setSize] = useSaved('cell', 112);
-  const [autoTurn, setAutoTurn] = useSaved('turn', true);
+  const [autoTurn, setAutoTurn] = useSaved('turn', true), [film, setFilm] = useSaved('film', true);
   const [patience, setPatience] = useState(1);
   const [sheet, setSheet] = useState<'' | 'sort' | 'worlds' | 'pin'>(''), [detail, setDetail] = useState<number | null>(null);
-  const [viewer, setViewer] = useState<{ ids: number[]; start: number } | null>(null);
+  /** What's open full screen: everything you can swipe to, and where you are in it. A video in front is played on top. */
+  const [viewer, setViewer] = useState<{ ids: number[]; i: number } | null>(null);
+  const [picked, setPicked] = useState(NONE), [asking, setAsking] = useState<{ rows: Row[]; pc: number } | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
   const [playing, setPlaying] = useState<Playing | null>(null), [opening, setOpening] = useState(false), [file, setFile] = useState(0);
   const [toast, setToast] = useState(''), timer = useRef(0);
@@ -86,7 +93,7 @@ export default function Phone() {
     invoke<{ last: VaultDone | null; running: VaultJob }>('vault_status').then((v) => { if (v.running) setVault(v.running); if (v.last) ended(v.last); }, () => {});
     if (!s.new && !s.there) say("The folder with your files isn't there. Is the SD card in?");
   };
-  const putAway = () => { era.current++; setLib(null); setPages(HALL); setViewer(null); setEditing(null); setPlaying(null); setOpening(false); setDetail(null); setSheet(''); setBringing(''); setJob(''); setVault(null); setTrouble(null); setToast(''); forgetScrolls(); };
+  const putAway = () => { era.current++; setLib(null); setPages(HALL); setViewer(null); setPicked(NONE); setAsking(null); leaving.current = false; setEditing(null); setPlaying(null); setOpening(false); setDetail(null); setSheet(''); setBringing(''); setJob(''); setVault(null); setTrouble(null); setToast(''); forgetScrolls(); };
   const closeGate = async () => { setSlam(true); setGate('open'); await frame(); setGate('shut'); await wait(still() ? 0 : 260); invoke('gate_close').catch(say); };
 
   const drawn = useRef(0);
@@ -97,8 +104,9 @@ export default function Phone() {
   useEffect(() => {
     const off = [
       listen<any[][]>('rows', (e) => setLib((l) => l && patch(l, e.payload))),
-      listen<Playing | null>('player', (e) => { setOpening(false); setPlaying(e.payload); }),
-      listen<Array<{ file: number; on: boolean }>>('player-tabs', (e) => { const on = e.payload.find((t) => t.on); if (on) setFile(on.file); }),
+      listen<Playing | null>('player', (e) => heard.current(e.payload)),
+      // By itself it goes from one video to the next, so where you are goes along.
+      listen<Array<{ file: number; on: boolean }>>('player-tabs', (e) => { const on = e.payload.find((t) => t.on); if (!on || leaving.current) return; setFile(on.file); setViewer((v) => { const i = v ? v.ids.indexOf(on.file) : -1; return v && i >= 0 && i !== v.i ? { ...v, i } : v; }); }),
       listen<string>('notice', (e) => say(e.payload)),
       listen<{ what: string; done: number; total: number } | null>('job', (e) => { const j = e.payload; setJob(!j ? '' : j.total ? `${j.what}, ${j.done.toLocaleString()} of ${j.total.toLocaleString()}` : j.what); }),
       listen<VaultJob>('vault', (e) => setVault(e.payload)),
@@ -147,11 +155,13 @@ export default function Phone() {
     const tab = BAR.some(([b]) => b.t === to.t);
     way.current = tab ? 0 : 1;
     // The pages in the bar are all one step from the hall, so back always leads there.
+    setPicked(NONE);
     setPages(to.t === 'hall' ? HALL : tab ? [...HALL, page(to)] : [...pages, page(to)]);
   };
-  const back = () => { way.current = -1; setPages(pages.length > 1 ? pages.slice(0, -1) : HALL); };
+  const back = () => { way.current = -1; setPicked(NONE); setPages(pages.length > 1 ? pages.slice(0, -1) : HALL); };
   const change = (c: Partial<Page>) => setPages((all) => [...all.slice(0, -1), { ...all[all.length - 1], ...c }]);
   useBack(pages.length > 1 && back);
+  useBack(picked.size > 0 && (() => setPicked(NONE)));
   const here = viewKey(v as View);
   useLayoutEffect(() => { if (way.current) slide(box.current, way.current); way.current = 0; }, [pages.length, here]);
 
@@ -159,21 +169,58 @@ export default function Phone() {
   // A leading minus is for leaving a tag out, not for names.
   const typed = useDeferredValue(top.text.startsWith('-') ? '' : top.text);
   const asked = !!typed.trim() || top.filter !== NO_FILTER;
-  const browsing = v.t !== 'hall' && v.t !== 'settings' && (v.t !== 'search' || asked);
+  const browsing = v.t !== 'hall' && v.t !== 'settings' && v.t !== 'bin' && (v.t !== 'search' || asked);
   const list = useMemo(() => (lib && browsing ? entries(lib, view, sort, top.filter, typed, v.t === 'search') : []), [lib, here, browsing, sort, top.filter, typed]);
   const byId = useMemo(() => new Map(lib?.rows.map((r) => [r.id, r])), [lib]);
 
+  /* ---------- full screen ---------- */
+  const there = (id: number) => { const r = byId.get(id); return r && !r.missing ? r : undefined; };
+  const rows = useMemo(() => (viewer ? viewer.ids.flatMap((id) => there(id) ?? []) : []), [viewer?.ids, byId]);
+  // Files can be gone since: the one that was in front, or else the one that took its place.
+  const at = useMemo(() => { if (!viewer) return 0; const i = rows.findIndex((r) => r.id === viewer.ids[viewer.i]); return i >= 0 ? i : Math.max(0, Math.min(rows.length - 1, viewer.ids.slice(0, viewer.i).filter(there).length)); }, [viewer, rows]);
+  useEffect(() => { if (viewer && lib && !rows.length) setViewer(null); }, [rows.length]);
+  /** The player is closing, because a picture comes after the video. Nothing new is played until it has. */
+  const leaving = useRef(false), tapped = useRef(false), want = useRef<Row>(undefined);
+  const start_ = (ids: number[], r: Row, at?: number) => {
+    const queue = ids.filter((id) => byId.get(id)?.video);
+    setOpening(true); setFile(r.id);
+    invoke('play', { queue, at: queue.indexOf(r.id), from: at ?? null }).catch((e) => { setOpening(false); say(e); });
+  };
   const openRow = (r: Row, at?: number) => {
     if (!lib) return;
-    const alike = list.flatMap((e) => (e.row && e.row.video === r.video ? [e.row] : [])), queue = alike.some((x) => x.id === r.id) ? alike : [r];
-    if (r.video) {
-      setOpening(true); setFile(r.id);
-      invoke('play', { queue: queue.map((x) => x.id), at: queue.findIndex((x) => x.id === r.id), from: at ?? null }).catch((e) => { setOpening(false); say(e); });
-    } else {
-      const rows = v.t === 'folder' ? inPageOrder(lib, queue) : queue;
-      setViewer({ ids: rows.map((x) => x.id), start: rows.findIndex((x) => x.id === r.id) });
-    }
+    if (r.missing) return say("That file isn't there any more.");
+    const around = list.flatMap((e) => (e.row ? [e.row] : [])), all = around.some((x) => x.id === r.id) ? around : [r];
+    // A folder of only pictures is read like a book, whatever the wall's order is.
+    const rows = v.t === 'folder' && all.every((x) => !x.video) ? inPageOrder(lib, all) : all, ids = rows.map((x) => x.id);
+    setViewer({ ids, i: ids.indexOf(r.id) });
+    tapped.current = true; want.current = undefined;
+    if (r.video) start_(ids, r, at);
   };
+  /** On to another one, by swiping or with the strip. */
+  const turnTo = (i: number) => {
+    const r = rows[i];
+    if (!viewer || !r) return;
+    setViewer({ ids: rows.map((x) => x.id), i });
+    tapped.current = false; want.current = r;
+    if (leaving.current) return; // it's played once the player has closed
+    if (r.video) start_(rows.map((x) => x.id), r);
+    else if (playing) { leaving.current = true; invoke('player_do', { what: 'close', value: null }).catch(() => { leaving.current = false; }); }
+  };
+  const heard = useRef((_: Playing | null) => {});
+  heard.current = (p) => {
+    if (p) {
+      setOpening(false);
+      // Closed in the moment before it began.
+      if (!viewer && !opening && !playing) { invoke('player_do', { what: 'close', value: null }).catch(() => {}); return; }
+      return setPlaying(p);
+    }
+    setPlaying(null); setOpening(false);
+    if (!leaving.current) return viewer ? closeViewer(rows[at]) : undefined;
+    leaving.current = false;
+    const r = want.current;
+    if (r?.video) start_(rows.map((x) => x.id), r);
+  };
+  const closeViewer = (r?: Row) => { setViewer(null); setDetail(null); if (r) change({ seen: list.findIndex((e) => e.row?.id === r.id) }); };
   const lately = useRef<number[]>([]);
   const surprise = () => {
     const all = lib?.rows.filter((r) => r.main) ?? [], videos = all.filter((r) => r.video), some = videos.length ? videos : all, fresh = some.filter((r) => !lately.current.includes(r.id));
@@ -191,28 +238,43 @@ export default function Phone() {
   };
 
   const world = worldOf(look), shown = detail == null ? undefined : byId.get(detail);
-  const rows = useMemo(() => (viewer ? viewer.ids.flatMap((id) => byId.get(id) ?? []) : []), [viewer, byId]);
   const setup = !shut && start && (start.new || bringing);
   /** From the details to somewhere else: they and the picture behind them make room. */
-  const leaveFor = (to: () => void) => { setDetail(null); setViewer(null); to(); };
+  const leaveFor = (to: () => void) => { setDetail(null); setViewer(null); if (playing) invoke('player_do', { what: 'close', value: null }).catch(() => {}); to(); };
+  const mine = (r: Row) => !start?.from || r.id >= PHONE;
+  /** Asks first. What came from the PC stays. */
+  const del = (all: Row[]) => { const rows = all.filter(mine), pc = all.length - rows.length; if (!rows.length) return say('The folder from your PC is only read here. Delete it in Hizou on the PC, then open a newer copy.'); setAsking({ rows, pc }); };
+  const chosen = () => [...picked].flatMap((id) => byId.get(id) ?? []);
+  const pick = (id: number) => setPicked((p) => { const n = new Set(p); if (!n.delete(id)) n.add(id); return n; });
   return (
     <div className={cx('ph', video && 'watching')}>
       <div className="ph-back">
         {setup ? <Setup start={start} want={bringing || undefined} again={() => begin().catch(say)} cancel={start.new ? undefined : () => setBringing('')} done={(what) => { looked.current = 0; putAway(); begin().then(async (s) => { await load(); if (what !== 'own' && s.own) peek(); }).catch(say); }} />
           : !shut && <div ref={box} key={v.t === 'hall' ? 'hall' : 'page'} className="ph-room">
             {v.t === 'hall' ? <Hall {...{ lib, world, surprise }} job={vault ? vaultText(vault) : job} lit={gate !== 'shut'} go={(d) => go(d.t === 'tags' ? { t: 'search' } : d)} worlds={() => setSheet('worlds')} settings={() => go({ t: 'settings' })} unlock={() => setSheet('pin')} shut={closeGate} />
-              : v.t === 'settings' && start ? <Settings {...{ lib, job, vault, patience, setPatience, theme, setTheme, autoTurn, setAutoTurn, back, say }} start={start!} away={lib?.away ?? 0} from={start?.from ?? null} shut={closeGate} reload={() => load().catch(say)} bring={setBringing} />
-              : lib ? <Wall {...{ lib, top, change, back, go, list, sort, mode, size, asked }} deep={!BAR.some(([b]) => b.t === v.t)} tools={() => setSheet('sort')}
-                open={(i) => { const e = list[i]; if (e?.folder) go({ t: 'folder', id: e.folder.id }); else if (e) openRow(e.row); }} hold={(i) => { const r = list[i]?.row; if (r) setDetail(r.id); }} />
+              : v.t === 'bin' ? <div className="ph-page"><Bin phone has={start?.bin} Frame={InSheet} say={say} locked={lib?.locked} changed={() => { load().catch(say); invoke('phone_look').catch(say); }}
+                title={(n, clear) => <header className="ph-bar">{n ? <IconButton icon="close" label="Stop selecting" onClick={clear} /> : <IconButton icon="back" label="Back" onClick={back} />}<b>{n ? `${n.toLocaleString()} selected` : 'Bin'}</b></header>} /></div>
+              : v.t === 'settings' && start ? <Settings {...{ lib, job, vault, patience, setPatience, theme, setTheme, autoTurn, setAutoTurn, film, setFilm, back, say }} openBin={() => go({ t: 'bin' })} start={start!} away={lib?.away ?? 0} from={start?.from ?? null} shut={closeGate} reload={() => load().catch(say)} bring={setBringing} />
+              : lib ? <Wall {...{ lib, top, change, back, go, list, sort, mode, size, asked, picked, setPicked }} deep={!BAR.some(([b]) => b.t === v.t)} tools={() => setSheet('sort')}
+                open={(i) => { const e = list[i]; if (picked.size) { if (e?.row) pick(e.row.id); } else if (e?.folder) go({ t: 'folder', id: e.folder.id }); else if (e) openRow(e.row); }} hold={(i) => { const r = list[i]?.row; if (r) pick(r.id); }} />
               : <div className="hz-none"><p role="status">Opening your library…</p></div>}</div>}
-        {!setup && !shut && v.t !== 'hall' && v.t !== 'settings' && <nav className="ph-nav" aria-label="Pages">{BAR.map(([to, icon, name]) => <button key={to.t} type="button" aria-current={pages[1]?.v.t === to.t ? 'page' : undefined} onClick={() => go(to)}><Icon name={icon} /><span>{name}</span></button>)}</nav>}
+        {!setup && !shut && picked.size > 0 ? <div className="ph-nav ph-picked" role="toolbar" aria-label="With what's selected">
+          <button type="button" onClick={() => { const all = chosen(), on = !all.every((r) => r.fav); if (on) hearts(); Promise.all([...new Set(all.map((r) => r.item))].map((item) => invoke('set_favorite', { item, on }))).then(() => setPicked(NONE), say); }}><Icon name="heart" /><span>Favorite</span></button>
+          <button type="button" disabled={picked.size > 1} onClick={() => setDetail([...picked][0])}><Icon name="info" /><span>Details</span></button>
+          <button type="button" onClick={() => del(chosen())}><Icon name="trash" /><span>Delete</span></button></div>
+          : !setup && !shut && v.t !== 'hall' && v.t !== 'settings' && v.t !== 'bin' && <nav className="ph-nav" aria-label="Pages">{BAR.map(([to, icon, name]) => <button key={to.t} type="button" aria-current={pages[1]?.v.t === to.t ? 'page' : undefined} onClick={() => go(to)}><Icon name={icon} /><span>{name}</span></button>)}</nav>}
       </div>
-      {viewer && lib && rows.length > 0 && <Viewer lib={lib} rows={rows} start={Math.min(viewer.start, rows.length - 1)} favorite={favorite} say={say} details={(r) => setDetail(r.id)} edit={(r) => setEditing(r.id)} onClose={(r) => { setViewer(null); change({ seen: list.findIndex((e) => e.row?.id === r.id) }); }} />}
+      {viewer && !playing && lib && rows.length > 0 && <Viewer enter={!want.current} {...{ lib, rows, film, favorite, say }} i={at} setI={turnTo} details={(r) => setDetail(r.id)} edit={(r) => setEditing(r.id)} del={mine(rows[at]) ? (r) => del([r]) : null} play={(r) => { tapped.current = true; start_(rows.map((x) => x.id), r); }} onClose={closeViewer} />}
       {editing != null && lib && byId.get(editing) && <Editor phone row={byId.get(editing)!} onClose={() => setEditing(null)} onSaved={edited} say={say} />}
-      {opening && !playing && <div className="ph-opening"><div className="ph-spin" role="status" aria-label="Loading" /></div>}
-      {playing && lib && <Player info={playing} row={byId.get(file)} {...{ favorite, autoTurn }} />}
-      {shown && lib && <Sheet title="Details" tall onClose={() => setDetail(null)}>{(close) => <Details phone lib={lib} row={shown} onClose={close} tagItems={tagItems} favorite={favorite} say={say} edit={(r) => { close(); setEditing(r.id); }} edited={edited}
-        play={(at) => { if (viewer && !shown.video) return close(); leaveFor(() => openRow(shown, at)); }}
+      {opening && !playing && <div className={cx('ph-opening', viewer && 'over')}><div className="ph-spin" role="status" aria-label="Loading" /></div>}
+      {playing && lib && <Player {...{ lib, rows, film, favorite }} info={playing} row={byId.get(file)} i={at} go={turnTo} turns={autoTurn && tapped.current} hush={!!shown || !!asking} details={(r) => setDetail(r.id)} del={byId.get(file) && mine(byId.get(file)!) ? (r) => del([r]) : null} />}
+      {asking && <Ask {...asking} bin={!!start?.bin} say={say} onClose={() => setAsking(null)} after={() => {
+        setPicked(NONE); setDetail(null);
+        // A video that's playing is closed first, and with it what's open.
+        if (playing) invoke('player_do', { what: 'close', value: null }).catch(() => {});
+        load().catch(say); }} />}
+      {shown && lib && <Sheet title="Details" tall onClose={() => setDetail(null)}>{(close) => <Details phone lib={lib} row={shown} onClose={close} tagItems={tagItems} favorite={favorite} say={say} edit={(r) => { close(); setPicked(NONE); setEditing(r.id); }} edited={edited}
+        play={(at) => { if (viewer && !shown.video) return close(); if (playing && file === shown.id) { if (at != null) invoke('player_do', { what: 'seek', value: String(at) }).catch(say); invoke('player_do', { what: 'pause', value: 'no' }).catch(say); return close(); } setPicked(NONE); leaveFor(() => openRow(shown, at)); }}
         like={(r) => { if (tagsOf(lib, r.item).length) leaveFor(() => go({ t: 'like', id: r.item })); else say('More like this goes by tags, and this one has none.'); }}
         go={(id) => leaveFor(() => go({ t: 'tag', id }))} />}</Sheet>}
       {sheet === 'worlds' && <Sheet title="Change world" onClose={() => setSheet('')}>{(close) => <Worlds theme={theme} setTheme={(t) => { close(); setTimeout(() => travel(t), still() ? 0 : 240); }} />}</Sheet>}

@@ -3,7 +3,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import React, { useState } from 'react';
 import { bytes, many } from '../model';
-import type { Say } from '../Panels';
 import { Button, cx, Icon, IconButton } from '../ui';
 import { vaultPart, vaultText, type VaultJob, type VaultStatus } from '../vaultText';
 import { useBack } from './back';
@@ -132,7 +131,7 @@ export const Progress = ({ job }: { job: NonNullable<VaultJob> }) => (
 );
 
 /** The folder with the encrypted files, and looking after it. */
-export function Looking({ s, from, busy, run, say, reload }: { s: VaultStatus; from: string | null; busy: boolean; run: (cmd: string, args?: object) => void; say: Say; reload: () => void }) {
+export function Looking({ s, from, busy, run, openBin }: { s: VaultStatus; from: string | null; busy: boolean; run: (cmd: string, args?: object) => void; openBin: () => void }) {
   const [off, setOff] = useState(false), [password, setPassword] = useState(''), [wrong, setWrong] = useState('');
   const own = s.dirs.filter((d) => d.path !== from), inside = s.roots.filter((r) => r.id > 2 ** 40).reduce((n, r) => n + r.sealed, 0), old = s.deleted + s.replaced;
   if (!s.on || (!own.length && from)) return null;
@@ -142,8 +141,8 @@ export function Looking({ s, from, busy, run, say, reload }: { s: VaultStatus; f
       {own.length > 0 && <p>Don't change anything in this folder. If Hizou is ever uninstalled, the folder stays, and Hizou opens it again with your password. Favorites, tags and counts don't come back then.</p>}
       {!s.keysSure && <p className="hz-wrong" role="alert">The file vault.key was damaged or changed, so your recovery key may not work any more. Your password does. Put everything back, turn encryption off and on again, and you get new keys.</p>}
       {inside > 0 && <Button disabled={busy} onClick={() => run('vault_check')}>Check every file</Button>}
-      {old > 0 && <><p>{[s.deleted && many(s.deleted, 'deleted file'), s.replaced && many(s.replaced, 'older version')].filter(Boolean).join(' and ')} kept for 30 days.</p>
-        <Button disabled={busy} onClick={() => invoke<number>('vault_deleted', { back: true }).then((n) => { say(`${many(n, 'file')} back in your library.`); reload(); }, say)}>Put them back</Button></>}
+      {old > 0 && <><p>{[s.deleted && many(s.deleted, 'deleted file'), s.replaced && many(s.replaced, 'older version')].filter(Boolean).join(' and ')} in the Bin, kept for 30 days.{!from && inside === 0 && ' Encryption can be turned off once the Bin is empty.'}</p>
+        <Button icon="trash" onClick={openBin}>Open the Bin</Button></>}
       {!from && inside + old === 0 && <Button disabled={busy} onClick={() => setOff(true)}>Turn off encryption</Button>}
       {off && <Sheet title="Turn off encryption?" onClose={() => setOff(false)}>{(close) => <form className="ph-ask" onSubmit={(e) => { e.preventDefault(); invoke('vault_off', { password }).then(close, (x) => setWrong(String(x))); }}>
         <p>The library and its covers become ordinary files again. The gates stay locked, with what you type here.</p><Secret auto label="Your password" value={password} set={setPassword} />{wrong && <p role="alert" className="hz-wrong">{wrong}</p>}

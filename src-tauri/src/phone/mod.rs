@@ -8,7 +8,7 @@ pub mod stage;
 
 use crate::db::{self, Lib};
 use crate::library::{self, Res};
-use crate::{edit, eye, gate, player, secure, tags, vault};
+use crate::{edit, eye, gate, player, secure, tags, trash, vault};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -360,6 +360,11 @@ pub fn run() {
             secure::vault_check,
             secure::vault_export,
             secure::vault_deleted,
+            own::phone_delete,
+            trash::bin_list,
+            trash::bin_picture,
+            trash::bin_restore,
+            trash::bin_delete,
             secure::vault_off,
             secure::vault_stop,
             phone_patience,

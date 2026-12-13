@@ -2,6 +2,7 @@
 // never has this: main.tsx only loads it from the dev server.
 //
 //   ?new       nothing has been brought yet         ?gate   there's a password ("test")
+//   ?own&sealed  the phone's own folders, encrypted, so files can be deleted
 //   ?n=20000   how many files                        ?theme=shrine
 const ask = new URLSearchParams(location.search), N = Number(ask.get('n') ?? 600), DAY = 864e5, NOW = Date.UTC(2026, 11, 1);
 let fresh = ask.has('new'), shut = ask.has('gate'), access = !fresh, callbacks = 0;
@@ -52,7 +53,7 @@ const TREE: Record<string, string[]> = { '/storage/emulated/0': ['DCIM', 'Downlo
 const own: any[] = ask.has('own') ? [{ id: 2 ** 40 + 1, path: '/storage/emulated/0/DCIM', there: true, guard: 0, files: 5210, bytes: 4.1e10, sealed: ask.has('lost') ? 5210 : 0, originals: 0, lost: ask.has('lost') ? 12 : 0 }] : [];
 /* ---------- encrypting that only counts ---------- */
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms)), dirs: any[] = [];
-let password = ask.has('gate') || !ask.has('own') ? 'test' : '', sealed = !ask.has('own'), running: any = null, stop = false, pending = '';
+let password = ask.has('gate') || !ask.has('own') ? 'test' : '', sealed = !ask.has('own') || ask.has('sealed'), running: any = null, stop = false, pending = '';
 function work(what: string, name: string, then: () => void) {
   const total = 1240, all = 9.3e9; let done = 0; stop = false;
   const t = setInterval(() => {
@@ -62,6 +63,9 @@ function work(what: string, name: string, then: () => void) {
     emit('vault-done', { what: name, sum: { done, bytes: (all * done) / total, failed: ask.has('bad') ? 2 : 0, why: ask.has('bad') ? ['/storage/emulated/0/DCIM/Camera/one.jpg changed while it was read', '/storage/emulated/0/DCIM/Camera/two.mp4 cannot be read'] : [], repaired: 0, renewed: 0, stopped: stop, full: false, others: 0 } });
   }, 100);
 }
+/* ---------- deleting ---------- */
+const binned: any[] = ask.has('bin') || ask.has('own') ? [3, 7, 12, 14, 21].map((n, i) => ({ key: `v:${n}`, file: n, item: n, name: `Page ${n}.jpg`, place: '/storage/emulated/0/DCIM', video: i === 2, older: i > 2, here: i === 4, at: Date.now() - i * 4 * DAY, until: Date.now() + (30 - i * 4) * DAY, size: 2e6 + i * 3e5, cover: i !== 1 && i < 3, android: i === 0 })) : [];
+const take = (keys: string[]) => keys.map((k) => binned.splice(binned.findIndex((b) => b.key === k), 1)[0]);
 const commands: Record<string, (a: any) => unknown> = {
   gate_shut: () => shut,
   gate_enter: ({ password }) => { if (password !== 'test') throw "That's not it."; shut = false; },
@@ -86,6 +90,11 @@ const commands: Record<string, (a: any) => unknown> = {
   vault_put_back: ({ root }) => work('Putting files back', 'back', () => { const o = own.find((x) => x.id === root); o.sealed = o.originals = o.guard = 0; }),
   vault_check: () => work('Checking', 'check', () => {}), vault_stop: () => { stop = true; }, vault_deleted: () => 3, vault_export: () => null,
   vault_off: async ({ password: p }) => { if (p !== password) throw "That's not it."; sealed = false; },
+  bin_list: () => ({ all: [...binned].sort((a, b) => b.at - a.at), away: ask.has('away') ? 2 : 0 }),
+  bin_picture: async ({ key }) => { await wait(120); const c = document.createElement('canvas'); c.width = 400; c.height = 300; const x = c.getContext('2d')!; x.fillStyle = `hsl(${(Number(key.slice(2)) * 47) % 360} 55% 45%)`; x.fillRect(0, 0, 400, 300); return (await new Promise<Blob>((r) => c.toBlob((b) => r(b!), 'image/jpeg'))).arrayBuffer(); },
+  bin_restore: async ({ keys }) => { await wait(300); const all = take(keys); for (const b of all) if (!b.older && rows[b.file - 1]) rows[b.file - 1][11] = 0; return { done: all.length, failed: 0, why: null, only: 0 }; },
+  bin_delete: async ({ keys }) => { await wait(300); return { done: take(keys).length, failed: 0, why: null, only: 0 }; },
+  phone_delete: async ({ files }) => { await wait(400); for (const f of files) { const r = rows[f - 1] as any[]; r[11] = 1; binned.push({ key: `v:${f}`, file: f, item: f, name: r[5], place: '/storage/emulated/0/DCIM', video: r[2] === 0, older: false, here: false, at: Date.now(), until: Date.now() + 30 * DAY, size: r[7], cover: true, android: false }); } return { done: files.length, failed: 0, why: null, only: 0 }; },
   phone_patience: () => null, phone_turn: () => null, phone_bars: () => null, phone_leave: () => null, lock: () => null, unlock: () => { throw 'Wrong PIN.'; },
   library: () => ({ locked: false, hasPin: false, hasGate: !!password, sealed, ffmpeg: false, stashDir: null, roots: [{ id: 1, path: 'E:\\Library', private: false, videos: true, images: true }], rows, folders, collections: [{ id: 1, name: 'Best of' }], smart: [], collectionItems: [[1, 3], [1, 5], [1, 6]], away: 42 }),
   tags: tagBytes,

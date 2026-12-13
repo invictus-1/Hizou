@@ -177,7 +177,7 @@ function sorted<T extends { id: number }>(list: T[], s: Sort, byName: (a: T, b: 
 
 /* ---------- Views and filters ---------- */
 export type View =
-  | { t: 'videos' | 'images' | 'continue' | 'recent' | 'favorites' | 'folders' | 'tags' | 'stats' | 'settings' | 'duplicates' }
+  | { t: 'videos' | 'images' | 'continue' | 'recent' | 'favorites' | 'folders' | 'tags' | 'stats' | 'settings' | 'duplicates' | 'bin' }
   | { t: 'folder' | 'collection' | 'tag' | 'smart' | 'like'; id: number };
 export const viewKey = (v: View) => ('id' in v ? `${v.t}:${v.id}` : v.t);
 

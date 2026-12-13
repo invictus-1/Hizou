@@ -25,6 +25,7 @@ Free · No account · Nothing leaves your device
 - 👯 **It finds duplicates,** even in another size, quality or format, and picks the best one to keep.
 - 🎬 **It plays your videos,** with resume, hover previews and tags that jump to the right moment.
 - ✏️ **Edit your pictures,** even encrypted ones, on the PC and the phone: crop and turn, light and colour, drawing and blur. The picture as it was is kept for 30 days, so you can bring it back.
+- 🗑️ **A Bin.** Encrypted files you delete stay encrypted and wait there for 30 days, and so do earlier versions of edited pictures. Ordinary files go to the bin of Windows or Android.
 - 🗂️ **Open several at once.** Middle-click videos and each waits in its own tab. Autoplay goes on to the next when one ends.
 - 🔒 **It's private.** Put a password on the gates, or folders behind a PIN. F9 hides everything at once.
 - 🔐 **Encrypt it, if you want.** 256-bit AES with your password, for the library and for each folder you choose.
@@ -77,6 +78,7 @@ Hizou for Android keeps your phone's photos and videos private, the same way as 
 
 - **Your phone's own folders.** For each one, choose: leave it as it is, add an encrypted copy, or keep it only in Hizou and remove the originals. Originals go to Android's bin first if you like, where they stay for 30 days.
 - **Your PC's library.** Copy an encrypted vault from your PC to the phone, and Hizou opens it with your password. On the phone it's only read, never changed.
+- **Like a gallery.** Swipe sideways through pictures and videos, swipe down to close, and hold a picture to select several.
 - **The same gates.** A password with a recovery key, and the worlds you know from the PC.
 - **Editing by touch,** with the same tools as on the PC.
 
@@ -89,7 +91,7 @@ Still to come: your PC's library over your home Wi-Fi.
 ## Good to know
 
 - **Is it really private?** Yes. Hizou only goes online to check GitHub for updates, which you can turn off, and to download the tagger if you use it. Nothing about your library is sent.
-- **Can it lose my files?** Files only move, or get deleted, when you ask.
+- **Can it lose my files?** Files only move, or get deleted, when you ask. What you delete normally waits in a bin first: Hizou's own for encrypted files, or the one of Windows or Android.
 - **Does the password or the PIN encrypt my files?** Not by themselves. They keep people out of Hizou, but your files are still normal files on your PC. For more, turn on **Maximum security** in the settings.
 - **What does Maximum security do?** It encrypts your library. Then you choose for each folder: leave it as it is, add an encrypted copy, or keep it only in Hizou and remove the originals. An original only goes after its encrypted copy was read back and matched to the last byte. You can put everything back any time.
 - **What if I forget the password?** The recovery key you got when you set it opens Hizou too. If you encrypted your files and lose both, nobody can open them, and neither can we.

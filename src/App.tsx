@@ -8,6 +8,7 @@ import { coverUrl, entries, inPageOrder, same, type Entry, loadLibrary, newCover
 import { Compare, Delete, MoveTo } from './Files';
 import { Duplicates } from './Duplicates';
 import { Gate, Home, Lock } from './Home';
+import { Bin, type Frame } from './Bin';
 import type { Mode } from './layout';
 import { hearts, slide, still } from './motion';
 import { lookFor, startLook, SURPRISE, worldOf, WORLDS } from './worlds';
@@ -24,6 +25,8 @@ const MOST_TABS = 30;
 type Job = { what: string; done: number; total: number } | null;
 /** Images used to show their details first and videos to play. Now both show details, and a choice made for images stays. */
 const firstTaps: Taps = { image: /"image":"open"/.test(localStorage.getItem('hizou.taps') ?? '') ? 'open' : 'details', video: 'details' };
+/** The Bin's questions are windows here. */
+const InDialog: Frame = ({ title, onClose, children }) => <Dialog title={title} onClose={onClose}>{children(onClose)}</Dialog>;
 const NAV: Array<[View['t'], IconName, string]> = [['videos', 'film', 'Videos'], ['images', 'image', 'Images'], ['continue', 'resume', 'Continue watching'], ['recent', 'history', 'Recently played'], ['favorites', 'heart', 'Favorites'], ['tags', 'tag', 'Tags']];
 
 function Tree({ f, depth, view, go, openIds, toggle }: { f: Folder; depth: number; view: View; go: (v: View) => void; openIds: Set<number>; toggle: (id: number) => void }) {
@@ -247,7 +250,7 @@ export default function App() {
 
   // A leading minus is for leaving a tag out, not for names.
   const typed = useDeferredValue(search.startsWith('-') ? '' : search);
-  const browsing = !['stats', 'settings', 'tags', 'duplicates'].includes(view.t);
+  const browsing = !['stats', 'settings', 'tags', 'duplicates', 'bin'].includes(view.t);
   const list = useMemo(() => (lib && browsing ? entries(lib, view, sort, filter, typed, deep) : []), [lib, view, sort, filter, typed, deep]);
   const byId = useMemo(() => new Map(lib?.rows.map((r) => [r.id, r])), [lib]);
   // An edited picture: the viewer shows it as it is now.
@@ -391,7 +394,7 @@ export default function App() {
     } });
     return [
       ...(home ? [] : [{ icon: 'grid', label: 'Home', run: () => setHome(true) }] as MenuItem[]),
-      to('settings', 'Settings', { t: 'settings' }), to('twins', 'Duplicates', { t: 'duplicates' }), to('chart', 'Stats', { t: 'stats' }), '-',
+      to('settings', 'Settings', { t: 'settings' }), to('twins', 'Duplicates', { t: 'duplicates' }), to('trash', 'Bin', { t: 'bin' }), to('chart', 'Stats', { t: 'stats' }), '-',
       ...NAV.map(([t, icon, name]) => to(icon, name, { t } as View)), to('folder', 'Folders', { t: 'folders' }), '-',
       { icon: 'dice', label: 'Surprise me', keys: 'R', run: surprise },
       { icon: 'image', label: 'Change world…', run: () => setPlaces({ x, y, worlds: true }) },
@@ -446,11 +449,11 @@ export default function App() {
   const folder = view.t === 'folder' ? lib.folders.get(view.id) : undefined;
   const trail: Folder[] = [];
   for (let f = folder; f; f = f.parent == null ? undefined : lib.folders.get(f.parent)) trail.unshift(f);
-  const title = NAV.find((n) => n[0] === view.t)?.[2] ?? (view.t === 'stats' ? 'Stats' : view.t === 'duplicates' ? 'Duplicates' : view.t === 'smart' ? lib.smart.find((s) => s.id === view.id)?.name : view.t === 'like' ? `More like ${((r) => (r ? label(r) : 'this'))(lib.rows.find((r) => r.item === view.id && r.main))}` : view.t === 'settings' ? 'Settings' : view.t === 'collection' ? lib.collections.find((c) => c.id === view.id)?.name : view.t === 'tag' ? lib.tags.find((t) => t.id === view.id)?.name : '');
+  const title = NAV.find((n) => n[0] === view.t)?.[2] ?? (view.t === 'stats' ? 'Stats' : view.t === 'duplicates' ? 'Duplicates' : view.t === 'bin' ? 'Bin' : view.t === 'smart' ? lib.smart.find((s) => s.id === view.id)?.name : view.t === 'like' ? `More like ${((r) => (r ? label(r) : 'this'))(lib.rows.find((r) => r.item === view.id && r.main))}` : view.t === 'settings' ? 'Settings' : view.t === 'collection' ? lib.collections.find((c) => c.id === view.id)?.name : view.t === 'tag' ? lib.tags.find((t) => t.id === view.id)?.name : '');
   const inFolders = view.t === 'folder' || view.t === 'folders';
   const filtering = JSON.stringify(filter) !== JSON.stringify(NO_FILTER);
   const files = list.filter((e) => e.row).length;
-  const shown = detail != null && view.t !== 'settings' && view.t !== 'tags' ? byId.get(detail) : undefined;
+  const shown = detail != null && view.t !== 'settings' && view.t !== 'tags' && view.t !== 'bin' ? byId.get(detail) : undefined;
   const pinned = lib.tags.filter((t) => t.fav && t.n > 0);
 
   return (
@@ -478,6 +481,7 @@ export default function App() {
         <div className="hz-foot">
           {update?.ready && <button type="button" className="hz-nav hz-update" title="Hizou closes, updates and opens again" onClick={() => invoke('install_update').catch(say)}><Icon name="downward" /><span>Update to {update.ready}</span></button>}
           <button type="button" className={cx('hz-nav', view.t === 'duplicates' && 'on')} onClick={() => go({ t: 'duplicates' })}><Icon name="twins" /><span>Duplicates</span></button>
+          <button type="button" className={cx('hz-nav', view.t === 'bin' && 'on')} onClick={() => go({ t: 'bin' })}><Icon name="trash" /><span>Bin</span></button>
           <button type="button" className={cx('hz-nav', view.t === 'stats' && 'on')} onClick={() => go({ t: 'stats' })}><Icon name="chart" /><span>Stats</span></button>
           <button type="button" className={cx('hz-nav', view.t === 'settings' && 'on')} onClick={() => go({ t: 'settings' })}><Icon name="settings" /><span>Settings</span></button>
           {lib.hasGate && <button type="button" className="hz-nav" title="Closes everything and asks for the password again" onClick={() => invoke('gate_close')}><Icon name="gate" /><span>Shut the gates</span></button>}
@@ -521,7 +525,7 @@ export default function App() {
         </div>}
         <div className="hz-body" ref={body}>
           {view.t === 'duplicates' ? <Duplicates {...{ lib, say }} busy={!!job} after={reload} compare={(r) => setCompare(r.map((x) => x.id))} open={openRow} /> : view.t === 'tags' ? <TagsPage {...{ lib, say }} now={tagger} refresh={freshTags} go={(id) => go({ t: 'tag', id })} /> : view.t === 'stats' ? <Stats lib={lib} say={say} open={(r) => setDetail(r.id)} />
-            : view.t === 'settings' ? <Settings {...{ lib, theme, setTheme, addFolder, reload, say, update, setUpdate, atHome, setAtHome, taps, setTaps, vault }} busy={!!job} scan={() => scan(true)} after={afterImport} />
+            : view.t === 'bin' ? <div className="hz-binpage"><Bin Frame={InDialog} say={say} locked={lib.locked} changed={() => { reload(); scan(false); }} title={() => null} /></div> : view.t === 'settings' ? <Settings openBin={() => go({ t: 'bin' })} {...{ lib, theme, setTheme, addFolder, reload, say, update, setUpdate, atHome, setAtHome, taps, setTaps, vault }} busy={!!job} scan={() => scan(true)} after={afterImport} />
               : list.length ? <Browse {...{ lib, list, size, shapes, mode, sort, acts, focus, picked }} setFocus={(i) => { setFocus(i); const r = list[i]?.row; if (detail != null && r) setDetail(r.id); }} place={viewKey(view)} onSort={pickSort} />
                 : <div className="hz-none"><p>{typed || filtering ? 'Nothing matches.' : view.t === 'favorites' ? 'Nothing here yet. Right-click a video or image to add it.' : 'Nothing here yet.'}</p></div>}
           {shown && <Details lib={lib} row={shown} tagItems={tagItems} favorite={favorite} like={moreLike} go={(id) => go({ t: 'tag', id })} say={say} onClose={() => setDetail(null)} play={(from) => openRow(shown, from)} edit={setEditing} edited={edited} />}

@@ -187,6 +187,38 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
         false
     }
 
+    /** Takes files out of Android's bin again, and says which ones are out. */
+    @Command
+    fun unbin(invoke: Invoke) {
+        val paths = invoke.parseArgs(Paths::class.java).paths
+        Thread {
+            val out = JSArray()
+            val at = JSArray() // where each is now
+            if (Build.VERSION.SDK_INT >= 30) paths.forEach { p -> untrash(p)?.let { out.put(p); at.put(it) } }
+            invoke.resolve(JSObject().put("out", out).put("at", at))
+        }.start()
+    }
+
+    /** Android gives it its name back, or one like "sea (1).jpg" if that's taken by now. Says where it is. */
+    @androidx.annotation.RequiresApi(30)
+    private fun untrash(path: String): String? = try {
+        val all = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        fun too() = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE) }
+        val which = too().apply {
+            putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.MediaColumns.DATA}=?")
+            putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(path))
+        }
+        val file = activity.contentResolver.query(all, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.VOLUME_NAME), which, null)
+            ?.use { if (it.moveToFirst()) MediaStore.Files.getContentUri(it.getString(1), it.getLong(0)) else null }
+        val now = ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 0) }
+        // Only if the file is where Android says it is now, and it won't be deleted later after all.
+        if (file == null || activity.contentResolver.update(file, now, too()) != 1 || File(path).exists()) null else activity.contentResolver.query(
+            file, arrayOf(MediaStore.MediaColumns.DATA, MediaStore.MediaColumns.IS_TRASHED, MediaStore.MediaColumns.DATE_EXPIRES), too(), null
+        )?.use { if (it.moveToFirst() && it.getInt(1) == 0 && it.isNull(2) && File(it.getString(0)).isFile) it.getString(0) else null }
+    } catch (_: Exception) {
+        null
+    }
+
     /** Files Hizou wrote: from here on Android's gallery shows them too. */
     @Command
     fun seen(invoke: Invoke) {

@@ -75,6 +75,27 @@ pub fn differs(lib: &Lib, file: i64, path: &Path) -> bool {
     open(lib, file).is_ok() && !same_as(lib, file, path)
 }
 
+/// The encrypted copy of a deleted file that waits in the bin.
+const WAITING: &str = "select blob from vault_trash where file_id=?1 and replaced=0 and at>0 order by at desc,blob limit 1";
+
+/// Is the file at `path` the deleted one whose encrypted copy waits in the bin? None if that can't be opened.
+pub fn same_as_waiting(lib: &Lib, file: i64, path: &Path) -> Option<bool> {
+    let at = { let db = lib.db(); let blob: String = db.query_row(WAITING, [file], |r| r.get(0)).ok()?; blob_path(&db, &blob)? };
+    let meta = vault::Sealed::open(&*lib.keys()?, &at).ok()?.meta;
+    Some(path.metadata().is_ok_and(|m| m.len() == meta.size) && vault::open_held(path).ok().and_then(|mut f| vault::sha256(&mut f, &mut |_| true).ok()) == Some(meta.sha256))
+}
+
+/// A deleted file was put back by somebody else, and it's the same one: its encrypted copy is its own again.
+pub fn take_back(db: &Connection, file: i64) -> Res<()> {
+    let in_vault: bool = db.query_row("select r.guard>0 from files f join folders d on d.id=f.folder_id join roots r on r.id=d.root_id where f.id=?1 and f.blob is null", [file], |r| r.get(0)).optional().map_err(err)?.unwrap_or(false);
+    let blob: Option<String> = db.query_row(WAITING, [file], |r| r.get(0)).optional().map_err(err)?;
+    if let Some(b) = blob.filter(|_| in_vault) {
+        db.execute("update files set blob=?2 where id=?1", params![file, b]).map_err(err)?;
+        db.execute("delete from vault_trash where blob=?1", [b]).map_err(err)?;
+    }
+    Ok(())
+}
+
 /// Is a file's encrypted copy gone, with the vault there to say so?
 pub fn lost(lib: &Lib, file: i64) -> bool {
     let db = lib.db();
@@ -616,6 +637,15 @@ fn decrypt_library(lib: &Lib, say: &dyn Fn(&str, u64, u64)) -> Res<()> {
     if let Some(d) = vault_dirs(&lib.db()).into_iter().find(|d| !d.1.is_dir()) {
         return Err(format!("The vault folder can't be reached, so Hizou can't tell whether files are still in it: {}", d.1.display()));
     }
+    // Deleted files whose encrypted copy isn't there any more either. Their folder is, so there's nothing to
+    // wait for. (Not done any sooner: a vault folder that's still being copied is empty at first.)
+    {
+        let db = lib.db();
+        let waiting: Vec<String> = db.prepare("select blob from vault_trash").map_err(err)?.query_map([], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+        for b in waiting.iter().filter(|b| gone(&db, b)) {
+            db.execute("delete from vault_trash where blob=?1", [b]).map_err(err)?;
+        }
+    }
     let left: i64 = lib.db().query_row("select (select count(*) from files where blob is not null)+(select count(*) from vault_trash)", [], |r| r.get(0)).map_err(err)?;
     if left > 0 {
         return Err("Put every folder back first, private ones too, and empty the deleted files. Then encryption can be turned off.".into());
@@ -919,7 +949,7 @@ fn clear_partial(dir: &Path) {
 }
 
 /// The size and date, to tell whether someone saved it again.
-fn stamp(p: &Path) -> Option<(u64, i64)> {
+pub fn stamp(p: &Path) -> Option<(u64, i64)> {
     p.metadata().ok().map(|m| (m.len(), ms(m.modified())))
 }
 
@@ -1625,26 +1655,82 @@ fn take_in(db: &mut Connection, blob: &str, m: &Meta) -> Res<bool> {
     Ok(true)
 }
 
+/// A picture that comes into a folder only Hizou keeps: it's never written there as an ordinary file.
+pub fn seal_new(lib: &Lib, home: &Path, root: &str, bytes: &[u8]) -> Res<()> {
+    let meta = Meta { path: home.to_string_lossy().into_owned(), root: root.into(), size: 0, mtime: now(), btime: Some(now()), sha256: String::new() };
+    bring_in(lib, bytes.len() as u64, &|keys, dir| vault::seal_bytes(keys, bytes, meta.clone(), dir))
+}
+
+/// The same for a whole file that's somewhere else now. It stays there.
+pub fn seal_from(lib: &Lib, from: &Path, home: &Path, root: &str) -> Res<()> {
+    let size = from.metadata().map_err(|e| format!("Couldn't read {}: {e}", from.display()))?.len();
+    bring_in(lib, size, &|keys, dir| vault::seal_as(keys, from, home, root, dir, &mut |_| true))
+}
+
+/// Encrypts something new, reads it back, and takes it into the library.
+fn bring_in(lib: &Lib, size: u64, seal: &dyn Fn(&Keys, &Path) -> Res<(String, Meta)>) -> Res<()> {
+    let keys = lib.keys().ok_or("The vault is shut.")?;
+    let (id, dir) = vault_dir(lib)?;
+    if free(&dir).is_some_and(|n| n < size + (64 << 20)) {
+        return Err("The drive with the vault is full.".into());
+    }
+    let (made, meta) = seal(&keys, &dir)?;
+    let at = vault::place(&dir, &made);
+    let whole = vault::check(&keys, &at, &mut |_| true).is_ok_and(|m| m == meta);
+    let saved = if whole { take_in(&mut lib.db(), &format!("{id}/{made}"), &meta) } else { Ok(false) };
+    if matches!(saved, Ok(true)) {
+        return Ok(());
+    }
+    // Made just now. If nothing knows of it, it can go.
+    if matches!(in_use(&lib.db(), &format!("{id}/{made}")), Ok(false)) {
+        let _ = std::fs::remove_file(&at);
+    }
+    Err(saved.err().unwrap_or("It couldn't be encrypted properly, so it stays in the bin.".into()))
+}
+
 /// A deleted or replaced file's encrypted copy waits here, in case.
 pub fn retire(db: &Connection, file: i64, replaced: bool) -> Res<()> {
     db.execute("insert or ignore into vault_trash select blob,id,?2,?3 from files where id=?1 and blob is not null", params![file, now(), replaced]).map_err(err)?;
-    db.execute("update files set blob=null where id=?1", [file]).map(|_| ()).map_err(err)
+    // (What gets this name next is an ordinary file.)
+    db.execute("update files set blob=null,original=1 where id=?1", [file]).map(|_| ()).map_err(err)
 }
 
 /// Deletes what has waited long enough, or everything that waits.
 pub fn empty_trash(lib: &Lib, all: bool) -> Res<usize> {
+    empty_some(lib, all, None)
+}
+
+/// The same for only these encrypted copies, however long they've waited.
+pub fn empty_these(lib: &Lib, blobs: &HashSet<String>) -> Res<usize> {
+    empty_some(lib, true, Some(blobs))
+}
+
+fn empty_some(lib: &Lib, all: bool, only: Option<&HashSet<String>>) -> Res<usize> {
+    let old = if all { None } else { lib.expires_before() };
     let db = lib.db();
     // Whatever it says here, a file the library still has is never deleted.
     db.execute_batch("delete from vault_trash where substr(blob,instr(blob,'/')+1) in (select substr(blob,instr(blob,'/')+1) from files where blob is not null);").map_err(err)?;
-    let limit = if all { i64::MAX } else { now() - KEPT };
+    // Deleted while the clock was wrong: the 30 days begin now.
+    if !all && now() >= db::SANE {
+        db.execute("update vault_trash set at=?1 where at>0 and (at<?2 or at>?1+?3)", [now(), db::SANE, db::DAY]).map_err(err)?;
+    }
+    // (Those at 0 were to go right away.)
+    let limit = if all { i64::MAX } else { old.unwrap_or(1) };
     let old: Vec<String> = db.prepare(&format!("select blob from vault_trash where at<?1{}", if all { seen_bin(lib) } else { "" })).map_err(err)?.query_map([limit], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
     let mut n = 0;
-    for b in old.into_iter().filter(|b| !db::from_pc(b)) {
+    for b in old.into_iter().filter(|b| !db::from_pc(b) && only.is_none_or(|o| o.contains(b))) {
         let Some(p) = blob_path(&db, &b) else { continue };
+        // First it's written down that it goes: cut off now, the next start does the rest.
+        let at: i64 = db.query_row("select at from vault_trash where blob=?1", [&b], |r| r.get(0)).map_err(err)?;
+        if p.is_file() {
+            db.execute("update vault_trash set at=0 where blob=?1", [&b]).map_err(err)?;
+        }
         // Not while its drive is away: it would come back as a file nobody knows.
         if std::fs::remove_file(&p).is_ok() || (!p.exists() && p.ancestors().nth(3).is_some_and(|d| d.is_dir())) {
             db.execute("delete from vault_trash where blob=?1", [&b]).map_err(err)?;
             n += 1;
+        } else {
+            db.execute("update vault_trash set at=?2 where blob=?1", params![b, at]).map_err(err)?;
         }
     }
     Ok(n)
@@ -1664,16 +1750,19 @@ fn count_run(lib: &Lib) -> Res<()> {
     vault::write_whole(&beside, next.to_string().as_bytes())
 }
 
-/// Brings deleted files back into the library.
-fn undelete(lib: &Lib) -> Res<usize> {
+/// Brings deleted files back into the library: all of them, or only these.
+pub fn undelete(lib: &Lib, only: Option<&HashSet<String>>) -> Res<usize> {
+    let wanted = |b: &str| only.is_none_or(|o| o.contains(b));
+    lib.expires_before(); // keeps an eye on the clock
     count_run(lib)?; // a backup from before this mustn't count as the same
     let mut db = lib.db();
     let tx = db.transaction().map_err(err)?;
     let all: Vec<(String, i64)> = tx.prepare(&format!("select blob,file_id from vault_trash where replaced=0{} order by at desc", seen_bin(lib))).map_err(err)?.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
     let mut n = 0;
-    for (blob, id) in all {
+    for (blob, id) in all.into_iter().filter(|b| wanted(&b.0)) {
         if tx.execute("update files set blob=?2,missing=0,original=0 where id=?1 and blob is null and missing=1", params![id, blob]).map_err(err)? == 1 {
             tx.execute("delete from vault_trash where blob=?1", [&blob]).map_err(err)?;
+            crate::edit::apart(&tx, id)?;
             n += 1;
         }
     }
@@ -1683,7 +1772,7 @@ fn undelete(lib: &Lib) -> Res<usize> {
     // taken since.
     let older: Vec<String> = db.prepare(&format!("select blob from vault_trash where at>0{}", seen_bin(lib))).map_err(err)?.query_map([], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
     let keys = lib.keys().ok_or("Encryption isn't on.")?;
-    for blob in older {
+    for blob in older.into_iter().filter(|b| wanted(b)) {
         let Some(meta) = blob_path(&db, &blob).and_then(|p| vault::Sealed::open(&keys, &p).ok()).map(|s| s.meta) else { continue };
         db.execute("delete from vault_trash where blob=?1", [&blob]).map_err(err)?;
         if take_in(&mut db, &blob, &meta)? {
@@ -1759,7 +1848,7 @@ pub fn running() -> bool {
     RUNNING.load(Ordering::SeqCst)
 }
 
-const BUSY: &str = "Hizou is still busy with your encrypted files. Wait until that's done, or stop it.";
+pub const BUSY: &str = "Hizou is still busy with your encrypted files. Wait until that's done, or stop it.";
 
 /// While this is held, no job begins.
 #[cfg_attr(desktop, allow(dead_code))]
@@ -1785,6 +1874,7 @@ fn start(app: &AppHandle, what: &'static str, work: impl FnOnce(&Lib, &Go) -> Re
         return Err(BUSY.into());
     }
     STOP.store(false, Ordering::SeqCst);
+    *held(&NOW) = Some(json!({ "what": "Starting", "done": 0, "total": 0, "bytes": 0, "all": 0 }));
     #[cfg(mobile)]
     crate::phone::own::hold(app);
     let app = app.clone();
@@ -1862,7 +1952,7 @@ pub fn vault_status(lib: State<Lib>) -> Res<Value> {
         "waiting": one(&format!("select count(*) from files f join items i on i.id=f.item_id join folders d on d.id=f.folder_id join roots r on r.id=d.root_id where {ready}"))?,
         "untagged": one(untagged)?,
         "deleted": one(&format!("select count(*) from vault_trash where replaced=0{}", seen_bin(&lib)))?, "replaced": one(&format!("select count(*) from vault_trash where replaced=1{}", seen_bin(&lib)))?,
-        "running": running().then(|| held(&NOW).clone().unwrap_or(json!({ "what": "Starting", "done": 0, "total": 0, "bytes": 0, "all": 0 }))),
+        "running": if running() { held(&NOW).clone() } else { None }, // (none while somebody only holds `Quiet`)
         "last": held(&LAST).take(),
     }))
 }
@@ -2012,7 +2102,7 @@ pub fn vault_deleted(lib: State<Lib>, back: bool) -> Res<usize> {
         return Err(BUSY.into());
     }
     let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
-    if back { undelete(&lib) } else { empty_trash(&lib, true) }
+    if back { undelete(&lib, None) } else { empty_trash(&lib, true) }
 }
 
 #[tauri::command(async)]
@@ -2206,6 +2296,18 @@ mod tests {
         assert_eq!(open(&phone, photo).unwrap().all().unwrap(), b"a photo");
         assert_eq!(KeyFile::read(&s.base.join("own").join(KEY_FILE)).unwrap(), newer);
 
+        // The phone's clock was wrong: what's in its bin waits another 30 days, also with a newer library.
+        let reset = now().to_string();
+        for (k, v) in [("clock", &reset), ("clock_high", &(now() + 90 * db::DAY).to_string()), ("clock_reset", &reset)] {
+            phone.set_meta(k, Some(v)).unwrap();
+        }
+        bring(&phone, &copy, "another password").unwrap();
+        assert_eq!(phone.meta("clock_reset"), Some(reset));
+        assert!(phone.meta("clock").is_some() && phone.meta("clock_high").is_some());
+        assert!(phone.expires_before().is_none());
+        for k in ["clock_high", "clock_reset"] {
+            phone.set_meta(k, None).unwrap();
+        }
         // Another vault would lock the phone out of its own files, so it's refused and nothing changes.
         let t = set("phone-other");
         let (file, keys) = KeyFile::create("a good password", REC).unwrap();
@@ -3000,6 +3102,7 @@ mod tests {
     #[test]
     fn a_restored_library_doesnt_empty_the_bin() {
         let s = set("rebin");
+        let long_ago = now() - KEPT - 864_000_000;
         let keys = on(&s, ONLY);
         encrypt(&s.lib, &QUIET).unwrap();
         remove_originals(&s.lib, 0, true, &QUIET).unwrap();
@@ -3008,11 +3111,11 @@ mod tests {
         {
             let db = s.lib.db();
             retire(&db, 1, false).unwrap();
-            db.execute_batch("update files set missing=1 where id=1; update vault_trash set at=5;").unwrap();
+            db.execute_batch(&format!("update files set missing=1 where id=1; update vault_trash set at={long_ago};")).unwrap();
         }
         Lib::daily_backup(&s.lib.dir, s.lib.keys()).unwrap();
         s.lib.backup_to(&s.base.join("old.db")).unwrap();
-        assert_eq!(undelete(&s.lib).unwrap(), 1);
+        assert_eq!(undelete(&s.lib, None).unwrap(), 1);
         let (dir, all) = (s.lib.dir.clone(), blobs(&s.lib));
         assert_eq!(all.len(), 3);
         drop(s.lib);
@@ -3027,7 +3130,7 @@ mod tests {
         assert_eq!(empty_trash(&lib, false).unwrap(), 0);
         assert!(all.iter().all(|p| p.exists()));
         // Or Hizou puts it back
-        lib.db().execute("update vault_trash set at=5", []).unwrap();
+        lib.db().execute("update vault_trash set at=?1", [long_ago]).unwrap();
         std::fs::remove_file(db::newest_backup(&dir, true).unwrap()).unwrap(); // from before
         Lib::daily_backup(&dir, lib.keys()).unwrap();
         drop(lib);
@@ -3037,7 +3140,7 @@ mod tests {
         assert!(all.iter().all(|p| p.exists()));
         // An ordinary start still empties it.
         count_run(&lib).unwrap();
-        lib.db().execute("update vault_trash set at=5", []).unwrap();
+        lib.db().execute("update vault_trash set at=?1", [long_ago]).unwrap();
         count_run(&lib).unwrap();
         assert_eq!(empty_trash(&lib, false).unwrap(), 1);
         drop(lib);
@@ -3122,7 +3225,7 @@ mod tests {
         std::fs::create_dir_all(&s.pics).unwrap();
         std::fs::write(s.pics.join("one.mp4"), vec![7u8; 200_000]).unwrap();
         scan(&s.lib);
-        undelete(&s.lib).unwrap();
+        undelete(&s.lib, None).unwrap();
         assert_eq!(n(&s.lib, "select count(*) from vault_trash"), 0);
         let all: Vec<Vec<u8>> = files(&s.lib, "f.blob is not null", []).unwrap().iter().map(|f| open(&s.lib, f.id).unwrap().all().unwrap()).collect();
         assert!(all.iter().any(|b| b.len() == 200_000 && b[0] == 1), "the deleted one is there again");
@@ -3256,7 +3359,7 @@ mod tests {
             }
             db.execute_batch("update files set missing=1; update roots set videos=0,images=0,guard=0;").unwrap();
         }
-        assert_eq!(undelete(&s.lib).unwrap(), 3);
+        assert_eq!(undelete(&s.lib, None).unwrap(), 3);
         assert_eq!(n(&s.lib, "select count(*) from roots where videos and images and guard=2"), 1);
         assert_eq!(put_back(&s.lib, 1, &QUIET).unwrap().done, 3);
         done(s);
@@ -3382,7 +3485,7 @@ mod tests {
         assert_eq!(n(&s.lib, "select missing from files where name='two.mp4'"), 1);
         assert_eq!(scan(&s.lib), Default::default(), "it isn't taken in again");
         assert_eq!(empty_trash(&s.lib, false).unwrap(), 0);
-        assert_eq!(undelete(&s.lib).unwrap(), 1);
+        assert_eq!(undelete(&s.lib, None).unwrap(), 1);
         assert_eq!(n(&s.lib, "select count(*) from files where blob is not null and missing=0"), 3);
         // Another file where one was: both are kept.
         std::fs::create_dir_all(&s.pics).unwrap();

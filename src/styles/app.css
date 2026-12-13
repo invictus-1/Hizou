@@ -302,3 +302,43 @@ dt { color: var(--ink-muted); } dd { margin: 0; }
 .hz-quiet .hz-viewer-bar { opacity: 0; }
 .hz-show .hz-page img { animation: hz-fade 700ms ease; }
 @keyframes hz-fade { from { opacity: 0; } }
+
+/* ---------- the Bin, on the PC and the phone ---------- */
+.hz-binpage { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.hz-bin { flex: 1; min-height: 0; }
+.hz-bin-group h2 small { font: 500 12.5px var(--font-mono); color: var(--ink-muted); margin-left: 6px; }
+.hz-bin .gz-btn { white-space: nowrap; flex: none; }
+.hz-bin-cards { align-self: stretch; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px 12px; }
+.hz-bin-card { position: relative; min-width: 0; display: flex; flex-direction: column; }
+.hz-bin-open { position: relative; padding: 0; border: 0; background: none; border-radius: 10px; cursor: pointer; }
+.hz-bin-pic { aspect-ratio: 1; border-radius: 10px; overflow: hidden; display: grid; place-items: center; background: var(--surface-raised); color: var(--ink-muted); }
+.hz-bin-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.hz-bin-pic.big { aspect-ratio: auto; height: min(46vh, 480px); background: #000; }
+.hz-bin-pic.big img { object-fit: contain; min-height: 0; }
+.hz-bin-film { position: absolute; left: 6px; bottom: 6px; display: grid; place-items: center; padding: 3px 5px; border-radius: 6px; background: rgba(0, 0, 0, .65); color: #fff; }
+.hz-bin-card b { margin-top: 6px; font-size: 13px; line-height: 18px; font-weight: 500; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.hz-bin-card em { font-style: normal; font-size: 12px; line-height: 16px; color: var(--ink-muted); }
+.hz-bin-tick { position: absolute; right: 0; top: 0; width: 44px; height: 44px; padding: 0; border: 0; background: none; display: grid; place-items: center; cursor: pointer; }
+.hz-bin-tick span, .ph-pick { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 99px; border: 2px solid #fff; background: rgba(0, 0, 0, .4); color: var(--on-accent); box-sizing: border-box; }
+.hz-bin-card.on .hz-bin-tick span, .picked .ph-pick { background: var(--accent); border-color: var(--accent); }
+.hz-bin-card.on .hz-bin-pic { box-shadow: inset 0 0 0 3px var(--accent); }
+.hz-bin-card.on .hz-bin-pic img { transform: scale(.9); border-radius: 8px; }
+.hz-bin-bar { flex: none; display: flex; gap: 10px; padding: 10px 16px; background: var(--surface-raised); border-top: 1px solid var(--line); }
+.hz-bin-one { display: flex; flex-direction: column; gap: 14px; }
+.hz-bin-one p { color: var(--ink-muted); }
+.hz-bin-one dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0; font-size: 13.5px; }
+.hz-bin-one dt { color: var(--ink-muted); }
+.hz-bin-one dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+/* ---------- the strip of small pictures ---------- */
+.hz-film { position: relative; flex: none; width: 100%; overflow: auto hidden; overscroll-behavior: contain; scrollbar-width: none; touch-action: pan-x; user-select: none; }
+.hz-film::-webkit-scrollbar { display: none; }
+.hz-film > div { position: relative; height: 100%; }
+.hz-film button { position: absolute; top: 4px; bottom: 4px; padding: 0; border: 0; border-radius: 6px; overflow: hidden; background: #2a2a2a; color: #bbb; display: grid; place-items: center; opacity: .6; cursor: pointer; transition: opacity 120ms, box-shadow 120ms; }
+.hz-film button:hover { opacity: .9; }
+.hz-film button.on { opacity: 1; box-shadow: 0 0 0 2px #fff; }
+.hz-film img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.hz-film i { position: absolute; right: 2px; bottom: 2px; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; background: rgba(0, 0, 0, .65); color: #fff; }
+.hz-viewer > .hz-film { background: #111; }
+.hz-show .hz-film { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; transition: opacity 300ms; }
+.hz-quiet .hz-film { opacity: 0; pointer-events: none; }

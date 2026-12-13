@@ -69,7 +69,7 @@ fn point_at(db: &mut Connection, from: &Path) -> Res<()> {
         tx.execute(&format!("update or ignore {t} set blob='{FROM_PC}/'||substr(blob,instr(blob,'/')+1) where blob is not null"), []).map_err(err)?;
     }
     // These are about the PC.
-    tx.execute("delete from meta where key in ('vault_dir','vault_run','vault_backup','vault_backup_at','vault_newer','vault_checked','stash_dir','tagger')", []).map_err(err)?;
+    tx.execute("delete from meta where key in ('vault_dir','vault_run','vault_backup','vault_backup_at','vault_newer','vault_checked','stash_dir','tagger','clock','clock_high','clock_reset')", []).map_err(err)?;
     tx.execute("insert or replace into meta values('phone_from',?1)", [from.to_string_lossy()]).map_err(err)?;
     tx.commit().map_err(err)
 }
@@ -114,6 +114,11 @@ fn carry(from: &Connection, db: &mut Connection, same: bool) -> Res<()> {
     if same {
         copy(from, &to, "vaults", &format!("id<>{FROM_PC}"), "", plain)?;
         copy(from, &to, "vault_trash", &format!("blob not like '{FROM_PC}/%'"), "", plain)?;
+    }
+    // What Hizou hid on phones without a bin: nobody else would ever delete it.
+    if from.query_row("select exists(select 1 from sqlite_master where name='hidden')", [], |r| r.get(0)).map_err(err)? {
+        to.execute_batch(crate::trash::HID).map_err(err)?;
+        copy(from, &to, "hidden", "1", "", plain)?;
     }
     copy(from, &to, "roots", &format!("id>{PHONE}"), "", plain)?;
     copy(from, &to, "folders", &format!("root_id>{PHONE}"), "", plain)?;
@@ -168,7 +173,8 @@ fn carry(from: &Connection, db: &mut Connection, same: bool) -> Res<()> {
             }
         }
     }
-    let mut keep = vec!["phone_patience"];
+    // (What the phone knows about its clock goes with its bin. Without it, files there could go too early.)
+    let mut keep = vec!["phone_patience", "clock", "clock_high", "clock_reset"];
     if same {
         keep.extend(["vault_dir", "vault_run", "vault_checked", "vault_newer", "vault_backup", "vault_backup_at"]);
     } else {
