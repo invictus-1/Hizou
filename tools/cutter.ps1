@@ -27,6 +27,8 @@ New-Item -ItemType Directory -Force $Build, $out | Out-Null
 Copy-Item "$Source\*" $Build -Recurse -Force
 $env:MSYS2_PATH_TYPE = 'inherit'
 $env:CHERE_INVOKING = '1'
+# FFmpeg's checks name their own source file, and with it this PC's user. The compiler leaves the folder out.
+if (-not $Android) { $env:CL = "-d1trimfile:$Build\" }
 $sh = @'
 set -e
 export PATH="/usr/bin:$PATH"
