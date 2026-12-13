@@ -74,6 +74,17 @@ pub fn pc_root(roots: &str) -> String {
     format!("({roots}.id<{PHONE} and exists(select 1 from vaults where id={FROM_PC}))")
 }
 
+/// Is this one of the vault's own folders (safe.rs), here or on the PC?
+pub fn in_safe(path: &str) -> bool {
+    let path = path.strip_prefix('/').unwrap_or(path);
+    path.strip_prefix("<Vault>").is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '\\']))
+}
+
+/// The same for queries, about a table of folders.
+pub fn safe_root(roots: &str) -> String {
+    format!("({roots}.path in ('<Vault>','/<Vault>') or substr({roots}.path,1,8)='<Vault>\\' or substr({roots}.path,1,9)='/<Vault>/')")
+}
+
 /// Makes everything that's added from now on be numbered from `PHONE`. What holds the place belongs to
 /// a folder that isn't shown.
 #[cfg(any(mobile, test))]
@@ -202,12 +213,26 @@ impl Lib {
     /// `enter`, after putting back the newest backup. The damaged library is kept beside it.
     pub fn enter_restored(&self, keys: Arc<Keys>) -> Result<(), String> {
         let newest = newest_backup(&self.dir, true).ok_or("There is no backup.")?;
-        let file = self.dir.join("library.vdb");
+        let (file, new) = (self.dir.join("library.vdb"), self.dir.join("library-back.vdb"));
+        for end in ["-wal", "-shm", ""] {
+            let _ = std::fs::remove_file(format!("{}{end}", new.display()));
+        }
+        std::fs::copy(newest, &new).map_err(|e| e.to_string())?;
+        // It's all written into it before it's the library, so that being cut off changes nothing about it.
+        {
+            let db = connect(&new, Some(&vfs::register(&keys)?))?;
+            db.execute_batch("pragma journal_mode=delete; pragma synchronous=full;").map_err(err)?;
+            // What it says was deleted may have been brought back since then.
+            crate::secure::begin_anew(&db)?;
+            // Folders in the vault that were hidden since then mustn't show.
+            crate::safe::behind(&db)?;
+        }
         set_aside(&file)?;
-        std::fs::copy(newest, file).map_err(|e| e.to_string())?;
+        std::fs::rename(&new, &file).map_err(|e| e.to_string())?;
         self.enter(keys, false)?;
-        // What it says was deleted may have been brought back since then.
-        crate::secure::begin_anew(&self.db())
+        // (What can't be read yet stays hidden, and is read later.)
+        let _ = crate::safe::restored(self);
+        Ok(())
     }
 
     /// Do these keys open the encrypted library that's here?
@@ -417,7 +442,7 @@ fn upgrade(db: &Connection, backups: Option<(&Path, &str)>) -> Result<(), String
         let version: i64 = db.query_row("pragma user_version", [], |r| r.get(0)).map_err(err)?;
         match version {
             0 => db.execute_batch(&format!("begin; {SCHEMA} pragma user_version=1; commit;")).map_err(err)?,
-            1..=5 => {}
+            1..=7 => {}
             STUB => return Err("This library is encrypted, and its key file is missing (vault.key).".into()),
             v => return Err(format!("This library was made by a newer Hizou (version {v}). Update Hizou to open it.")),
         }
@@ -474,6 +499,26 @@ fn upgrade(db: &Connection, backups: Option<(&Path, &str)>) -> Result<(), String
                  pragma user_version=5; commit;",
             )
             .map_err(err)?;
+        }
+        // Version 6: the vault's own folders (safe.rs). `came`: where a file in them was before. `moving`: what
+        // is on its way in right now. An older Hizou would take those folders for ones on a disk.
+        if version == 5 {
+            keep(6)?;
+        }
+        if version < 6 {
+            db.execute_batch(
+                "begin;
+                 create table came(file_id integer primary key, dir text not null);
+                 create table moving(blob text primary key, file_id integer not null, folder_id integer not null, name text not null, path text not null,
+                   size integer not null, mtime integer not null, made integer not null) without rowid;
+                 pragma user_version=6; commit;",
+            )
+            .map_err(err)?;
+        }
+        // Version 7: how the original was when it went in. The bin doesn't show those, also if what's in the vault
+        // was changed since.
+        if version < 7 {
+            db.execute_batch("begin; alter table came add column size integer; alter table came add column mtime integer; pragma user_version=7; commit;").map_err(err)?;
         }
         Ok(())
 }

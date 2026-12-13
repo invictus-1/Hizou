@@ -25,10 +25,11 @@ Free · No account · Nothing leaves your device
 - 👯 **It finds duplicates,** even in another size, quality or format, and picks the best one to keep.
 - 🎬 **It plays your videos,** with resume, hover previews and tags that jump to the right moment.
 - ✏️ **Edit your pictures,** even encrypted ones, on the PC and the phone: crop and turn, light and colour, drawing and blur. The picture as it was is kept for 30 days, so you can bring it back.
+- ✂️ **Cut your videos,** on the PC and the phone: trim, take a part out, turn and join them without losing any quality. Or crop them, change the speed and the volume, and make them smaller.
 - 🗑️ **A Bin.** Encrypted files you delete stay encrypted and wait there for 30 days, and so do earlier versions of edited pictures. Ordinary files go to the bin of Windows or Android.
 - 🗂️ **Open several at once.** Middle-click videos and each waits in its own tab. Autoplay goes on to the next when one ends.
 - 🔒 **It's private.** Put a password on the gates, or folders behind a PIN. F9 hides everything at once.
-- 🔐 **Encrypt it, if you want.** 256-bit AES with your password, for the library and for each folder you choose.
+- 🔐 **Encrypt it, if you want.** 256-bit AES with your password, for the library and for each folder you choose. Or pick single files and put them in the vault, with folders of its own.
 
 ## See it
 
@@ -79,8 +80,9 @@ Hizou for Android keeps your phone's photos and videos private, the same way as 
 - **Your phone's own folders.** For each one, choose: leave it as it is, add an encrypted copy, or keep it only in Hizou and remove the originals. Originals go to Android's bin first if you like, where they stay for 30 days.
 - **Your PC's library.** Copy an encrypted vault from your PC to the phone, and Hizou opens it with your password. On the phone it's only read, never changed.
 - **Like a gallery.** Swipe sideways through pictures and videos, swipe down to close, and hold a picture to select several.
-- **The same gates.** A password with a recovery key, and the worlds you know from the PC.
-- **Editing by touch,** with the same tools as on the PC.
+- **A vault for single files.** Select some and tap **To vault**. The vault has its own folders, and any of them can be hidden until you type your PIN.
+- **The same gates.** A password with a recovery key, and the worlds you know from the PC. Your fingerprint can open them too, if you turn that on.
+- **Editing by touch,** for pictures and videos, with the same tools as on the PC.
 
 To install it, open `Hizou-<version>.apk` from the [latest release](https://github.com/invictus-1/Hizou/releases/latest) on your phone. Your browser or file manager asks once whether it may install apps. It needs Android 9 or newer on a 64-bit phone.
 

@@ -1,16 +1,19 @@
-// Run from the scratchpad beside pd.mjs and own2.mjs (the phone helpers); kept here as a record.
+// Run as: node tests/edit-phone.mjs <folder with the phone helpers pd.mjs and own2.mjs>
 // Editing on the phone, with real taps and swipes, on a made-up picture in "Hizou test photos/Edit".
 import { execFileSync } from 'node:child_process';
-import { look, ok, end, T, sleep, adb, open } from './own2.mjs'; import { front, shot, swipe, key, raw } from './pd.mjs';
-const D = T + '/Edit', HERE = 'C:/Users/chris/AppData/Local/Temp/claude/s/713938069152/scratchpad/', PY = 'C:/Users/chris/Downloads/生活 Suite/Hizou/tests/edit-pics.py';
-const env = { ...process.env, MSYS_NO_PATHCONV: '1' };
+import { mkdirSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path'; import { pathToFileURL } from 'node:url';
+const at = (f) => import(pathToFileURL(join(process.argv[2], f)));
+const { ready, look, ok, end, T, sleep, adb, open, stop } = await at('own2.mjs'), { OUT, front, shot, swipe, key, raw } = await at('pd.mjs');
+await ready(); console.log('the phone is ready');
+const D = T + '/Edit', HERE = join(tmpdir(), 'hizou-edit-phone').replaceAll('\\', '/') + '/', PY = join(import.meta.dirname, 'edit-pics.py');
+mkdirSync(HERE + 'epics', { recursive: true });
 execFileSync('python', ['-I', PY, HERE + 'epics']);
 adb('shell', `mkdir -p "${D}"`);
-execFileSync('C:/Users/chris/AppData/Local/Android/Sdk/platform-tools/adb.exe', ['-s', 'R5CTC0LT7HY', 'push', HERE + 'epics/sea.jpg', D + '/edit-me.jpg'], { env, stdio: 'ignore' });
+raw('push', HERE + 'epics/sea.jpg', D + '/edit-me.jpg');
 const sum = () => adb('shell', `sha256sum "${D}/edit-me.jpg"`).slice(0, 64);
-const size = () => { execFileSync('C:/Users/chris/AppData/Local/Android/Sdk/platform-tools/adb.exe', ['-s', 'R5CTC0LT7HY', 'pull', D + '/edit-me.jpg', HERE + 'epics/pulled.jpg'], { env, stdio: 'ignore' }); return execFileSync('python', ['-I', PY, '--size', HERE + 'epics/pulled.jpg']).toString().trim(); };
+const size = () => { raw('pull', D + '/edit-me.jpg', HERE + 'epics/pulled.jpg'); return execFileSync('python', ['-I', PY, '--size', HERE + 'epics/pulled.jpg']).toString().trim(); };
 const was = sum();
-const p = await open();
+stop(); await sleep(900); const p = await open(); // an earlier run may have stopped in the editor
 if (await p.run(`return !!document.querySelector('input[type=password]')`)) {
   for (const pw of ['moon rabbit 12', 'paper lantern 7']) {
     await p.fill('input[type=password]', pw); await p.run(`document.querySelector('input[type=password]').form?.requestSubmit() ?? document.querySelector('input[type=password]').closest('div').querySelector('button')?.click()`); await sleep(2500);
@@ -18,8 +21,9 @@ if (await p.run(`return !!document.querySelector('input[type=password]')`)) {
   }
 }
 for (let i = 0; i < 4; i++) { if (!(await p.run(`return !!document.querySelector('.ph-viewer,.ph-player,.ph-sheet,.hz-editor')`))) break; key('KEYCODE_BACK'); await sleep(600); }
+if (!(await p.invoke('phone_own')).folders.some((f) => f.path === D)) await p.invoke('phone_add', { paths: [D] });
 await look(p);
-const id = await p.run(`const l=await window.__TAURI_INTERNALS__.invoke('library'); return l.rows.find(r=>r[5]==='edit-me.jpg')?.[0]`);
+const id = await p.run(`const l=await window.__TAURI_INTERNALS__.invoke('library'); return l.rows.find(r=>r[5]==='edit-me.jpg'&&!r[11])?.[0]`);
 ok('the picture is in the library', !!id, String(id));
 const had = (await p.invoke('edit_older', { id })).length;
 const where = (sel) => p.run(`const e=document.querySelector(${JSON.stringify(sel)}); if(!e) return null; const b=e.getBoundingClientRect(); return [b.x*devicePixelRatio,b.y*devicePixelRatio,b.width*devicePixelRatio,b.height*devicePixelRatio]`);
@@ -34,6 +38,9 @@ try {
   await p.press('.ph-vbar [aria-label="Edit"]');
   await p.until(`document.querySelector('.hz-editor canvas.hz-editor-pic')?.width > 0`); await sleep(500);
   shot('e1-editor');
+  // Where the sides of the screen are Hizou's, in Android's own words. Elsewhere a finger from the side goes back.
+  const edges = () => [...adb('shell', 'dumpsys window | grep mSystemGestureExclusion=').matchAll(/\((\d+),(\d+),(\d+),(\d+)\)/g)].map((m) => m.slice(1).map(Number));
+  for (const q of ['nw', 'ne', 'sw', 'se']) { const b = await where('.hz-crop-' + q), e = edges(); ok('a finger from the side gets the corner ' + q, e.some((r) => r[0] === 0 && r[2] >= b[0] + b[2] && r[1] <= b[1] && r[3] >= b[1] + b[3]), JSON.stringify({ b, e })); }
   await p.press('.hz-editor [aria-label="Turn right"]'); await sleep(300);
   await p.press('Square'); await sleep(400);
   // A real drag on a crop corner.
@@ -42,6 +49,7 @@ try {
   ok('dragging a corner makes the crop smaller', (await p.run(`return document.querySelector('.hz-crop-size').textContent`)) !== '800 × 800', await p.run(`return document.querySelector('.hz-crop-size').textContent`));
   shot('e2-crop');
   await p.press('Light and colour'); await sleep(400);
+  ok('and goes back again without the crop', !edges().length, JSON.stringify(edges()));
   const s = await where('.hz-slider input');
   swipe(s[0] + s[2] / 2, s[1] + s[3] / 2, s[0] + s[2] * 0.8, s[1] + s[3] / 2, 400); await sleep(400);
   const v = await p.run(`return document.querySelector('.hz-slider-value').textContent`);
@@ -57,7 +65,7 @@ try {
   swipe(r[0] + r[2] * 0.5, r[1] + r[3] * 0.3, r[0] + r[2] * 0.5, r[1] + r[3] * 0.7, 400); await sleep(400);
   ok('a finger rubs part of it out', (await p.run(`return document.querySelectorAll('.hz-marks-svg [data-rub]').length`)) === 1);
   shot('e4b-rub');
-  const px = (x, y) => execFileSync('python', ['-I', PY, '--pixel', HERE + 'shots/e4b-rub.png', x / 1440, y / 3088]).toString().trim().split(' ').map(Number);
+  const px = (x, y) => execFileSync('python', ['-I', PY, '--pixel', OUT + 'e4b-rub.png', x / 1440, y / 3088]).toString().trim().split(' ').map(Number);
   const isRed = (c) => c[0] > 180 && c[1] < 110 && c[2] < 110;
   const gap = px(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
   // The line is thin: look a little above and below where it should cross.

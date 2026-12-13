@@ -183,7 +183,7 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
 
     let roots: Vec<(i64, String, bool, bool)> = {
         let db = lib.db();
-        let mut st = db.prepare(&format!("select id,path,videos,images from roots where (videos or images) and not {} order by id", db::pc_root("roots"))).map_err(err)?;
+        let mut st = db.prepare(&format!("select id,path,videos,images from roots where (videos or images) and not {} and not {} order by id", db::pc_root("roots"), db::safe_root("roots"))).map_err(err)?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map_err(err)?;
         rows.collect::<Result<_, _>>().map_err(err)?
     };
@@ -479,7 +479,9 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
     let unhashed: Vec<(i64, String, String)> = {
         let db = lib.db();
         let mut st = db
-            .prepare("select f.id,d.path,f.name from files f join items i on i.id=f.item_id join folders d on d.id=f.folder_id where i.kind=0 and f.oshash is null and f.missing=0")
+            // (Not the ones in the vault's folders: an ordinary copy of one is a file of its own, or hiding one would hide both.)
+            .prepare(&format!("select f.id,d.path,f.name from files f join items i on i.id=f.item_id join folders d on d.id=f.folder_id where i.kind=0 and f.oshash is null and f.missing=0
+                and not exists(select 1 from roots r where r.id=d.root_id and {})", db::safe_root("r")))
             .map_err(err)?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?;
         rows.collect::<Result<_, _>>().map_err(err)?

@@ -105,6 +105,7 @@ pub(crate) fn start_engine(dll: &PathBuf) -> Option<Mpv> {
     }
     m.initialize().ok()?;
     m.serve(crate::secure::PROTOCOL, crate::secure::stream);
+    m.serve(crate::make::PROTOCOL, crate::make::stream);
     Some(m)
 }
 
@@ -148,7 +149,7 @@ fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Req>) {
             if let Some(e) = &mut eng {
                 let _ = e.mpv.command(&["stop"]);
                 if e.ok {
-                    wait_for(&e.mpv, Duration::from_secs(2), |ev| matches!(ev, Ev::EndFile).then_some(true));
+                    wait_for(&e.mpv, Duration::from_secs(2), |ev| matches!(ev, Ev::EndFile(_)).then_some(true));
                 }
                 e.path.clear();
                 e.ok = false;
@@ -182,13 +183,13 @@ fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Req>) {
                 // Close the previous file and take its end-of-file event here; otherwise the wait
                 // below reads it as the new file failing, and the next episode had no previews.
                 let _ = e.mpv.command(&["stop"]);
-                wait_for(&e.mpv, Duration::from_secs(2), |ev| matches!(ev, Ev::EndFile).then_some(true));
+                wait_for(&e.mpv, Duration::from_secs(2), |ev| matches!(ev, Ev::EndFile(_)).then_some(true));
             }
             e.path = job.path.clone();
             let _ = e.mpv.command(&["loadfile", &job.path, "replace"]);
             e.ok = wait_for(&e.mpv, Duration::from_secs(8), |ev| match ev {
                 Ev::FileLoaded => Some(true),
-                Ev::EndFile => Some(false),
+                Ev::EndFile(_) => Some(false),
                 _ => None,
             });
             if e.ok {

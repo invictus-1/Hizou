@@ -59,6 +59,8 @@ struct Now {
     /// The file and item playing; 0 when the player is closed.
     file: i64,
     item: i64,
+    /// The engine has it. Until then it still has the video before, with its time and length.
+    loaded: bool,
     pos: f64,
     dur: f64,
     /// Seconds watched since opening, and the part of them not saved yet.
@@ -71,6 +73,23 @@ struct Now {
     cutting: bool,
     /// The sound was off before that.
     muted: bool,
+}
+
+impl Now {
+    /// The video that was playing is put down: its item, or 0 if there was none. Its tab remembers how far it
+    /// got, but only if the tab still has this video. On the phone a new tab has taken its place by now, with
+    /// the next video, which would otherwise begin where this one was left.
+    fn put_down(&mut self) -> i64 {
+        let item = std::mem::take(&mut self.item);
+        let finished = self.dur > 0.0 && self.pos > self.dur * 0.95;
+        // Watched to the end: the next time is another viewing, from the start.
+        let left = (!finished).then_some(Left { pos: self.pos, seen: self.seen, counted: self.counted });
+        let file = self.file;
+        if let Some(t) = self.tabs.get_mut(self.tab).filter(|t| item != 0 && t.queue.get(t.at) == Some(&file)) {
+            t.left = left;
+        }
+        item
+    }
 }
 
 pub struct Player {
@@ -454,7 +473,7 @@ impl Player {
             *n = Now { tabs: std::mem::take(&mut n.tabs), tab: n.tab, last_id: n.last_id, made_fullscreen: n.made_fullscreen, file, cutting: true, muted, ..Default::default() };
         }
         let _ = self.mpv.command(&["script-message-to", "player", "hz-cutting", "yes"]);
-        for (k, v) in [("start", "none"), ("speed", "1"), ("pause", "yes"), ("video-rotate", "0"), ("panscan", "0")] {
+        for (k, v) in [("start", "none"), ("speed", "1"), ("pause", "yes"), ("video-rotate", "0"), ("panscan", "0"), ("video-crop", ""), ("volume-gain", "0")] {
             self.mpv.set_prop(k, v);
         }
         self.mpv.command(&["loadfile", &from, "replace"]).inspect_err(|_| self.now().file = 0)?;
@@ -495,10 +514,30 @@ impl Player {
             "scrub" => self.mpv.command(&["seek", &format!("{value:.6}"), "absolute+keyframes"])?,
             "turn" => self.mpv.set_prop("video-rotate", &((value as i64).rem_euclid(4) * 90).to_string()),
             "mute" => self.mpv.set_prop("mute", if value == 0.0 { "no" } else { "yes" }),
+            "speed" => self.mpv.set_prop("speed", &value.clamp(0.25, 4.0).to_string()),
+            // How loud it'll be, beside how loud the player is.
+            "loud" => self.mpv.set_prop("volume-gain", &format!("{:.2}", (20.0 * value.clamp(0.001, 2.0).log10()).max(-60.0))),
             "close" => self.close(app),
             _ => return Err(format!("Not something the player does: {what}")),
         }
         Ok(())
+    }
+
+    /// Shows only a part of the video: left, top, width and height in parts of the picture as it's seen
+    /// after `turn` quarters. The engine wants it in pixels of the picture as it's stored.
+    pub fn cut_crop(&self, crop: Option<[f64; 4]>, turn: i32) {
+        if self.cutting().is_none() {
+            return;
+        }
+        let num = |p: &str| self.mpv.get_prop(p).and_then(|v| v.parse::<f64>().ok());
+        let (Some(w), Some(h)) = (num("video-dec-params/w"), num("video-dec-params/h")) else { return };
+        let stored = (num("video-dec-params/rotate").unwrap_or(0.0) / 90.0).round() as i32;
+        let want = crop.filter(|c| c.iter().all(|v| (0.0..=1.0).contains(v))).map(|c| {
+            let [x, y, cw, ch] = unturned(c, stored + turn);
+            let (px, py) = ((x * w).round(), (y * h).round());
+            format!("{}x{}+{px}+{py}", (cw * w).round().min(w - px).max(2.0), (ch * h).round().min(h - py).max(2.0))
+        });
+        self.mpv.set_prop("video-crop", &want.unwrap_or_default());
     }
 
     /// Tells the page where the video is while it's cut.
@@ -508,7 +547,7 @@ impl Player {
         let (paused, end) = (yes("pause"), yes("eof-reached"));
         #[cfg(mobile)]
         win::playing(app, !paused && !end);
-        let _ = app.emit("cut-time", serde_json::json!({ "pos": num("time-pos"), "paused": paused, "end": end, "busy": yes("seeking") }));
+        let _ = app.emit("cut-time", serde_json::json!({ "pos": num("time-pos"), "paused": paused, "end": end, "busy": yes("seeking"), "fps": num("container-fps") }));
     }
 
     /// Sends the controls what they show about this video.
@@ -570,18 +609,7 @@ impl Player {
     /// The end of one video, whether by closing or by going to the next.
     pub fn leave(&self, app: &AppHandle) {
         self.save(app);
-        let item = {
-            let mut n = self.now();
-            let item = std::mem::take(&mut n.item);
-            let finished = n.dur > 0.0 && n.pos > n.dur * 0.95;
-            // Watched to the end: the next time is another viewing, from the start.
-            let left = (item != 0 && !finished).then_some(Left { pos: n.pos, seen: n.seen, counted: n.counted });
-            let tab = n.tab;
-            if let Some(t) = n.tabs.get_mut(tab).filter(|_| item != 0) {
-                t.left = left;
-            }
-            item
-        };
+        let item = self.now().put_down();
         if item != 0 {
             library::changed(app, item);
         }
@@ -598,7 +626,9 @@ impl Player {
         let _ = self.mpv.command(&["stop"]);
         if cut {
             let _ = self.mpv.command(&["script-message-to", "player", "hz-cutting", "no"]);
-            self.mpv.set_prop("video-rotate", "0");
+            for (k, v) in [("video-rotate", "0"), ("video-crop", ""), ("volume-gain", "0"), ("speed", "1")] {
+                self.mpv.set_prop(k, v);
+            }
             self.mpv.set_prop("mute", if muted { "yes" } else { "no" });
             #[cfg(mobile)]
             for side in ["left", "top", "right", "bottom"] {
@@ -678,6 +708,10 @@ impl Player {
         let (pos, dur) = (num("time-pos"), num("duration"));
         let count = {
             let mut n = self.now();
+            // Asked here, after the engine was: the next video may have been opened meanwhile.
+            if !n.loaded {
+                return;
+            }
             if let Some(p) = pos {
                 n.pos = p;
             }
@@ -779,6 +813,7 @@ impl Player {
                 Ev::ClientMessage(args) => self.message(app, &args),
                 // The very first video can open before mpv's own window exists.
                 Ev::FileLoaded => {
+                    self.now().loaded = true;
                     // At the end of a video mpv pauses, and can do so again just as the next one is asked for.
                     if self.playing() && self.cutting().is_none() {
                         self.mpv.set_prop("pause", "no");
@@ -894,4 +929,52 @@ fn doga() -> Option<PathBuf> {
 pub fn open_in_doga(path: &Path) -> Result<(), String> {
     let exe = doga().ok_or("Dōga isn't installed.")?;
     std::process::Command::new(exe).arg(path).spawn().map(|_| ()).map_err(|e| format!("Couldn't open Dōga: {e}"))
+}
+
+/// A part of a picture that was turned clockwise by so many quarters, in the picture before that.
+fn unturned([x, y, w, h]: [f64; 4], turn: i32) -> [f64; 4] {
+    match turn.rem_euclid(4) {
+        1 => [y, 1.0 - x - w, h, w],
+        2 => [1.0 - x - w, 1.0 - y - h, w, h],
+        3 => [1.0 - y - h, x, h, w],
+        _ => [x, y, w, h],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn now(playing: i64, tabs: &[&[i64]]) -> Now {
+        let tabs = tabs.iter().enumerate().map(|(i, q)| Tab { id: i as u64, queue: q.to_vec(), at: 0, left: None }).collect();
+        Now { tabs, file: playing, item: playing + 100, pos: 42.0, dur: 100.0, seen: 30.0, counted: true, ..Default::default() }
+    }
+
+    #[test]
+    fn a_tab_remembers_where_its_own_video_was_left() {
+        let mut n = now(1, &[&[1, 2]]);
+        assert_eq!(n.put_down(), 101);
+        let l = n.tabs[0].left.expect("it's the same video");
+        assert_eq!((l.pos, l.seen, l.counted), (42.0, 30.0, true));
+        // Put down already: nothing more to remember, and nothing is lost.
+        n.pos = 7.0;
+        assert_eq!(n.put_down(), 0);
+        assert_eq!(n.tabs[0].left.unwrap().pos, 42.0);
+    }
+
+    /// The phone has one tab, and swiping puts a new one in its place before the old video is put down.
+    #[test]
+    fn the_next_video_does_not_begin_where_the_last_one_was() {
+        let mut n = now(1, &[&[2, 3]]);
+        assert_eq!(n.put_down(), 101);
+        assert!(n.tabs[0].left.is_none());
+    }
+
+    #[test]
+    fn watched_to_the_end_begins_anew() {
+        let mut n = now(1, &[&[1]]);
+        n.pos = 99.0;
+        n.put_down();
+        assert!(n.tabs[0].left.is_none());
+    }
 }

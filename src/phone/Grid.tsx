@@ -22,14 +22,14 @@ function useHold(acts: React.MutableRefObject<GridActs>, i: number) {
 const Cell = memo(function Cell({ lib, e, i, acts, style, pic, names, sort, mark }: { lib: Library; e: Entry; i: number; /** Selecting: whether this one is. */ mark: boolean | null; acts: React.MutableRefObject<GridActs>; style: React.CSSProperties; pic: number; names: boolean; sort: Sort['by'] }) {
   const r = e.row ?? e.folder.cover, src = r && coverUrl(lib, r), x = e.row ?? e.folder;
   const when = sort === 'created' ? x.created : sort === 'added' ? x.added : sort === 'played' ? x.played : x.modified;
-  const sub = e.folder ? [e.folder.videos && many(e.folder.videos, 'video'), e.folder.images && many(e.folder.images, 'image')].filter(Boolean).join(', ')
+  const sub = e.folder ? [e.folder.videos && many(e.folder.videos, 'video'), e.folder.images && many(e.folder.images, 'image')].filter(Boolean).join(', ') || 'Empty'
     : [date(when), e.row.o > 0 && `O ${e.row.o}`].filter(Boolean).join(' · ');
   return (
     <div className={cx('hz-card ph-cell', e.folder && 'hz-card-folder', mark != null && 'picking', mark && 'picked')} style={style} data-file={e.row?.id} role={mark != null && e.row ? 'checkbox' : 'button'} aria-checked={mark != null && e.row ? mark : undefined} aria-label={e.folder ? e.folder.name : label(e.row)} {...useHold(acts, i)}>
       <div className="hz-pic" style={{ height: pic }}>
         {src ? <img src={src} alt="" decoding="async" draggable={false} /> : <Icon name={e.folder ? 'folder' : e.row.video ? 'film' : 'image'} size={28} />}
         {mark != null && e.row && <span className="ph-pick">{mark && <Icon name="check" size={16} />}</span>}
-        {e.folder && <span className="hz-badge hz-badge-folder"><Icon name="folder" size={14} /></span>}
+        {e.folder && <span className="hz-badge hz-badge-folder"><Icon name={e.folder.hidden === 1 || (e.folder.safe > 0 && e.folder.parent == null) ? 'lock' : 'folder'} size={14} /></span>}
         {e.row?.video && <span className="hz-badge">{[quality(e.row), e.row.dur > 0 && clock(e.row.dur)].filter(Boolean).join('  ')}</span>}
         {e.row?.fav && <span className="hz-fav"><Icon name="heart-on" size={15} /></span>}
         {e.row && e.row.resume > 5 && e.row.dur > 0 && <span className="hz-left"><i style={{ width: `${Math.min(100, (e.row.resume / e.row.dur) * 100)}%` }} /></span>}

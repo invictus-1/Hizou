@@ -14,6 +14,7 @@ Numbers are little endian. Text is UTF-8.
 | --- | --- |
 | `<vault folder>\files\ab\ab….hzv` | One encrypted file. The name is random. |
 | `<vault folder>\vault.key` | The master key, sealed. The same file is in `%APPDATA%\Hizou` and its `backups` folder. |
+| `<vault folder>\places.hzi`, `places.old.hzi` | Where the files are now that were moved into the vault one by one, and the list before that one. Not there before the first. |
 | `%APPDATA%\Hizou\library.vdb`, `auto.vdb`, `backups\*.vdb` | The library, encrypted SQLite databases. |
 | `%APPDATA%\Hizou\media\*\*.hzp` | Covers and previews. |
 | `%APPDATA%\Hizou\library.db` | An empty database that says version 1000, so an older Hizou asks for an update. |
@@ -72,6 +73,21 @@ get that file back.
 
 `HIZOUPIC`, a 12 byte nonce, then the picture with AES-256-GCM. The associated data is `HIZOUPIC`. The
 key belongs to the picture's name, so two can't be swapped.
+
+## The list of places (places.hzi)
+
+The vault has folders of its own, for files that were moved into it one by one. They're on no disk, and an
+encrypted file never changes, so it only knows where it was first. This list says where each is now. It's
+written like a picture with the name `places`, and it's JSON inside:
+
+- `turn` goes up each time. Of the two lists, the highest one that opens counts.
+- `folders` has every folder, also the empty ones, such as `Trips/Japan`.
+- `hidden` has the ones that only show with the PIN. The PIN itself is only in the library.
+- `files` goes from an encrypted file's name (`….hzv`) to where it is: `Trips/Japan/sea.jpg`.
+
+Without the list nothing is lost but the newer names and folders: each file still says where it came from.
+Files that were made in there, such as an edited copy, have `<Vault>\Trips\sea.jpg` as their `path`
+(`/<Vault>/Trips/sea.jpg` on a phone), which can't be a real folder.
 
 ## The library (.vdb)
 

@@ -1,6 +1,6 @@
 //! Hizou on the PC: the window, the commands and starting up.
 
-use crate::{ai, clip, db, dupes, edit, files, folderhost, gate, import, library, media, player, scan, secure, tagger, tags, trash, trouble, update, vault, win, winstate};
+use crate::{ai, clip, db, dupes, edit, files, folderhost, gate, import, library, media, player, safe, scan, secure, tagger, tags, trash, trouble, update, vault, win, winstate};
 use crate::db::Lib;
 use crate::problem_list::Problem;
 use crate::problems::{self, note, Detail};
@@ -425,6 +425,9 @@ pub fn run() {
             clip::cut_do,
             clip::cut_frame,
             clip::cut_save,
+            clip::cut_still,
+            clip::cut_cancel,
+            clip::cut_crop,
             secure::vault_remove_originals,
             secure::vault_put_back,
             secure::vault_check,
@@ -436,6 +439,13 @@ pub fn run() {
             trash::bin_restore,
             trash::bin_delete,
             secure::vault_off,
+            safe::safe_in,
+            safe::safe_out,
+            safe::safe_make,
+            safe::safe_change,
+            safe::safe_remove,
+            safe::safe_hide,
+            safe::safe_rename,
             secure::vault_stop,
             winstate::show_main,
             import_stash,

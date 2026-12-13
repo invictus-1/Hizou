@@ -40,6 +40,8 @@ const box = (sel) => p.run(`const b=document.querySelector(${JSON.stringify(sel)
 const drag = async (hand, to) => { const b = await box(`.hz-cut-hand.${hand}`), l = await box('.hz-cut-line'); swipe(b[0] + b[2] / 2, b[1] + b[3] / 2, l[0] + l[2] * to, b[1] + b[3] / 2, 900); await sleep(1200); };
 const time = (n) => p.run(`const [m,s]=document.querySelectorAll('.hz-cut-at b')[${n}].textContent.split(':'); return m*60+Number(s)`);
 const now = () => p.run(`const [m,s]=document.querySelector('.hz-cut-time').textContent.split(' / ')[0].split(':'); return m*60+Number(s)`);
+/** Where the sides of the screen are Hizou's, in Android's own words: the top and the bottom of it. Elsewhere a finger from the side goes back. */
+const edges = () => adb('shell', 'dumpsys window | grep mSystemGestureExclusion=').match(/\((\d+),(\d+),(\d+),(\d+)\)/)?.slice(1).map(Number);
 /** From the wall, as a person would: play it, its details, the scissors. */
 const cut = async (name) => {
   const id = (await live(name))[0];
@@ -54,6 +56,8 @@ const cut = async (name) => {
 try {
   const before = sums(D);
   await cut('lake.mp4'); shot('c1-open');
+  const e = edges(), ha = await box('.hz-cut-hand.a'), hb = await box('.hz-cut-hand.b');
+  ok('a finger from the side gets the handles', !!e && e[0] === 0 && e[2] >= hb[0] + hb[2] && e[1] <= ha[1] && e[3] >= ha[1] + ha[3], JSON.stringify({ e, ha, hb }));
   // Is there really a picture, and only where it belongs?
   const pic = join(OUT, 'c1-open.png'), st = await box('.hz-cut-stage');
   const colours = execFileSync('ffmpeg', ['-v', 'error', '-i', pic, '-vf', `crop=${Math.round(st[2])}:${Math.round(st[3])}:${Math.round(st[0])}:${Math.round(st[1])},scale=48:27`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']);
@@ -84,7 +88,7 @@ try {
 
   await cut('lake.mp4'); await drag('a', 0.5); key('KEYCODE_BACK'); await sleep(700);
   ok('going back asks first', await p.run(`return /Leave without saving/.test(document.querySelector('.hz-dialog')?.textContent??'')`)); shot('c4-leave');
-  await p.press('Leave'); await sleep(700); ok('and leaves', !(await p.run(`return !!document.querySelector('.hz-cutter')`)));
+  await p.press('Leave'); await sleep(700); ok('and leaves', !(await p.run(`return !!document.querySelector('.hz-cutter')`))); ok('and the sides go back again', !edges(), edges());
 
   // Joining, as the page asks for it
   const ids = [(await live('lake.mp4'))[0], (await live('lake clip.mp4'))[0]], parts = await p.invoke('cut_fits', { ids, mute: false });

@@ -164,8 +164,30 @@ pub fn on_disk(lib: &Lib, file: i64) -> Res<PathBuf> {
     }
 }
 
+/// Commands that show or change single files ask this first: nothing in a private folder while they're locked.
+pub fn may_see(lib: &Lib, files: &[i64]) -> Res<()> {
+    if open(lib) {
+        return Ok(());
+    }
+    let db = lib.db();
+    let mut st = db.prepare("select exists(select 1 from files f join folders d on d.id=f.folder_id join roots r on r.id=d.root_id where f.id=?1 and r.private)").map_err(err)?;
+    for f in files {
+        if st.query_row([f], |r| r.get(0)).map_err(err)? {
+            return Err(LOCKED.into());
+        }
+    }
+    Ok(())
+}
+const LOCKED: &str = "Unlock your private folders first.";
+
+/// The same for a library folder.
+fn may_change(lib: &Lib, root: i64) -> Res<()> {
+    if !open(lib) && lib.db().query_row("select exists(select 1 from roots where id=?1 and private)", [root], |r| r.get(0)).map_err(err)? { Err(LOCKED.into()) } else { Ok(()) }
+}
+
 #[tauri::command(async)]
 pub fn details(lib: State<Lib>, file: i64) -> Res<Value> {
+    may_see(&lib, &[file])?;
     let (item, path) = file_path(&lib, file)?;
     let db = lib.db();
     let times = |t: &str| list(&db, &format!("select at from {t} where item_id=?1 order by at desc"), [item], |r| Ok(json!(r.get::<_, Option<i64>>(0)?)));
@@ -379,7 +401,11 @@ pub fn add_root(lib: State<Lib>, path: String) -> Res<Option<String>> {
 /// it's added again.
 #[tauri::command(async)]
 pub fn remove_root(lib: State<Lib>, id: i64) -> Res<()> {
+    may_change(&lib, id)?;
     let db = lib.db();
+    if db.query_row(&format!("select {} from roots r where id=?1", crate::db::safe_root("r")), [id], |r| r.get(0)).map_err(err)? {
+        return Err("The vault's own folders stay in Hizou. Take their files out, or delete them.".into());
+    }
     let sealed: bool = db.query_row("select exists(select 1 from files f join folders d on d.id=f.folder_id where d.root_id=?1 and f.blob is not null)", [id], |r| r.get(0)).map_err(err)?;
     if sealed {
         return Err("This folder has encrypted files. Put it back first, under Maximum security.".into());
@@ -396,7 +422,12 @@ pub fn set_root(lib: State<Lib>, id: i64, private: bool, videos: bool, images: b
     if !videos && !images {
         return Err("To take this folder out of Hizou, click Remove.".into());
     }
-    lib.db().execute("update roots set private=?2,videos=?3,images=?4 where id=?1", params![id, private, videos, images]).map(|_| ()).map_err(err)
+    may_change(&lib, id)?;
+    let db = lib.db();
+    if db.query_row(&format!("select {} from roots r where id=?1", crate::db::safe_root("r")), [id], |r| r.get(0)).map_err(err)? {
+        return Err("Hide or show the vault's folders where they are, under Folders.".into());
+    }
+    db.execute("update roots set private=?2,videos=?3,images=?4 where id=?1", params![id, private, videos, images]).map(|_| ()).map_err(err)
 }
 
 fn check_pin(lib: &Lib, pin: &str) -> bool {
@@ -416,12 +447,20 @@ pub fn set_pin(lib: State<Lib>, old: String, new: String) -> Res<()> {
         return Err("That isn't the current PIN.".into());
     }
     if new.is_empty() {
-        lib.db().execute("update roots set private=0", []).map_err(err)?;
-        lib.set_meta("pin", None)?;
+        {
+            let mut db = lib.db();
+            let tx = db.transaction().map_err(err)?;
+            tx.execute("update roots set private=0", []).map_err(err)?;
+            crate::safe::settle(&tx)?;
+            tx.execute("delete from meta where key='pin'", []).map_err(err)?;
+            tx.commit().map_err(err)?;
+        }
+        crate::safe::keep(&lib);
     } else {
         let salt = SaltString::generate(&mut OsRng);
         let hash = Argon2::default().hash_password(new.as_bytes(), &salt).map_err(|e| e.to_string())?;
         lib.set_meta("pin", Some(&hash.to_string()))?;
+        crate::safe::cover(&lib.db())?;
     }
     lib.has_pin.store(!new.is_empty(), Ordering::Relaxed);
     lib.unlocked.store(true, Ordering::Relaxed);
@@ -441,6 +480,7 @@ pub fn unlock(lib: State<Lib>, pin: String) -> Res<()> {
 #[tauri::command(async)]
 pub fn show_in_folder(lib: State<Lib>, file: i64) -> Res<()> {
     use std::os::windows::process::CommandExt;
+    may_see(&lib, &[file])?;
     let path = on_disk(&lib, file)?;
     if !path.exists() {
         return Err("This file isn't there any more.".into());
@@ -451,6 +491,7 @@ pub fn show_in_folder(lib: State<Lib>, file: i64) -> Res<()> {
 
 #[tauri::command(async)]
 pub fn open_doga(lib: State<Lib>, file: i64) -> Res<()> {
+    may_see(&lib, &[file])?;
     crate::player::open_in_doga(&on_disk(&lib, file)?)
 }
 

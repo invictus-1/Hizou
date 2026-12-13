@@ -302,6 +302,12 @@ pub fn apart(tx: &Connection, id: i64) -> Res<()> {
     fresh_look(tx, new)
 }
 
+/// A copy that's kept by itself from now on (safe.rs).
+pub fn on_its_own(tx: &Connection, id: i64, item: i64) -> Res<()> {
+    let new = own_entry(tx, id, item)?;
+    fresh_look(tx, new)
+}
+
 /// The entry's cover and automatic tags are made again.
 fn fresh_look(tx: &Connection, item: i64) -> Res<()> {
     tx.execute("update items set media=media&~?2 where id=?1", params![item, HAS_COVER | HAS_PREVIEW | HAS_SPRITE | TRIED]).map_err(err)?;

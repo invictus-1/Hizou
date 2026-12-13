@@ -81,6 +81,7 @@ impl Drop for Data {
 /// Carries files to wherever the mouse lets go. Only ever as a copy.
 #[tauri::command]
 pub fn drag_out(window: WebviewWindow, lib: State<Lib>, files: Vec<i64>) -> Res<()> {
+    crate::library::may_see(&lib, &files)?;
     let data = Data::of(&there(&lib, &files)?)?;
     let mut done = 0;
     let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as HWND;
@@ -130,6 +131,7 @@ fn format(name: &str) -> u32 {
 /// Copies files, to paste into a chat, a website or a folder.
 #[tauri::command(async)]
 pub fn copy_files(window: WebviewWindow, lib: State<Lib>, files: Vec<i64>) -> Res<usize> {
+    crate::library::may_see(&lib, &files)?;
     let paths = there(&lib, &files)?;
     // DROPFILES: where the names start, a point nobody uses, and that the names are UTF-16.
     let mut drop: Vec<u8> = [20u32, 0, 0, 0, 1].iter().flat_map(|n| n.to_le_bytes()).collect();
@@ -141,6 +143,7 @@ pub fn copy_files(window: WebviewWindow, lib: State<Lib>, files: Vec<i64>) -> Re
 /// Copies what's in a picture, for paint programs that don't take files.
 #[tauri::command(async)]
 pub fn copy_picture(window: WebviewWindow, lib: State<Lib>, file: i64) -> Res<()> {
+    crate::library::may_see(&lib, &[file])?;
     let img = match reach(&lib, file)? {
         (_, Some(_)) => crate::secure::open(&lib, file)?.all().ok().and_then(|b| crate::media::load_bytes(&b).ok()),
         _ => {
@@ -323,11 +326,15 @@ fn move_to(lib: &Lib, owner: isize, files: &[i64], to: &str) -> Res<Done> {
 
 #[tauri::command(async)]
 pub fn delete_files(window: WebviewWindow, lib: State<Lib>, files: Vec<i64>) -> Res<Done> {
+    crate::library::may_see(&lib, &files)?;
+    crate::safe::at_rest(&lib, &files)?;
     delete(&lib, window.hwnd().map_err(|e| e.to_string())?.0 as isize, &files)
 }
 
 #[tauri::command(async)]
 pub fn move_files(window: WebviewWindow, lib: State<Lib>, files: Vec<i64>, to: String) -> Res<Done> {
+    crate::library::may_see(&lib, &files)?;
+    crate::safe::at_rest(&lib, &files)?;
     move_to(&lib, window.hwnd().map_err(|e| e.to_string())?.0 as isize, &files, &to)
 }
 

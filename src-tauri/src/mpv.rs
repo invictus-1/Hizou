@@ -156,7 +156,8 @@ unsafe impl Sync for Mpv {}
 pub enum Ev {
     Shutdown,
     FileLoaded,
-    EndFile,
+    /// True if it was played to its end, or to where it was meant to end.
+    EndFile(bool),
     PlaybackRestart,
     ClientMessage(Vec<String>),
     Other,
@@ -314,7 +315,7 @@ impl Mpv {
         match e.event_id {
             EVENT_SHUTDOWN => Ev::Shutdown,
             EVENT_FILE_LOADED => Ev::FileLoaded,
-            EVENT_END_FILE => Ev::EndFile,
+            EVENT_END_FILE => Ev::EndFile(!e.data.is_null() && unsafe { *(e.data as *const c_int) } == 0),
             EVENT_PLAYBACK_RESTART => Ev::PlaybackRestart,
             EVENT_CLIENT_MESSAGE if !e.data.is_null() => {
                 let m = unsafe { &*(e.data as *const ClientMessage) };

@@ -4,7 +4,7 @@ import { bytes, many } from './model';
 export type VaultJob = { what: string; done: number; total: number; bytes: number; all: number } | null;
 type Sum = { done: number; bytes: number; failed: number; why: string[]; repaired: number; renewed: number; stopped: boolean; full: boolean; others: number; /** The new video, when one was cut. */ made?: number | null };
 export type VaultDone = { what: string; sum?: Sum; error?: string };
-export type VaultRoot = { id: number; path: string; guard: number; files: number; bytes: number; sealed: number; sealedBytes: number; originals: number };
+export type VaultRoot = { id: number; path: string; guard: number; files: number; bytes: number; sealed: number; sealedBytes: number; originals: number; /** One of the vault's own folders (Store.tsx). */ safe?: boolean };
 export type VaultStatus = {
   on: boolean; dirs: Array<{ id: number; path: string; here: boolean; now: boolean; free: number | null }>; roots: VaultRoot[]; checked: number | null; backup: string | null; backupAt: number | null; backedUp: boolean; keysSure: boolean;
   waiting: number; untagged: number; deleted: number; replaced: number; running: VaultJob; last: VaultDone | null;
@@ -22,6 +22,7 @@ export function vaultNews({ what, sum, error }: VaultDone): string | null {
   const said = {
     encrypt: sum.done ? `Encrypted ${n}. Every one was read back and checked.` : sum.failed ? '' : 'Everything is encrypted already.',
     remove: `Removed ${many(sum.done, 'original')} (${bytes(sum.bytes)}).${sum.others ? ` ${many(sum.others, 'other file')} in those folders ${sum.others === 1 ? "isn't" : "aren't"} Hizou's, so ${sum.others === 1 ? 'it' : 'they'} stayed.` : ''}`,
+    in: sum.done ? `${n} ${sum.done === 1 ? 'is' : 'are'} in the vault now.` : '', copy: sum.done ? `Copied ${n} into the vault.` : '', out: sum.done ? `Took ${n} out of the vault.` : '',
     back: `Put back ${n}.`, export: `Saved ${many(sum.done, 'copy', 'copies')}.`,
     check: `Checked ${many(sum.done, 'file')}.${sum.failed || sum.repaired ? '' : ' They\'re all whole.'}${sum.repaired ? ` ${many(sum.repaired, 'file')} was damaged and came back from your backup. The rest are whole.`.replace(/files was/, 'files were') : ''}${sum.renewed ? ` ${many(sum.renewed, 'bad copy', 'bad copies')} in the backup ${sum.renewed === 1 ? 'was' : 'were'} made again.` : ''}`,
     backup: sum.done ? `Backed up ${n}.` : sum.failed ? '' : 'The backup is up to date.', off: 'Encryption is off. Everything is ordinary again.', tidy: '',

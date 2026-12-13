@@ -47,6 +47,8 @@ export function Player({ lib, info, row, rows, i, go, film, favorite, details, d
   // Each video: its little pictures, and the way round it fits best.
   useEffect(() => {
     setShots([]); setFrom(info.resumed); setWay('');
+    // The engine says where this one is in a moment. Until then it isn't where the last one was.
+    setTime((x) => ({ ...x, pos: 0, dur: row?.dur ?? 0, end: false, busy: true, w: null, h: null }));
     if (row && row.media & 4) { let on = true; shotsOf(row.item, row.modified).then((s) => on && setShots(s), () => {}); return () => { on = false; }; }
   }, [row?.id]);
   // The library knows its shape before the engine does, whose answer may still be about the last one.

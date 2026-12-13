@@ -46,6 +46,10 @@ pub struct Info {
     pub turn: i32,
     pub sounds: i32,
     pub subs: i32,
+    /// How wide it's shown, if its pixels aren't square.
+    pub wide: i32,
+    /// Which one of the counted tracks (`Sum`) has the pictures.
+    pub video: i32,
 }
 
 pub const MP4: i32 = 1;
@@ -111,6 +115,7 @@ extern "C" {
     fn hz_open(io: Io, out: *mut *mut Src) -> c_int;
     fn hz_close(s: *mut Src);
     fn hz_info(s: *const Src, i: *mut Info);
+    fn hz_apple(s: *mut Src);
     fn hz_points(s: *mut Src, from: i64, to: i64, out: *mut RawPoint, most: c_int) -> c_int;
     fn hz_match(a: *const Src, b: *const Src, mute: c_int) -> c_int;
     fn hz_sum(s: *mut Src, out: *mut Sum, who: *mut c_void, go: unsafe extern "C" fn(*mut c_void, i64) -> c_int) -> c_int;
@@ -244,6 +249,11 @@ impl Video {
 
     pub fn fits(&self, other: &Video, mute: bool) -> bool {
         unsafe { hz_match(self.src, other.src, mute as c_int) != 0 }
+    }
+
+    /// For one that Hizou made itself: HEVC is marked the way Apple's players want it.
+    pub fn for_apple(&mut self) {
+        unsafe { hz_apple(self.src) }
     }
 
     /// Reads all of it and counts what's there.
@@ -419,6 +429,18 @@ impl Lent {
     }
     pub fn len(&self) -> u64 {
         self.it().len()
+    }
+    /// Somebody who never comes back still has it: it takes no room any more.
+    pub fn give_up(&self) {
+        let s = self.it();
+        let _ = s.f.set_len(0);
+        let _ = std::fs::remove_file(&s.path);
+    }
+    /// For several who read at different places.
+    pub fn read_at(&self, at: u64, b: &mut [u8]) -> io::Result<usize> {
+        let mut s = self.it();
+        s.seek(SeekFrom::Start(at))?;
+        s.read(b)
     }
 }
 impl Read for Lent {

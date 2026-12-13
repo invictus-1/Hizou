@@ -2,13 +2,14 @@
 //! same code as on the PC.
 
 mod bring;
+mod finger;
 pub mod own;
 pub mod order;
 pub mod stage;
 
 use crate::db::{self, Lib};
 use crate::library::{self, Res};
-use crate::{clip, edit, eye, gate, player, secure, tags, trash, trouble, vault};
+use crate::{clip, edit, eye, gate, player, safe, secure, tags, trash, trouble, vault};
 use crate::problem_list::Problem;
 use crate::problems::{self, note, Detail};
 use serde_json::{json, Value};
@@ -60,7 +61,7 @@ pub fn open_vault(app: &AppHandle, lib: &Lib, keys: Arc<vault::Keys>) -> Res<()>
     let mut damaged = false;
     if let Err(e) = lib.enter(keys.clone(), false) {
         damaged = true;
-        if !db::damaged(&e) || lib.opens_backup(&keys) != Some(true) {
+        if (e != db::GONE && !db::damaged(&e)) || lib.opens_backup(&keys) != Some(true) {
             return Err(e);
         }
         // Only favourites, plays and the like can be missing from a backup. Better than no library.
@@ -95,10 +96,17 @@ fn patience(lib: &Lib) -> i64 {
 
 fn shut_if_late(app: &AppHandle) {
     let (lib, since) = (app.state::<Lib>(), AWAY.load(Ordering::SeqCst));
-    if since == 0 || !lib.has_gate.load(Ordering::SeqCst) || lib.gate_shut() {
+    let gate = lib.has_gate.load(Ordering::SeqCst);
+    // Without a password, private folders still go out of sight again.
+    let open = if gate { !lib.gate_shut() } else { lib.has_pin.load(Ordering::Relaxed) && lib.unlocked.load(Ordering::Relaxed) };
+    if since == 0 || !open {
         return;
     }
-    let wait = patience(&lib);
+    // "Never" is a choice about the gates.
+    let wait = match patience(&lib) {
+        -1 if !gate => 1,
+        n => n,
+    };
     // A clock that went back counts as late.
     let gone = db::now() - since;
     if wait >= 0 && (gone >= wait * 60_000 || gone < 0) {
@@ -283,6 +291,13 @@ fn phone_bars(light: bool, hidden: bool) -> Res<()> {
     ask("bars", json!({ "light": light, "hidden": hidden })).map(|_| ())
 }
 
+/// Where a finger that begins at the side of the screen means the page, and not "go back". `at` is the top and
+/// the height of each place, one after the other. Android takes at most 200 points of each side.
+#[tauri::command(async)]
+fn phone_edges(at: Vec<i64>) -> Res<()> {
+    ask("edges", json!({ "at": at })).map(|_| ())
+}
+
 #[tauri::command(async)]
 fn phone_leave() -> Res<()> {
     ask("leave", json!({})).map(|_| ())
@@ -290,7 +305,7 @@ fn phone_leave() -> Res<()> {
 
 /// Answers nothing but the gate while that's shut.
 fn gated(handler: impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static) -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
-    const ALSO: [&str; 3] = ["phone_bars", "phone_leave", "phone_turn"];
+    const ALSO: [&str; 4] = ["phone_bars", "phone_edges", "phone_leave", "phone_turn"];
     move |invoke| {
         let what = invoke.message.command();
         if !ALSO.contains(&what) && gate::refuses(&invoke.message.webview_ref().state::<Lib>(), what) {
@@ -362,6 +377,10 @@ pub fn run() {
             own::phone_remove,
             own::phone_vault,
             own::phone_password,
+            finger::finger,
+            finger::finger_set,
+            finger::finger_off,
+            finger::finger_enter,
             secure::vault_status,
             secure::vault_begin,
             secure::vault_cancel,
@@ -387,6 +406,9 @@ pub fn run() {
             clip::cut_do,
             clip::cut_frame,
             clip::cut_save,
+            clip::cut_still,
+            clip::cut_cancel,
+            clip::cut_crop,
             secure::vault_remove_originals,
             secure::vault_put_back,
             secure::vault_check,
@@ -398,10 +420,18 @@ pub fn run() {
             trash::bin_restore,
             trash::bin_delete,
             secure::vault_off,
+            safe::safe_in,
+            safe::safe_out,
+            safe::safe_make,
+            safe::safe_change,
+            safe::safe_remove,
+            safe::safe_hide,
+            safe::safe_rename,
             secure::vault_stop,
             phone_patience,
             phone_turn,
             phone_bars,
+            phone_edges,
             phone_leave,
             library,
             lock,
@@ -409,6 +439,8 @@ pub fn run() {
             player_do,
             player_tracks,
             library::unlock,
+            library::set_pin,
+            library::set_root,
             library::details,
             library::count_o,
             library::set_favorite,

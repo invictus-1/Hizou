@@ -447,6 +447,68 @@ pub fn open_picture(keys: &Keys, name: &str, sealed: &[u8]) -> Option<Vec<u8>> {
     Some(b)
 }
 
+/* ---------- where things are ---------- */
+
+/// The folder in the library that only exists in the vault. No disk can have one with this name, so nothing
+/// that belongs in it is ever written as an ordinary file by mistake.
+pub const SAFE: &str = if cfg!(windows) { "<Vault>" } else { "/<Vault>" };
+/// The list of where things in it are, beside the key file, and the one before.
+pub const PLACES: [&str; 2] = ["places.hzi", "places.old.hzi"];
+
+/// Where the files are that were moved into the vault one by one. A sealed file never changes, so it only
+/// knows where it was first. Without this list nothing is lost but the newer names and folders.
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Debug)]
+pub struct Places {
+    /// Goes up each time it's written. The newest one counts.
+    pub turn: u64,
+    /// Every folder in it, such as "Trips/Japan", also the empty ones.
+    pub folders: Vec<String>,
+    /// The ones that only show with the PIN.
+    #[serde(default)]
+    pub hidden: Vec<String>,
+    /// A sealed file's name, and where it is: "Trips/Japan/sea.jpg".
+    pub files: std::collections::BTreeMap<String, String>,
+    /// Which of them were in the bin.
+    #[serde(default)]
+    pub bin: std::collections::BTreeSet<String>,
+}
+
+impl Places {
+    /// The newest one in this vault folder that can be read.
+    pub fn read(keys: &Keys, dir: &Path) -> Option<Places> {
+        PLACES.iter().filter_map(|n| std::fs::read(dir.join(n)).ok()).filter_map(|b| serde_json::from_slice::<Places>(&open_picture(keys, "places", &b)?).ok()).max_by_key(|p| p.turn)
+    }
+
+    /// The same, but not being able to read what's there (the drive went away just now) isn't the same as there
+    /// being nothing.
+    pub fn look(keys: &Keys, dir: &Path) -> Res<Option<Places>> {
+        for n in PLACES {
+            match std::fs::read(dir.join(n)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(format!("Couldn't read {}: {e}", dir.join(n).display())),
+                _ => {}
+            }
+        }
+        Ok(Places::read(keys, dir))
+    }
+
+    /// Written whole, with the one before kept, and read back.
+    pub fn write(&self, keys: &Keys, dir: &Path) -> Res<()> {
+        let [now, old] = PLACES.map(|n| dir.join(n));
+        if let Ok(b) = std::fs::read(&now) {
+            if open_picture(keys, "places", &b).is_some() {
+                write_whole(&old, &b)?;
+            }
+        }
+        write_whole(&now, &seal_picture(keys, "places", &serde_json::to_vec(self).map_err(|e| e.to_string())?)?)?;
+        if Places::read(keys, dir).as_ref() == Some(self) { Ok(()) } else { Err(format!("{} wasn't written properly.", now.display())) }
+    }
+}
+
+/// A path in the list, taken apart. Whatever it says, it can't lead anywhere else.
+pub fn parts(path: &str) -> Vec<String> {
+    path.split('/').filter(|p| !p.is_empty()).map(|p| if p.chars().all(|c| c == '.' || c == ' ') { "_".into() } else { p.chars().map(|c| if c == '\\' || c.is_control() { '_' } else { c }).collect() }).collect()
+}
+
 /* ---------- files ---------- */
 
 /// What a sealed file says about itself, once it's open.

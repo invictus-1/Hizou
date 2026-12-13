@@ -2,13 +2,13 @@
 
 /** A place where the video can be cut: a video can begin there, go on there after another piece, or end. */
 export type Point = { at: number; start: boolean; more: boolean; end: boolean };
-export type Look = { dur: number; turns: boolean; w: number; h: number; turn: number; sounds: number; subs: number; points: Point[]; secret: boolean };
+export type Look = { dur: number; turns: boolean; w: number; h: number; turn: number; sounds: number; subs: number; points: Point[]; secret: boolean; /** It can't be cut as it is, only made again. */ again: boolean };
 export type Part = { file: number; from: number; to: number | null };
 
 /** 1:02.3 */
-export const exact = (us: number) => {
-  const t = Math.max(0, Math.round(us / 1e5)), s = Math.floor(t / 10), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, pad = (n: number) => String(n).padStart(2, '0');
-  return `${h ? `${h}:${pad(m)}` : m}:${pad(s % 60)}.${t % 10}`;
+export const exact = (us: number, /** With hundredths. */ fine = false) => {
+  const k = fine ? 100 : 10, t = Math.max(0, Math.round((us * k) / 1e6)), s = Math.floor(t / k), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, pad = (n: number) => String(n).padStart(2, '0');
+  return `${h ? `${h}:${pad(m)}` : m}:${pad(s % 60)}.${String(t % k).padStart(fine ? 2 : 1, '0')}`;
 };
 
 /** What stays, in order. */

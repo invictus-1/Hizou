@@ -263,6 +263,10 @@ fn phone_ones(lib: &Lib, only: Option<&str>, open: bool) -> Res<Vec<Entry>> {
             if same.is_some_and(|r| r.4 && !r.3) {
                 continue;
             }
+            // Nor was the original of one that went into one of the vault's folders.
+            if same.is_none() && went_in(&lib.db(), &dir, m.len() as i64, mtime, crate::library::open(lib))? {
+                continue;
+            }
             // Nor was this one, if the picture was edited in Hizou since: it's there as an earlier version.
             if let Some(r) = row.filter(|r| r.4 && !r.3 && same.is_none()) {
                 let before: Vec<String> = lib.db().prepare("select blob from vault_trash where file_id=?1 and replaced=1 and at>0").map_err(err)?.query_map([r.0], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
@@ -289,6 +293,17 @@ fn phone_ones(lib: &Lib, only: Option<&str>, open: bool) -> Res<Vec<Entry>> {
         }
     }
     Ok(out)
+}
+
+/// Is there a file in the vault's folders that came from here, or a deleted one that may not be seen now?
+fn went_in(db: &rusqlite::Connection, dir: &str, size: i64, mtime: i64, open: bool) -> Res<bool> {
+    db.query_row(
+        "select exists(select 1 from came c join files f on f.id=c.file_id join folders d on d.id=f.folder_id join roots r on r.id=d.root_id
+            where c.dir=?1 and coalesce(c.size,f.size)=?2 and abs(coalesce(c.mtime,f.mtime)-?3)<1000 and f.original=0 and (f.missing=0 or (r.private and not ?4)))",
+        rusqlite::params![dir, size, mtime, open],
+        |r| r.get(0),
+    )
+    .map_err(err)
 }
 
 /// Deletes what Hizou hid and what waited 30 days since, where Android doesn't do that itself.
@@ -1208,6 +1223,31 @@ mod tests {
         }
         yes || edit::kept(&s.lib).iter().any(|(n, ..)| s.lib.picture(&format!("older/{n}")).as_deref() == Some(want))
     }
+    #[test]
+    fn the_original_of_one_in_the_vault_wasnt_deleted() {
+        let _turn = crate::safe::tests::TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let s = set("into-vault");
+        let (sea, name): (i64, String) = s.lib.db().query_row("select id,name from files where missing=0 order by id limit 1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let (file, keys) = KeyFile::create("a good password", "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01").unwrap();
+        secure::encrypt_library(&s.lib, &file, Arc::new(keys)).unwrap();
+        secure::use_dir(&s.lib, &s.base.join("vault")).unwrap();
+        let before = all(&s).len();
+        let bin = |p: &[PathBuf], _: &[(u64, i64)]| to_storage(&s, p);
+        let d = crate::safe::put_in(&s.lib, &[sea], None, &crate::safe::Originals::Bin(&bin), &QUIET).unwrap();
+        assert_eq!(d.done, 1, "{:?}", d.why);
+        assert_eq!(all(&s).len(), before, "{name} is in the vault");
+        // Also when it was cropped there since.
+        s.lib.db().execute("update files set size=size+5,mtime=mtime+99999 where id=?1", [sea]).unwrap();
+        assert_eq!(all(&s).len(), before, "{name} was changed");
+        // Deleted there too, from a hidden folder: nothing of it while that's locked.
+        s.lib.db().execute_batch("update roots set private=1 where path like '%<Vault>%'; update files set missing=1 where blob is not null").unwrap();
+        s.lib.unlocked.store(false, Ordering::SeqCst);
+        assert_eq!(phone_ones(&s.lib, None, false).unwrap().len(), before);
+        s.lib.unlocked.store(true, Ordering::SeqCst);
+        assert_eq!(phone_ones(&s.lib, None, true).unwrap().len(), before + 1);
+        done(s);
+    }
+
     /// As Samsung's phones do it.
     fn to_storage(s: &Set, paths: &[PathBuf]) -> Vec<PathBuf> {
         paths

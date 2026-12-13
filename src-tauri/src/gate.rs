@@ -14,7 +14,10 @@ use std::sync::Arc;
 use tauri::{AppHandle, State};
 
 /// What the page may ask for in front of shut gates. None of these say anything about the library.
-const OPEN: [&str; 7] = ["gate_shut", "gate_enter", "show_main", "warm_player", "title_bar", "hide", "close_now"];
+const OPEN: [&str; 9] = ["gate_shut", "gate_enter", "finger", "finger_enter", "show_main", "warm_player", "title_bar", "hide", "close_now"];
+
+/// Neither the password nor the recovery key.
+pub const WRONG: &str = "That's not it.";
 
 pub fn refuses(lib: &Lib, command: &str) -> bool {
     lib.gate_shut() && !OPEN.contains(&command) && !command.starts_with("plugin:")
@@ -77,7 +80,7 @@ pub fn check(lib: &Lib, secret: &str) -> Result<Option<Arc<Keys>>, String> {
         return Ok(None);
     }
     *wrong = (wrong.0 + 1, now());
-    Err("That's not it.".into())
+    Err(WRONG.into())
 }
 
 #[tauri::command]

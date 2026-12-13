@@ -1,7 +1,7 @@
 // How the phone's own folders are kept: as they are, with an encrypted copy, or only in Hizou.
 // src-tauri/src/secure.rs does the work, the same as on the PC.
 import { invoke } from '@tauri-apps/api/core';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { bytes, many } from '../model';
 import { Button, cx, Icon, IconButton } from '../ui';
 import { vaultPart, vaultText, type VaultJob, type VaultStatus } from '../vaultText';
@@ -19,7 +19,7 @@ const Secret = ({ label, value, set, auto }: { label: string; value: string; set
 );
 
 /** The three choices for one folder. */
-export function Keep({ folder: f, free, left, busy, choose, take, onClose }: { folder: OwnFolder; free: number | null; /** Opens what an earlier Hizou left, if there is something. */ left: (() => void) | null; busy: boolean; choose: (guard: number) => void; take: () => void; onClose: () => void }) {
+export function Keep({ folder: f, free, left, busy, choose, take, onClose, hidden, hide }: { /** Only shows with the PIN. */ hidden: boolean; hide: () => void; folder: OwnFolder; free: number | null; /** Opens what an earlier Hizou left, if there is something. */ left: (() => void) | null; busy: boolean; choose: (guard: number) => void; take: () => void; onClose: () => void }) {
   const [to, setTo] = useState(f.guard), gone = f.sealed - f.originals, room = f.files ? f.bytes * (1 - f.sealed / f.files) : 0;
   const ways: Array<[string, string]> = [
     ['Leave them as they are', 'Hizou only shows them.'],
@@ -39,6 +39,7 @@ export function Keep({ folder: f, free, left, busy, choose, take, onClose }: { f
       {to > f.guard && free != null && room > free && <p className="hz-wrong">There's {bytes(free)} free, which isn't enough for all of it. It stops when it's full.{to === 2 && " Then you can remove the originals of what's done, and go on."}</p>}
       {to > f.guard && left && <><p><b>An earlier Hizou on this phone left encrypted files.</b> If you still know their password, open them first, and the new ones go with them. If not, Hizou makes a second folder and leaves that one alone.</p><Button icon="lock" onClick={() => { left(); close(); }}>Open them first</Button></>}
       <Button variant="primary" disabled={busy || stuck || to === f.guard} onClick={() => { choose(to); close(); }}>{busy ? 'Wait until Hizou is done' : to === f.guard ? 'This is how it is now' : back ? 'Put everything back' : to === 2 ? 'Encrypt them' : to === 1 ? 'Add encrypted copies' : 'Leave them as they are'}</Button>
+      <Button icon="lock" onClick={() => { hide(); close(); }}>{hidden ? 'Show it without the PIN' : 'Hide it until the PIN is typed'}</Button>
       {f.sealed === 0 && <Button disabled={busy} onClick={() => { take(); close(); }}>Take this folder out of Hizou</Button>}</div>}</Sheet>
   );
 }
@@ -80,6 +81,60 @@ export function Keys({ gate, has, pc, done, cancel }: { gate?: boolean; /** Ther
       <p>From where you wrote it down, so you know it's right. Capitals and dashes don't matter.</p>
       <input className="hz-input" autoFocus autoComplete="off" autoCapitalize="characters" spellCheck={false} aria-label="Recovery key" value={typed} onChange={(e) => { setTyped(e.target.value); setWrong(''); }} />
       <Button variant="primary" type="submit" disabled={busy || typed.length < 24}>{busy ? 'Encrypting your library…' : 'Turn on encryption'}</Button><Button disabled={busy} onClick={() => setKept(false)}>Show it again</Button><p role="alert" className="hz-wrong">{wrong}</p></form></div>
+  );
+}
+
+/** Before the first file goes in: a password, and where the encrypted files go. */
+export function Ready({ start, has, skip, done, open, cancel, say }: { start: Start; /** There's a password already. */ has: boolean; /** What an earlier Hizou left was asked about already. */ skip?: boolean; done: () => void; /** Opens that first. */ open: () => void; cancel: () => void; say: (t: unknown) => void }) {
+  const [step, setStep] = useState<'' | 'keys' | 'left' | 'where'>('');
+  const on = async (place?: string, wait = false, asked = !!skip) => {
+    try {
+      // Turning it on encrypts the library itself first.
+      for (let i = 0; wait && i < 600 && (await invoke<VaultStatus>('vault_status')).running; i++) await new Promise((r) => setTimeout(r, 200));
+      const s = await invoke<VaultStatus>('vault_status');
+      if (!s.on) return setStep('keys');
+      if (s.dirs.some((d) => d.now)) return done();
+      if (start.left && !asked) return setStep('left');
+      const at = place ?? (start.places.length === 1 ? start.places[0].path : null);
+      if (!at) return setStep('where');
+      await invoke('phone_vault', { place: at });
+      done();
+    } catch (e) { say(e); cancel(); }
+  };
+  useEffect(() => { on(); }, []);
+  if (step === 'keys') return <Keys has={has} pc={!start.from} cancel={cancel} done={() => { setStep(''); on(undefined, true); }} />;
+  if (step === 'where') return <Where start={start} cancel={cancel} choose={(p) => { setStep(''); on(p, false, true); }} />;
+  if (step === 'left') return (
+    <div className="ph-setup"><div className="ph-setup-in"><IconButton icon="back" label="Back" onClick={cancel} /><i className="ph-sign" lang="ja">蔵</i><h1>There are encrypted files from before</h1>
+      <p>An earlier Hizou on this phone left them. If you still know their password, open them first, and the new ones go with them. If not, Hizou makes a second folder and leaves that one alone.</p>
+      <Button variant="primary" onClick={open}>Open them first</Button><Button onClick={() => { setStep(''); on(undefined, false, true); }}>Make a second folder</Button></div></div>
+  );
+  return <div className="hz-none"><p role="status">One moment…</p></div>;
+}
+
+/** Opening with a fingerprint, next to the password. */
+export function FingerSheet({ done, onClose }: { done: () => void; onClose: () => void }) {
+  const [password, setPassword] = useState(''), [busy, setBusy] = useState(false), [wrong, setWrong] = useState('');
+  const go = (close: () => void) => { if (busy || !password) return; setBusy(true); setWrong(''); invoke('finger_set', { password }).then(() => { done(); close(); }, (e) => { setWrong(String(e ?? '')); setBusy(false); }); };
+  return (
+    <Sheet title="Open with a fingerprint" onClose={onClose}>{(close) => <form className="ph-ask" onSubmit={(e) => { e.preventDefault(); go(close); }}>
+      <p>Every finger your phone knows can open Hizou then, so also one of somebody else's, if you added it. Adding another finger later turns this off by itself.</p>
+      <p>The password always works too. Keep it somewhere safe: a new phone, or Hizou installed again, only opens with that.</p>
+      <Secret auto label="Your password" value={password} set={(v) => { setPassword(v); setWrong(''); }} />{wrong && <p role="alert" className="hz-wrong">{wrong}</p>}
+      <Button variant="primary" type="submit" disabled={busy || !password}>{busy ? 'One moment…' : 'Turn it on'}</Button></form>}</Sheet>
+  );
+}
+
+/** The PIN that private folders, and hidden ones in the vault, show up with. */
+export function PinSheet({ has, say, done, onClose }: { has: boolean; say: (t: unknown) => void; done: () => void; onClose: () => void }) {
+  const [old, setOld] = useState(''), [one, setOne] = useState(''), [two, setTwo] = useState(''), [busy, setBusy] = useState(false), [wrong, setWrong] = useState('');
+  const set = (pin: string, close: () => void) => { if (busy) return; setBusy(true); setWrong(''); invoke('set_pin', { old, new: pin }).then(() => { say(pin ? 'Your PIN is set.' : 'The PIN is off. Every folder shows again.'); done(); close(); }, (e) => { setWrong(String(e)); setBusy(false); }); };
+  return (
+    <Sheet title={has ? 'Change the PIN' : 'Choose a PIN'} onClose={onClose}>{(close) => <form className="ph-ask" onSubmit={(e) => { e.preventDefault(); if (!one || (has && !old)) return; if (one !== two) return setWrong("The two aren't the same."); set(one, close); }}>
+      {!has && <p>It's one PIN for all hidden folders. Don't forget it: nothing in Hizou can tell you what it was.</p>}
+      {has && <Secret auto label="PIN now" value={old} set={(v) => { setOld(v); setWrong(''); }} />}<Secret auto={!has} label={has ? 'New PIN' : 'PIN'} value={one} set={(v) => { setOne(v); setWrong(''); }} /><Secret label="The same again" value={two} set={(v) => { setTwo(v); setWrong(''); }} />
+      {wrong && <p role="alert" className="hz-wrong">{wrong}</p>}
+      <Button variant="primary" type="submit" disabled={busy || !one || !two || (has && !old)}>{has ? 'Change it' : 'Set it'}</Button>{has && <Button disabled={busy || !old} onClick={() => set('', close)}>Take the PIN off</Button>}</form>}</Sheet>
   );
 }
 
@@ -133,13 +188,14 @@ export const Progress = ({ job }: { job: NonNullable<VaultJob> }) => (
 /** The folder with the encrypted files, and looking after it. */
 export function Looking({ s, from, busy, run, openBin }: { s: VaultStatus; from: string | null; busy: boolean; run: (cmd: string, args?: object) => void; openBin: () => void }) {
   const [off, setOff] = useState(false), [password, setPassword] = useState(''), [wrong, setWrong] = useState('');
-  const own = s.dirs.filter((d) => d.path !== from), inside = s.roots.filter((r) => r.id > 2 ** 40).reduce((n, r) => n + r.sealed, 0), old = s.deleted + s.replaced;
+  const own = s.dirs.filter((d) => d.path !== from), single = s.roots.filter((r) => r.safe && r.id > 2 ** 40).reduce((n, r) => n + r.sealed, 0), inside = s.roots.filter((r) => r.id > 2 ** 40).reduce((n, r) => n + r.sealed, 0), old = s.deleted + s.replaced;
   if (!s.on || (!own.length && from)) return null;
   return (
     <section><h2>Encrypted files</h2>
       {own.map((d) => <p key={d.id} className={d.here ? 'hz-path' : 'hz-wrong'}>{d.here ? d.path : `The folder with your encrypted files can't be reached: ${d.path}. Is the SD card in?`}</p>)}
       {own.length > 0 && <p>Don't change anything in this folder. If Hizou is ever uninstalled, the folder stays, and Hizou opens it again with your password. Favorites, tags and counts don't come back then.</p>}
       {!s.keysSure && <p className="hz-wrong" role="alert">The file vault.key was damaged or changed, so your recovery key may not work any more. Your password does. Put everything back, turn encryption off and on again, and you get new keys.</p>}
+      {single > 0 && <p>{many(single, 'file')} {single === 1 ? 'is' : 'are'} in the vault's own folders, under Folders.</p>}
       {inside > 0 && <Button disabled={busy} onClick={() => run('vault_check')}>Check every file</Button>}
       {old > 0 && <><p>{[s.deleted && many(s.deleted, 'deleted file'), s.replaced && many(s.replaced, 'older version')].filter(Boolean).join(' and ')} in the Bin, kept for 30 days.{!from && inside === 0 && ' Encryption can be turned off once the Bin is empty.'}</p>
         <Button icon="trash" onClick={openBin}>Open the Bin</Button></>}

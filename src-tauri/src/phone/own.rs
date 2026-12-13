@@ -206,7 +206,7 @@ pub fn phone_own(lib: State<Lib>) -> Res<Value> {
             &db,
             &format!("select r.id,r.path,r.guard,count(f.id),coalesce(sum(f.size),0),coalesce(sum(f.blob is not null),0),coalesce(sum(f.blob is not null and f.original),0)
                 from roots r left join folders d on d.root_id=r.id left join files f on f.folder_id=d.id and f.missing=0
-                where r.id>{PHONE} and (r.videos or r.images) and (?1 or r.private=0) group by r.id order by r.path"),
+                where r.id>{PHONE} and (r.videos or r.images) and not {} and (?1 or r.private=0) group by r.id order by r.path", db::safe_root("r")),
             [open],
             |r| {
                 let path: String = r.get(1)?;
@@ -322,9 +322,23 @@ fn some_from_bin(all: &[(PathBuf, PathBuf)]) -> Vec<PathBuf> {
     out
 }
 
+/// Into the phone's bin, or Hizou's own way of it where Android has none. Gives the ones that are in there.
+pub fn put_in_bin(lib: &Lib, paths: &[PathBuf], was: &[(u64, i64)]) -> Vec<PathBuf> {
+    match has_bin() {
+        Ok(true) => to_bin(paths, was),
+        Ok(false) => {
+            let kept: Vec<PathBuf> = paths.iter().zip(was).filter(|(p, w)| trash::hide(lib, p, **w).is_some()).map(|p| p.0.clone()).collect();
+            known(&kept); // its gallery doesn't show them any more
+            kept
+        }
+        Err(_) => Vec::new(),
+    }
+}
+
 /// Deletes photos and videos of this phone's folders: into the bin, for 30 days.
 #[tauri::command(async)]
 pub fn phone_delete(app: AppHandle, lib: State<Lib>, files: Vec<i64>) -> Res<trash::Done> {
+    crate::library::may_see(&lib, &files)?;
     let _quiet = secure::Quiet::take()?;
     hold(&app); // Android lets it finish with the screen off
     let _turn = Turn::take(&lib)?;
@@ -333,11 +347,8 @@ pub fn phone_delete(app: AppHandle, lib: State<Lib>, files: Vec<i64>) -> Res<tra
     let put = |paths: &[PathBuf], was: &[(u64, i64)]| {
         if bin {
             known(paths);
-            return to_bin(paths, was);
         }
-        let kept: Vec<PathBuf> = paths.iter().zip(was).filter(|(p, w)| trash::hide(&lib, p, **w).is_some()).map(|p| p.0.clone()).collect();
-        known(&kept); // its gallery doesn't show them any more
-        kept
+        put_in_bin(&lib, paths, was)
     };
     let gone = |p: &Path| !p.exists() && reachable(p);
     trash::delete(&lib, &files, &put, &gone, &|done, all| {
@@ -442,7 +453,9 @@ pub fn phone_password(lib: State<Lib>, old: String, new: String) -> Res<Option<S
     if super::bring::place(&lib).is_some() {
         return Err("This library came from your PC, and so does its password. Change it there, then open a newer copy here.".into());
     }
-    crate::gate::set(&lib, &old, &new)
+    let key = crate::gate::set(&lib, &old, &new)?;
+    super::finger::forget(&lib);
+    Ok(key)
 }
 
 /// Takes one of the phone's folders out of the library. The files stay where they are.

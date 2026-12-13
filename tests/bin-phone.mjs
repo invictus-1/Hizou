@@ -16,6 +16,8 @@ await ready?.(); console.log('the phone is ready');
 let p = await open(); const st = await p.invoke('phone_start');
 if (!st.access) { console.log('Hizou test may not see files yet'); process.exit(2); }
 if (!(await p.invoke('phone_own')).folders.some((f) => f.path === D)) await p.invoke('phone_add', { paths: [D] });
+// Other tests leave folders of their own. Everything here is counted, so only this one stays in the library.
+for (const f of (await p.invoke('phone_own')).folders.filter((f) => f.path !== D && f.path.startsWith(T + '/'))) await p.invoke('phone_remove', { id: f.id });
 await look(p);
 const rows = async () => (await p.invoke('library')).rows, live = async () => (await rows()).filter((r) => !r[11]);
 const bin = async () => (await p.invoke('bin_list')).all;

@@ -176,7 +176,9 @@ dt { color: var(--ink-muted); } dd { margin: 0; }
 .hz-scrim { background: rgba(0, 0, 0, .5); display: grid; place-items: center; }
 .hz-menu { position: absolute; max-height: calc(100vh - 16px); overflow-y: auto; }
 .hz-menu > * { flex-shrink: 0; }
-.hz-dialog { outline: 0; width: 320px; padding: 20px; background: var(--surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-float); }
+.hz-dialog { outline: 0; box-sizing: border-box; width: min(360px, 100vw - 32px); padding: 20px; background: var(--surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-float); }
+.hz-dialog > .gz-panel-title + p { margin-top: 8px; }
+.hz-dialog > p + .hz-row { margin-top: 16px; }
 .hz-dialog form { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
 .hz-wrong { color: var(--danger); }
 .hz-toast-up { margin-bottom: 56px; }

@@ -5,12 +5,13 @@ import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { bytes, clock, coverUrl, dateTime, fileUrl, label, many, mediaUrl, quality, WORDS, type Library, type Row, type Tag } from './model';
+import { bytes, clock, coverUrl, dateTime, fileUrl, inVault, label, many, mediaUrl, quality, shownPath, WORDS, type Library, type Row, type Tag } from './model';
 import { grow, settle } from './motion';
 import { Problems } from './Problems';
 import { TagBox } from './Tags';
 import { Vault } from './Vault';
 import type { VaultJob } from './vaultText';
+import { stored } from './Store';
 import { Button, cx, Dialog, Icon, IconButton, Pick, Ticker, useSaved } from './ui';
 import { editable } from './edit/Editor';
 import { SURPRISE, WORLDS } from './worlds';
@@ -75,7 +76,8 @@ function ItemTags({ lib, row, info, play, tag, go }: { lib: Library; row: Row; i
   );
 }
 
-export function Details({ lib, row, onClose, play, tagItems, favorite, like, go, say, phone, edit, cut, edited }: {
+export function Details({ lib, row, onClose, play, tagItems, favorite, like, go, say, phone, edit, cut, edited, rename }: {
+  /** Only for what's in the vault's own folders. */ rename?: (r: Row) => void;
   /** Without what only a PC can do. */ phone?: boolean;
   /** Opens the editor. */ edit?: (r: Row) => void; /** The same for a video. */ cut?: (r: Row) => void; /** After an earlier version came back. */ edited?: () => void;
   favorite: (r: Row) => void; like: (r: Row) => void;
@@ -106,6 +108,7 @@ export function Details({ lib, row, onClose, play, tagItems, favorite, like, go,
           <IconButton icon="spark" label="More like this" onClick={() => like(row)} />
           {edit && editable(row, phone) && <IconButton icon="pen" label="Edit" onClick={() => edit(row)} />}
           {cut && row.video && !row.missing && <IconButton icon="cut" label="Trim and cut" onClick={() => cut(row)} />}
+          {rename && stored(lib, row) && !row.missing && <IconButton icon="text" label="Rename" onClick={() => rename(row)} />}
           {!phone && row.video && row.sealed < 2 && <IconButton icon="external" label="Open in Dōga (plays there aren't counted)" onClick={() => invoke('open_doga', { file: row.id }).catch(say)} />}
           {phone && row.sealed > 0 && <IconButton icon="copy" label="Save an ordinary copy in Download" onClick={() => invoke('vault_export', { files: [row.id], to: '/storage/emulated/0/Download' }).catch(say)} />}
           {!phone && row.sealed < 2 && <IconButton icon="folder" label="Show in File Explorer" onClick={() => invoke('show_in_folder', { file: row.id }).catch(say)} />}
@@ -120,7 +123,7 @@ export function Details({ lib, row, onClose, play, tagItems, favorite, like, go,
         {!!d?.markers.length && <section><h3>Markers</h3>{d.markers.map((m) => <button key={m.id} type="button" className="hz-mark" onClick={() => play(m.at)}><span>{clock(m.at)}</span>{m.title}</button>)}</section>}
         {d && <ItemTags {...{ lib, row, play, go }} info={d} tag={(name, on) => tagItems([row.item], name, on).then(() => setTurn((n) => n + 1))} />}
         <section><h3>File</h3><dl>{facts.map(([k, v]) => <React.Fragment key={k}><dt>{k}</dt><dd>{v}</dd></React.Fragment>)}</dl>
-          <p className="hz-path">{d?.path}</p>{d?.copies.map((c) => <p key={c} className="hz-path">Also at {c}</p>)}</section>
+          <p className="hz-path">{d && shownPath(d.path)}</p>{d?.copies.map((c) => <p key={c} className="hz-path">Also at {shownPath(c)}</p>)}</section>
         {!row.video && edited && <Older key={`${row.id}-${row.modified}`} row={row} phone={phone} edited={edited} say={say} />}
         {d?.info.details && <section><h3>Notes</h3><p>{d.info.details}</p></section>}
         {!!d?.urls.length && <section><h3>Links</h3>{d.urls.map((u) => <p key={u} className="hz-path">{u}</p>)}</section>}
@@ -414,7 +417,7 @@ export function Settings({ openBin, vault, lib, busy, theme, setTheme, addFolder
   return (
     <div className="hz-doc hz-settings">
       <section><h2>Library folders</h2>
-        <table className="hz-roots"><thead><tr><th>Folder</th><th>Videos</th><th>Images</th><th>Private</th><th /></tr></thead><tbody>{lib.roots.map((r) => {
+        <table className="hz-roots"><thead><tr><th>Folder</th><th>Videos</th><th>Images</th><th>Private</th><th /></tr></thead><tbody>{lib.roots.filter((r) => !inVault(r.path)).map((r) => {
           const set = (c: Partial<typeof r>) => invoke('set_root', { ...r, ...c }).then(reload, say);
           return <tr key={r.id}><td className="hz-path">{r.path}</td>{(['videos', 'images', 'private'] as const).map((k) => <td key={k}><input type="checkbox" aria-label={`${k}: ${r.path}`} checked={r[k]} disabled={busy} onChange={(e) => set({ [k]: e.target.checked })} /></td>)}
             <td><Button variant="ghost" disabled={busy} aria-label={`Remove ${r.path}`} onClick={() => invoke('remove_root', { id: r.id }).then(() => { say('Removed from Hizou. The files are still there, and adding the folder again brings its history back.'); reload(); }, say)}>Remove</Button></td></tr>;
@@ -425,7 +428,7 @@ export function Settings({ openBin, vault, lib, busy, theme, setTheme, addFolder
       <GatePassword has={lib.hasGate} vault={lib.sealed} say={say} done={reload} />
       <Vault lib={lib} job={vault} busy={busy} say={say} reload={reload} openBin={openBin} />
       <section><h2>Private folders</h2>
-        <p>Folders ticked Private stay out of sight, with their plays and stats, until you enter the PIN. This hides them inside Hizou, and doesn't encrypt anything by itself.</p>
+        <p>Folders ticked Private stay out of sight, with their plays and stats, until you enter the PIN. This hides them inside Hizou, and doesn't encrypt anything by itself.{lib.sealed && ' To hide a folder in the vault, right-click it.'}</p>
         <div className="hz-row">{lib.hasPin && <input className="hz-input" type="password" placeholder="Current PIN" aria-label="Current PIN" value={old} onChange={(e) => setOld(e.target.value)} />}
           <input className="hz-input" type="password" placeholder={lib.hasPin ? 'New PIN' : 'Choose a PIN'} aria-label="New PIN" value={pin} onChange={(e) => setPin(e.target.value)} />
           <Button disabled={!pin} onClick={() => savePin(pin)}>{lib.hasPin ? 'Change PIN' : 'Set PIN'}</Button>{lib.hasPin && <Button variant="danger" disabled={!old} onClick={() => savePin('')}>Remove PIN</Button>}</div></section>

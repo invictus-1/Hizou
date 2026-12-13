@@ -11,6 +11,7 @@ import '../styles/components.css';
 import '../styles/app.css';
 import '../styles/editor.css';
 import '../styles/cut.css';
+import '../styles/store.css';
 import Phone from './Phone';
 import './phone.css';
 import './rest';

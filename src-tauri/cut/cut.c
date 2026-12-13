@@ -55,7 +55,7 @@ typedef struct {
 
 typedef struct {
     int64_t dur;
-    int32_t kind, w, h, turn, sounds, subs;
+    int32_t kind, w, h, turn, sounds, subs, wide, video;
 } HzInfo;
 
 /* A place, in microseconds from the beginning: where a piece can begin, end, or both. `start` is 2 if a
@@ -196,6 +196,8 @@ bad:
     return r;
 }
 
+static int counts(const AVStream *t);
+
 API void hz_info(const HzSrc *s, HzInfo *i) {
     const AVCodecParameters *p = s->f->streams[s->video]->codecpar;
     memset(i, 0, sizeof *i);
@@ -204,10 +206,32 @@ API void hz_info(const HzSrc *s, HzInfo *i) {
     i->w = p->width;
     i->h = p->height;
     i->turn = turn_of(p);
+    AVRational sar = av_guess_sample_aspect_ratio(s->f, s->f->streams[s->video], NULL);
+    for (int k = 0; k < s->video; k++) i->video += counts(s->f->streams[k]);
+    i->wide = sar.num > 0 && sar.den > 0 ? (int)av_rescale(p->width, sar.num, sar.den) : p->width;
     for (int k = 0; k < s->tracks; k++) {
         i->sounds += s->f->streams[k]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO;
         i->subs += s->f->streams[k]->codecpar->codec_type == AVMEDIA_TYPE_SUBTITLE;
     }
+}
+
+/* "hvc1" says that what's needed to read the pictures is in the file's head. So it has to be: one of each. */
+API void hz_apple(HzSrc *s) {
+    AVCodecParameters *p = s->f->streams[s->video]->codecpar;
+    const uint8_t *e = p->extradata;
+    int n = p->extradata_size, at = 23, has = 0;
+    if (p->codec_id != AV_CODEC_ID_HEVC || n < 23 || e[0] != 1) return;
+    for (int k = 0; k < e[22] && at + 3 <= n; k++) {
+        int kind = e[at] & 63, many = e[at + 1] << 8 | e[at + 2];
+        at += 3;
+        for (int j = 0; j < many && at + 2 <= n; j++) {
+            int size = e[at] << 8 | e[at + 1];
+            if (size > n - at - 2) return;
+            if (size && kind >= 32 && kind <= 34) has |= 1 << (kind - 32);
+            at += 2 + size;
+        }
+    }
+    if (has == 7) p->codec_tag = MKTAG('h', 'v', 'c', '1');
 }
 
 /* ---------- where it can be cut ---------- */

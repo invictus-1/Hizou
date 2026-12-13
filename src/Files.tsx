@@ -90,7 +90,7 @@ export function MoveTo({ lib, rows, onClose, after, say }: { lib: Library; rows:
   const here = new Set(rows.map((r) => r.folder));
   const found = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    return [...lib.folders.values()].filter((f) => words.every((w) => f.path.toLowerCase().includes(w)) && !(here.size === 1 && here.has(f.id)))
+    return [...lib.folders.values()].filter((f) => !f.safe && words.every((w) => f.path.toLowerCase().includes(w)) && !(here.size === 1 && here.has(f.id)))
       .sort((a, b) => Number(b.name.toLowerCase().startsWith(q.toLowerCase())) - Number(a.name.toLowerCase().startsWith(q.toLowerCase())) || a.path.localeCompare(b.path)).slice(0, 60);
   }, [q, lib.folders]);
   const go = (to: string) => { setBusy(true); invoke<Done>('move_files', { files: rows.map((r) => r.id), to }).then((d) => { onClose(); after(); say(result(d, 'Moved')); }, (e) => { setBusy(false); say(e); }); };

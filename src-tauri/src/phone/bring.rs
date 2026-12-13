@@ -71,8 +71,9 @@ fn point_at(db: &mut Connection, from: &Path) -> Res<()> {
         tx.execute(&format!("update or ignore {t} set blob='{FROM_PC}/'||substr(blob,instr(blob,'/')+1) where blob is not null"), []).map_err(err)?;
     }
     // These are about the PC.
+    tx.execute("delete from moving", []).map_err(err)?;
     tx.execute("drop table if exists auto.problems", []).map_err(err)?;
-    tx.execute("delete from meta where key in ('problems','vault_dir','vault_run','vault_backup','vault_backup_at','vault_newer','vault_checked','stash_dir','tagger','clock','clock_high','clock_reset')", []).map_err(err)?;
+    tx.execute("delete from meta where key in ('problems','vault_dir','vault_run','vault_backup','vault_backup_at','vault_newer','vault_checked','stash_dir','tagger','clock','clock_high','clock_reset','places_turn','places_unsure')", []).map_err(err)?;
     tx.execute("insert or replace into meta values('phone_from',?1)", [from.to_string_lossy()]).map_err(err)?;
     tx.commit().map_err(err)
 }
@@ -117,6 +118,9 @@ fn carry(from: &Connection, db: &mut Connection, same: bool) -> Res<()> {
     if same {
         copy(from, &to, "vaults", &format!("id<>{FROM_PC}"), "", plain)?;
         copy(from, &to, "vault_trash", &format!("blob not like '{FROM_PC}/%'"), "", plain)?;
+        copy(from, &to, "moving", &format!("blob not like '{FROM_PC}/%'"), "", plain)?;
+        // What it knows of the vault's folders (safe.rs).
+        copy(from, &to, "meta", "key in ('places_turn','places_unsure')", "", plain)?;
     }
     // What Hizou hid on phones without a bin: nobody else would ever delete it.
     if from.query_row("select exists(select 1 from sqlite_master where name='hidden')", [], |r| r.get(0)).map_err(err)? {
@@ -148,6 +152,7 @@ fn carry(from: &Connection, db: &mut Connection, same: bool) -> Res<()> {
         moved.insert(item, new);
     }
     copy(from, &to, "files", &mine, "", ("item_id", &moved))?;
+    copy(from, &to, "came", &format!("file_id in (select id from files where {mine})"), "", plain)?;
     // One main file for each, as always.
     to.execute_batch(
         &format!("update files set main=0 where id>{PHONE} and main=1 and exists(select 1 from files g where g.item_id=files.item_id and g.main=1 and g.id<>files.id and g.id<files.id);
@@ -182,7 +187,7 @@ fn carry(from: &Connection, db: &mut Connection, same: bool) -> Res<()> {
         keep.extend(["vault_dir", "vault_run", "vault_checked", "vault_newer", "vault_backup", "vault_backup_at"]);
     } else {
         // Nothing of the phone's is encrypted yet with these keys, and covers of before can't be read.
-        to.execute(&format!("update roots set guard=0 where id>{PHONE}"), []).map_err(err)?;
+        to.execute(&format!("update roots set guard=0 where id>{PHONE} and not {}", db::safe_root("roots")), []).map_err(err)?;
         to.execute(&format!("update items set media=0 where id>{PHONE}"), []).map_err(err)?;
     }
     // Without one here, private folders would be there for everyone to see.

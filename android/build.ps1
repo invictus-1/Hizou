@@ -2,8 +2,8 @@
 #
 #   .\android\build.ps1 [-Release] [-Install] [-Run] [-Device <serial>]
 #
-# Needs: the engine in vendor\android\arm64-v8a (the same as Doga's: its android\engine.ps1 makes
-# it), the Android SDK with NDK 28.2 in %LOCALAPPDATA%\Android\Sdk, JDK 21 (Adoptium), Node, and
+# Needs: the engine in vendor\android\arm64-v8a (libmpv as in Doga: its android\engine.ps1
+# makes it; FFmpeg from tools\phone-engine\ffmpeg.sh), the Android SDK with NDK 28.2 in %LOCALAPPDATA%\Android\Sdk, JDK 21 (Adoptium), Node, and
 # Rust's aarch64-linux-android target.
 param([switch]$Release, [switch]$Install, [switch]$Run, [string]$Device)
 $ErrorActionPreference = 'Stop'

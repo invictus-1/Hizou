@@ -80,7 +80,7 @@ export function Vault({ lib, job, busy, say, reload, openBin }: { lib: Library; 
       <div className="hz-row"><Button icon="lock" disabled={busy || !!job} onClick={() => setOpen('on')}>Turn on encryption…</Button></div>
       {open === 'on' && <TurnOn close={() => setOpen('')} done={() => { reload(); look(); }} say={say} />}</section>
   );
-  const now = s.dirs.find((d) => d.now), guarded = s.roots.filter((r) => r.guard > 0);
+  const now = s.dirs.find((d) => d.now), roots = s.roots.filter((r) => !r.safe), guarded = roots.filter((r) => r.guard > 0), own = s.roots.filter((r) => r.safe).reduce((n, r) => n + r.sealed, 0);
   const left = guarded.reduce((n, r) => n + r.files - r.sealed, 0), room = guarded.reduce((n, r) => n + r.bytes - r.sealedBytes, 0);
   const extra = guarded.filter((r) => r.guard === 2 && r.originals > 0), inside = s.roots.reduce((n, r) => n + r.sealed, 0);
   const run = job ?? s.running, idle = !run;
@@ -94,11 +94,12 @@ export function Vault({ lib, job, busy, say, reload, openBin }: { lib: Library; 
       <div className="hz-row">{now && <span className="hz-path">{now.path}</span>}<Button disabled={!idle} onClick={async () => { const p = await folder('Where should the encrypted files go?'); if (p) go('vault_folder', { path: p }); }}>{now ? 'Use another folder' : 'Choose a folder…'}</Button></div>
       {now?.free != null && <p>{bytes(now.free)} free.{left > 0 && room > now.free && <> Encrypting everything below takes <b>{bytes(room)}</b>. It stops when there's no more room. Then you can remove the originals of what's done, and go on.</>}</p>}
       {now && <><h3>How each folder is kept</h3>
-        <table className="hz-roots hz-vault"><thead><tr><th>Folder</th><th>Kept as</th><th>Encrypted</th><th /></tr></thead><tbody>{s.roots.map((r) => (
+        <table className="hz-roots hz-vault"><thead><tr><th>Folder</th><th>Kept as</th><th>Encrypted</th><th /></tr></thead><tbody>{roots.map((r) => (
           <tr key={r.id}><td className="hz-path">{r.path}</td>
             <td><select aria-label={`How ${r.path} is kept`} value={r.guard} disabled={!idle} onChange={(e) => go('vault_guard', { root: r.id, guard: +e.target.value })}>{Object.entries(KEPT).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></td>
             <td>{r.guard || r.sealed ? `${r.sealed.toLocaleString()} of ${r.files.toLocaleString()}` : ''}</td>
-            <td>{r.sealed > 0 && <Button variant="ghost" disabled={!idle} title="Every file goes back to where it was, as an ordinary file" onClick={() => go('vault_put_back', { root: r.id })}>Put back</Button>}</td></tr>))}</tbody></table></>}
+            <td>{r.sealed > 0 && <Button variant="ghost" disabled={!idle} title="Every file goes back to where it was, as an ordinary file" onClick={() => go('vault_put_back', { root: r.id })}>Put back</Button>}</td></tr>))}</tbody></table>
+        <p>{own > 0 ? `${many(own, 'file')} ${own === 1 ? 'is' : 'are'} in the vault's own folders, which are under Folders.` : 'You can also move single files into the vault: select them, then choose “To the vault”.'}</p></>}
       {run ? <div className="hz-vault-run" role="status"><span>{vaultText(run)}{run.all > 0 && ` (${bytes(run.bytes)} of ${bytes(run.all)})`}</span><i style={{ width: `${vaultPart(run)}%` }} /><Button onClick={() => invoke('vault_stop')}>Stop</Button></div>
         : now && guarded.length > 0 && <div className="hz-row">
           <Button variant="primary" icon="lock" disabled={!left || !now.here} onClick={() => go('vault_encrypt')}>{left ? `Begin encrypting ${many(left, 'file')}` : 'Everything is encrypted'}</Button>
@@ -111,7 +112,7 @@ export function Vault({ lib, job, busy, say, reload, openBin }: { lib: Library; 
           <Button disabled={!idle} title="Reads every encrypted file and makes sure it's whole. Damaged ones come back from the backup." onClick={() => go('vault_check')}>Check every file</Button></div></>}
       {s.deleted + s.replaced > 0 && <div className="hz-row"><span>{[s.deleted && many(s.deleted, 'deleted file'), s.replaced && many(s.replaced, 'older version')].filter(Boolean).join(' and ')} in the Bin, kept for 30 days.</span>
         <Button icon="trash" onClick={openBin}>Open the Bin</Button></div>}
-      <div className="hz-row"><Button variant="ghost" disabled={!idle || busy || inside + s.deleted + s.replaced > 0} onClick={() => setOpen('off')}>Turn off encryption…</Button>{inside + s.deleted + s.replaced > 0 && <span>Put every folder back first{s.deleted + s.replaced > 0 && ', and empty the bin'}.</span>}</div>
+      <div className="hz-row"><Button variant="ghost" disabled={!idle || busy || inside + s.deleted + s.replaced > 0} onClick={() => setOpen('off')}>Turn off encryption…</Button>{inside + s.deleted + s.replaced > 0 && <span>Put every folder back first{own > 0 && ', take the files out of the vault\'s own folders'}{s.deleted + s.replaced > 0 && ', and empty the bin'}.</span>}</div>
       <p>If Hizou itself ever stops working, the program "Hizou Rescue" in the vault folder gets your files out without it, with the password or the recovery key.</p>
       {open === 'remove' && <RemoveOriginals roots={extra} safe={s.backedUp} backUp={backUp} close={() => setOpen('')} start={(a) => start('vault_remove_originals', { ...a, roots: extra.map((r) => r.id) })} />}
       {open === 'off' && <TurnOff close={() => setOpen('')} start={(a) => start('vault_off', a)} />}</section>

@@ -22,6 +22,8 @@ const SIDE: u32 = 640;
 
 pub struct Eye {
     m: Mpv,
+    /// Whether to give up.
+    quit: fn() -> bool,
     pub dur: f64,
 }
 
@@ -47,7 +49,7 @@ pub fn open(path: &Path) -> Option<Eye> {
 
 /// One that only Hizou has: the engine reads it from the vault (secure.rs, stream).
 pub fn open_sealed(file: i64) -> Option<Eye> {
-    look_at(&sealed(file), "", SIDE)
+    look_at(&sealed(file), "", SIDE, stopping)
 }
 
 fn sealed(file: i64) -> String {
@@ -57,15 +59,170 @@ fn sealed(file: i64) -> String {
 /// The picture at a moment, exactly and as big as it is. From the vault if there's no path.
 pub fn still(file: i64, path: Option<&Path>, at: f64) -> Option<RgbImage> {
     let eye = match path {
-        Some(p) if genuine(p) => look_at(&p.to_string_lossy(), "", u32::MAX)?,
+        Some(p) if genuine(p) => look_at(&p.to_string_lossy(), "", u32::MAX, stopping)?,
         Some(_) => return None,
-        None => look_at(&sealed(file), "", u32::MAX)?,
+        None => look_at(&sealed(file), "", u32::MAX, stopping)?,
     };
     eye.m.command(&["seek", &format!("{at:.6}"), "absolute+exact"]).ok()?;
     if !eye.ready() {
         return None;
     }
     eye.shot().map(|i| i.to_rgb8())
+}
+
+/// What has to be known to make a video again (make.rs).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Facts {
+    /// As it's stored, before it's turned, with square pixels.
+    pub w: u32,
+    pub h: u32,
+    /// The pixels aren't square, so it has to be stretched to that.
+    pub stretch: bool,
+    /// Quarters, clockwise.
+    pub turn: i32,
+    pub dur: f64,
+    pub fps: f64,
+    pub codec: String,
+    /// More than 8 bits for a colour.
+    pub ten: bool,
+    /// Half of the lines at a time, as on old TVs.
+    pub lines: bool,
+    /// The engine's names for the colours: "bt.2020" and "hlg".
+    pub primaries: String,
+    pub gamma: String,
+    /// Dolby Vision without ordinary colours underneath.
+    pub only_dolby: bool,
+    /// How many channels each sound track has.
+    pub sounds: Vec<i64>,
+    pub subs: usize,
+}
+impl Facts {
+    pub fn hdr(&self) -> bool {
+        matches!(self.gamma.as_str(), "pq" | "hlg")
+    }
+}
+
+/// Without Dolby Vision's own colours: what's underneath is what's read, labelled and compared.
+pub const BASE: &str = "format:dolbyvision=no";
+
+/// `what`: a path, or an address in one of Hizou's own protocols.
+pub fn facts(what: &str, quit: fn() -> bool) -> Option<Facts> {
+    let e = look_at(what, BASE, u32::MAX, quit)?;
+    let track = |k: &str| e.text(&format!("current-tracks/video/{k}"));
+    let params = |k: &str| e.text(&format!("video-dec-params/{k}")).unwrap_or_default();
+    let (w, h) = (e.number("video-dec-params/w")?, e.number("video-dec-params/h")?);
+    let par = e.number("video-dec-params/par").filter(|p| *p > 0.0).unwrap_or(1.0);
+    let stretch = (par - 1.0).abs() > 0.005;
+    let count = e.number("track-list/count").unwrap_or(0.0) as i64;
+    let kinds = |k: &str| (0..count).filter(|i| e.text(&format!("track-list/{i}/type")).as_deref() == Some(k)).collect::<Vec<_>>();
+    let base = |k: &str| e.text(&format!("video-out-params/{k}")).unwrap_or_else(|| params(k));
+    let gamma = base("gamma");
+    let codec = track("codec").unwrap_or_default();
+    let format = format!("{} {}", params("hw-pixelformat"), params("pixelformat"));
+    let ten = ["p010", "p012", "p016", "p10", "p12", "p14", "p16"].iter().any(|d| format.contains(d));
+    Some(Facts {
+        w: if stretch { (w * par).round() } else { w } as u32,
+        h: h as u32,
+        stretch,
+        turn: (e.number("current-tracks/video/demux-rotation").unwrap_or(0.0) / 90.0).round() as i32 & 3,
+        dur: e.dur,
+        fps: e.number("container-fps").filter(|f| *f > 0.0 && *f <= 1000.0).unwrap_or(30.0),
+        ten: ten || matches!(gamma.as_str(), "pq" | "hlg"),
+        lines: matches!(codec.as_str(), "mpeg2video" | "dvvideo" | "vc1") || e.text("video-frame-info/interlaced").as_deref() == Some("yes"),
+        codec,
+        primaries: base("primaries"),
+        only_dolby: track("dolby-vision-profile").as_deref() == Some("5"),
+        gamma,
+        sounds: kinds("audio").into_iter().map(|i| e.number(&format!("track-list/{i}/demux-channel-count")).unwrap_or(2.0) as i64).collect(),
+        subs: kinds("sub").len(),
+    })
+}
+
+/// When the last picture begins, or where the sound ends, up to a moment. Neither has to be as long as the video says.
+pub fn last(what: &str, sound: bool, until: Option<f64>, quit: fn() -> bool) -> Option<f64> {
+    let m = crate::thumbs::start_engine(ENGINE.get()?)?;
+    m.set_prop("demuxer", "lavf");
+    m.set_prop("demuxer-lavf-o", &format!("protocol_whitelist=file,format_whitelist=%{}%{VIDEOS}", VIDEOS.len()));
+    if sound {
+        m.set_prop("vid", "no");
+        m.set_prop("aid", "1");
+        // As fast as it can be read.
+        m.set_prop("ao-null-untimed", "yes");
+    }
+    if let Some(t) = until {
+        m.set_prop("end", &format!("{t:.6}"));
+    }
+    m.command(&["loadfile", what, "replace"]).ok()?;
+    let loaded = wait(&m, quit, |ev| match ev {
+        Ev::FileLoaded => Some(true),
+        Ev::EndFile(_) | Ev::Shutdown => Some(false),
+        _ => None,
+    });
+    let e = Eye { m, quit, dur: 0.0 };
+    if !loaded || !e.ready() {
+        return None;
+    }
+    // From a little before the end it's played to it.
+    let dur = until.unwrap_or(e.number("duration")?);
+    for back in [5.0, 60.0, 600.0, f64::MAX] {
+        let from = (dur - back).max(0.0);
+        e.m.command(&["seek", &format!("{from:.3}"), "absolute+exact"]).ok()?;
+        if !e.ready() {
+            return None;
+        }
+        e.m.set_prop("speed", if sound { "1" } else { "100" });
+        e.m.set_prop("pause", "no");
+        let start = Instant::now();
+        while e.text("eof-reached").as_deref() != Some("yes") {
+            if quit() || start.elapsed() > 20 * LONGEST {
+                return None;
+            }
+            e.m.wait(0.05);
+        }
+        e.m.set_prop("pause", "yes");
+        let at = e.number("time-pos").or_else(|| e.number("playback-time"))?;
+        // Nothing there after this moment: it ended before it.
+        if at > from + 0.2 || from == 0.0 {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// The moment of the first picture from here on.
+pub fn shown(what: &str, at: f64, quit: fn() -> bool) -> Option<f64> {
+    let e = look_at(what, "", u32::MAX, quit)?;
+    e.m.command(&["seek", &format!("{at:.6}"), "absolute+exact"]).ok()?;
+    if e.ready() { e.number("time-pos") } else { None }
+}
+
+/// A tiny picture at each of these moments, after a filter, and when it's really shown. None where there isn't one.
+pub fn small(what: &str, filter: &str, at: &[f64], quit: fn() -> bool) -> Option<Vec<Option<(f64, Vec<u8>)>>> {
+    const N: u32 = 48;
+    let m = crate::thumbs::start_engine(ENGINE.get()?)?;
+    m.set_prop("demuxer", "lavf");
+    m.set_prop("demuxer-lavf-o", &format!("protocol_whitelist=file,format_whitelist=%{}%{VIDEOS}", VIDEOS.len()));
+    m.set_prop("vd-lavc-skiploopfilter", "default");
+    m.set_prop("video-rotate", "no");
+    m.set_prop("vf", &if filter.is_empty() { BASE.to_string() } else { format!("{BASE},{filter},{BASE}") });
+    m.command(&["loadfile", what, "replace"]).ok()?;
+    let loaded = wait(&m, quit, |ev| match ev {
+        Ev::FileLoaded => Some(true),
+        Ev::EndFile(_) | Ev::Shutdown => Some(false),
+        _ => None,
+    });
+    let e = Eye { m, quit, dur: 0.0 };
+    if !loaded || !e.ready() {
+        return None;
+    }
+    let one = |t: &f64| {
+        e.m.command(&["seek", &format!("{t:.6}"), "absolute+exact"]).ok()?;
+        if !e.ready() {
+            return None;
+        }
+        Some((e.number("time-pos").unwrap_or(*t), e.shot()?.resize_exact(N, N, FilterType::Triangle).to_rgb8().into_raw()))
+    };
+    Some(at.iter().map(one).collect())
 }
 
 /// For comparing videos. When one doesn't say how its colors are meant, the engine goes by its size,
@@ -78,11 +235,11 @@ fn look(path: &Path, also: &str) -> Option<Eye> {
     if !genuine(path) {
         return None;
     }
-    look_at(&path.to_string_lossy(), also, SIDE)
+    look_at(&path.to_string_lossy(), also, SIDE, stopping)
 }
 
 /// `side`: how long the short side of its frames is at most.
-fn look_at(what: &str, also: &str, side: u32) -> Option<Eye> {
+fn look_at(what: &str, also: &str, side: u32, quit: fn() -> bool) -> Option<Eye> {
     let m = crate::thumbs::start_engine(ENGINE.get()?)?;
     // Only files that hold the video themselves, the same as with ffmpeg.
     m.set_prop("demuxer", "lavf");
@@ -91,14 +248,16 @@ fn look_at(what: &str, also: &str, side: u32) -> Option<Eye> {
     // Before the file: changing it later would look like a frame has arrived.
     if side == SIDE {
         m.set_prop("vf", &format!("lavfi=[scale='if(gt(iw,ih),-2,min({SIDE},iw))':'if(gt(iw,ih),min({SIDE},ih),-2)']{also}"));
+    } else if !also.is_empty() {
+        m.set_prop("vf", also);
     }
     m.command(&["loadfile", what, "replace"]).ok()?;
-    let loaded = wait(&m, |ev| match ev {
+    let loaded = wait(&m, quit, |ev| match ev {
         Ev::FileLoaded => Some(true),
-        Ev::EndFile | Ev::Shutdown => Some(false),
+        Ev::EndFile(_) | Ev::Shutdown => Some(false),
         _ => None,
     });
-    let eye = Eye { m, dur: 0.0 };
+    let eye = Eye { m, quit, dur: 0.0 };
     // Without a picture there's no first frame to wait for.
     if !loaded || eye.number("current-tracks/video/id").is_none() || !eye.ready() {
         return None;
@@ -106,9 +265,9 @@ fn look_at(what: &str, also: &str, side: u32) -> Option<Eye> {
     Some(Eye { dur: eye.number("duration").unwrap_or(0.0), ..eye })
 }
 
-fn wait(m: &Mpv, mut want: impl FnMut(&Ev) -> Option<bool>) -> bool {
+fn wait(m: &Mpv, quit: fn() -> bool, mut want: impl FnMut(&Ev) -> Option<bool>) -> bool {
     let start = Instant::now();
-    while start.elapsed() < LONGEST && !stopping() {
+    while start.elapsed() < LONGEST && !quit() {
         if let Some(ok) = want(&m.wait(0.1)) {
             return ok;
         }
@@ -125,9 +284,9 @@ impl Eye {
     }
     /// A frame is there to be looked at.
     fn ready(&self) -> bool {
-        wait(&self.m, |ev| match ev {
+        wait(&self.m, self.quit, |ev| match ev {
             Ev::PlaybackRestart => Some(true),
-            Ev::EndFile | Ev::Shutdown => Some(false),
+            Ev::EndFile(_) | Ev::Shutdown => Some(false),
             _ => None,
         })
     }

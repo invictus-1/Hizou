@@ -16,7 +16,7 @@ use crate::cut::{self, Lent, Piece, Scratch, Video};
 use crate::db::{self, Lib, VIDEO};
 use crate::edit::{self, Pic};
 use crate::secure::{self, Go, Sum};
-use crate::{library, media, vault};
+use crate::{library, make, media, vault};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -55,6 +55,9 @@ pub struct Wish {
     /// In the old one's place, which is kept for 30 days.
     #[serde(default)]
     pub replace: bool,
+    /// The video is made again, with this (make.rs). Otherwise its pieces are copied as they are.
+    #[serde(default)]
+    pub make: Option<make::Change>,
 }
 
 /// May this one be read, and something put beside it or in its place?
@@ -94,6 +97,17 @@ fn kind(name: &str, v: &Video) -> (i32, String) {
     (if v.info.kind == cut::MKV && ext == "webm" { cut::WEBM } else { v.info.kind }, ext)
 }
 
+/// The same for a video that's made again, which is always H.264 or HEVC with AAC.
+fn kind_made(name: &str) -> (i32, String) {
+    let ext = edit::ext_of(name);
+    match ext.as_str() {
+        "mov" => (cut::MOV, ext),
+        "mkv" => (cut::MKV, ext),
+        "m4v" | "3gp" => (cut::MP4, ext),
+        _ => (cut::MP4, "mp4".into()),
+    }
+}
+
 /// A name nothing has in this folder, as like this one as possible.
 fn free_name(db: &Connection, p: &Pic, name: &str) -> Res<String> {
     let known: bool = db.query_row("select exists(select 1 from files where folder_id=?1 and name=?2)", params![p.folder, name], |r| r.get(0)).map_err(err)?;
@@ -125,11 +139,11 @@ fn marks(db: &Connection, item: i64) -> Res<Vec<Mark>> {
 }
 
 /// Where the markers are in the new video. Those in what was cut away are gone.
-fn moved(old: &[Mark], part: &Part, before: f64) -> Vec<Mark> {
+fn moved(old: &[Mark], part: &Part, before: f64, speed: f64) -> Vec<Mark> {
     let (from, to) = (part.from as f64 / 1e6, part.to.map_or(f64::INFINITY, |t| t as f64 / 1e6));
     old.iter()
         .filter(|m| m.at >= from - 0.0005 && m.at < to)
-        .map(|m| Mark { at: (m.at - from).max(0.0) + before, until: m.until.filter(|u| *u > m.at).map(|u| u.min(to) - from + before), ..m.clone() })
+        .map(|m| Mark { at: (m.at - from).max(0.0) / speed + before, until: m.until.filter(|u| *u > m.at).map(|u| (u.min(to) - from) / speed + before), ..m.clone() })
         .collect()
 }
 
@@ -230,6 +244,12 @@ pub fn save(lib: &Lib, wish: &Wish, go: &Go) -> Res<i64> {
     let before = secure::stamp(&home.dir.join(&home.name));
     let (mut videos, mut sealed, mut sizes) = (Vec::new(), false, Vec::new());
     for i in &ids {
+        if wish.make.is_some() {
+            let (path, s) = library::reach(lib, *i)?;
+            sealed |= s.is_some();
+            sizes.push(if s.is_some() { secure::open(lib, *i)?.meta.size } else { path.metadata().map_err(|e| format!("Couldn't read {}: {e}", path.display()))?.len() });
+            continue;
+        }
         let (v, s, n) = opened(lib, *i)?;
         videos.push(v);
         sealed |= s;
@@ -257,19 +277,26 @@ pub fn save(lib: &Lib, wish: &Wish, go: &Go) -> Res<i64> {
             return Err("This video is marked as read-only, so it can't be replaced. Save it as a new video instead.".into());
         }
     }
-    let (kind, ext) = kind(&home.name, &videos[0]);
+    let plan = wish.make.map(|c| make::plan(lib, &wish.parts, wish.turn, wish.mute, c)).transpose()?;
+    let parts: Vec<Part> = match &plan {
+        Some(p) => p.kept.iter().map(|i| wish.parts[*i].clone()).collect(),
+        None => wish.parts.clone(),
+    };
+    let (kind, ext) = if plan.is_some() { kind_made(&home.name) } else { kind(&home.name, &videos[0]) };
     let which = |id: i64| ids.iter().position(|i| *i == id).unwrap_or(0);
-    let pieces: Vec<Piece> = wish.parts.iter().map(|p| Piece { video: which(p.file), from: p.from, to: p.to.unwrap_or(cut::END) }).collect();
+    let mut pieces: Vec<Piece> = parts.iter().map(|p| Piece { video: which(p.file), from: p.from, to: p.to.unwrap_or(cut::END) }).collect();
 
     // How long it'll be, and about how big.
-    let durs: Vec<i64> = videos.iter().map(|v| v.info.dur).collect();
-    let long = |p: &Piece| (p.to.min(durs[p.video].max(p.from.saturating_add(1))).saturating_sub(p.from)).max(1);
-    let total: i64 = pieces.iter().map(long).sum();
-    let size = pieces.iter().map(|p| sizes[p.video] as f64 * (long(p) as f64 / durs[p.video].max(1) as f64).min(1.0)).sum::<f64>() as u64;
+    let long = |p: &Piece, videos: &[Video]| (p.to.min(videos[p.video].info.dur.max(p.from.saturating_add(1))).saturating_sub(p.from)).max(1);
+    let size = match &plan {
+        Some(p) => p.bytes,
+        None => pieces.iter().map(|p| sizes[p.video] as f64 * (long(p, &videos) as f64 / videos[p.video].info.dur.max(1) as f64).min(1.0)).sum::<f64>() as u64,
+    };
     let size = size + size / 50;
     let vault = if inside { Some(secure::vault_dir(lib)?) } else { None };
     let dir = vault.as_ref().map_or(home.dir.clone(), |v| v.1.clone());
-    if secure::free(&dir).is_some_and(|n| n < size * if inside { 2 } else { 1 } + SPARE) {
+    let times = 1 + inside as u64 + plan.is_some() as u64;
+    if secure::free(&dir).is_some_and(|n| n < size * times + SPARE) {
         return Err("There isn't enough room on that drive for the new video.".into());
     }
     if wish.replace && !inside {
@@ -281,19 +308,34 @@ pub fn save(lib: &Lib, wish: &Wish, go: &Go) -> Res<i64> {
         (go.say)(what, [0, 1, from + (share as f64 * (part.max(0) as f64 / of.max(1) as f64).min(1.0)) as u64, 1000]);
         !(go.stop)()
     };
-    let last = if inside { 400 } else if wish.replace { 300 } else { 0 };
-    let (first, second) = ((1000 - last) * 6 / 10, (1000 - last) * 4 / 10);
+    let lead = if plan.is_some() { 800 } else { 0 };
+    let last = (1000 - lead) * if inside { 4 } else if wish.replace { 3 } else { 0 } / 10;
+    let (first, second) = ((1000 - lead - last) * 6 / 10, (1000 - lead - last) * 4 / 10);
     let _writing = Writing::to(lib, &dir)?;
     let tmp = vault::unfinished(&dir.join(&home.name))?;
-    let how = cut::Wish { kind, turn: wish.turn.rem_euclid(4), mute: wish.mute };
+    let mut how = cut::Wish { kind, turn: wish.turn.rem_euclid(4), mute: wish.mute };
+    if let Some(plan) = plan {
+        // From here on it's as if what was made just now had been cut: every part whole, one after another.
+        let all = (plan.total * 1e6) as i64;
+        let made = plan.make(&dir, &mut |t| step("Making the video", 0, lead, (t * 1e6) as i64, all))?;
+        videos = made.into_iter().map(|s| { let n = s.len(); Video::open(Box::new(s), n) }).collect::<Res<_>>()?;
+        for (i, (v, p)) in videos.iter_mut().zip(&mut pieces).enumerate() {
+            v.for_apple();
+            let from = v.points(0, 0)?.iter().find(|p| p.start && (i == 0 || p.more)).ok_or("The new video didn't come out right, so nothing was saved.")?.at;
+            *p = Piece { video: i, from, to: cut::END };
+        }
+        how = cut::Wish { kind, turn: 0, mute: false };
+    }
+    let lens: Vec<i64> = pieces.iter().map(|p| long(p, &videos)).collect();
+    let total: i64 = lens.iter().sum();
     let (made, sum) = if inside {
         let mut s = Lent::new(Scratch::new(&tmp)?);
-        let sum = cut::cut(&mut videos, &pieces, &how, &mut s, |t| step("Cutting", 0, first, t, total))?;
+        let sum = cut::cut(&mut videos, &pieces, &how, &mut s, |t| step("Cutting", lead, first, t, total))?;
         (Made::Secret(s), sum)
     } else {
         let mut f = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&tmp).map_err(|e| format!("Couldn't write to {}: {e}", dir.display()))?;
         let made = Made::Plain(tmp);
-        let sum = cut::cut(&mut videos, &pieces, &how, &mut f, |t| step("Cutting", 0, first, t, total));
+        let sum = cut::cut(&mut videos, &pieces, &how, &mut f, |t| step("Cutting", lead, first, t, total));
         let sum = sum.and_then(|s| f.sync_all().map(|_| s).map_err(err));
         drop(f); // before `made` takes it away, if it didn't work out
         (made, sum?)
@@ -304,16 +346,17 @@ pub fn save(lib: &Lib, wish: &Wish, go: &Go) -> Res<i64> {
         Made::Plain(p) => Video::file(p)?,
         Made::Secret(s) => Video::open(Box::new(s.clone()), s.len())?,
     };
-    cut::proven(&mut back, &sum, |t| step("Checking", first, second, t, total))?;
+    cut::proven(&mut back, &sum, |t| step("Checking", lead + first, second, t, total))?;
     let info = back.info;
     drop(back);
 
     // Markers go where their moment is now.
     let (mut new_marks, mut at) = (Vec::new(), 0.0);
-    for (part, piece) in wish.parts.iter().zip(&pieces) {
-        let all = marks(&lib.db(), pics[piece.video].item)?;
-        new_marks.extend(moved(&all, part, at));
-        at += long(piece) as f64 / 1e6;
+    let speed = wish.make.map_or(1.0, |c| c.speed);
+    for (part, long) in parts.iter().zip(&lens) {
+        let all = marks(&lib.db(), pics[which(part.file)].item)?;
+        new_marks.extend(moved(&all, part, at, speed));
+        at += *long as f64 / 1e6;
     }
     let save = Save { lib, home, made, info, marks: new_marks, before, ext, joined: ids.len() > 1, placed: false };
     let tell = |part: u64, of: u64| step(if inside { "Encrypting" } else { "Keeping the old one" }, 1000 - last, last, part as i64, of as i64);
@@ -326,6 +369,24 @@ pub fn save(lib: &Lib, wish: &Wish, go: &Go) -> Res<i64> {
         }
         (true, Some(v)) => save.over_in_vault(v, &tell),
     }
+}
+
+/// Can it be made again like this, here? Tries it with the first moment, so the page hears before it's left.
+fn ready(lib: &Lib, wish: &Wish) -> Res<()> {
+    let Some(change) = wish.make else { return Ok(()) };
+    if secure::running() {
+        return Err(secure::BUSY.into());
+    }
+    make::CANCEL.store(false, Ordering::SeqCst);
+    for p in &wish.parts {
+        video(lib, p.file)?;
+    }
+    let p = video(lib, wish.parts.first().ok_or("There's nothing left to save.")?.file)?;
+    let inside = p.guard == secure::ONLY || library::reach(lib, p.id)?.1.is_some();
+    let dir = if inside { secure::vault_dir(lib)?.1 } else { p.dir };
+    let plan = make::plan(lib, &wish.parts, wish.turn, wish.mute, change)?;
+    let _writing = Writing::to(lib, &dir)?;
+    plan.encoder(&dir).map(|_| ())
 }
 
 /// Where the old one is kept needs room, unless it can stay on its drive.
@@ -870,15 +931,50 @@ pub struct Look {
     points: Vec<cut::Point>,
     /// The new video will be encrypted, and only Hizou has it.
     secret: bool,
+    /// Only by making it again (make.rs).
+    again: bool,
 }
 
 /// What the page needs to begin: whether Hizou can cut this one at all, and how it is.
 #[tauri::command(async)]
 pub fn cut_look(lib: State<Lib>, id: i64) -> Res<Look> {
     let p = video(&lib, id)?;
-    let (mut v, sealed, _) = opened(&lib, id)?;
-    let i = v.info;
-    Ok(Look { dur: i.dur, turns: i.kind != cut::TS, w: i.w, h: i.h, turn: i.turn, sounds: i.sounds, subs: i.subs, points: v.points(0, 0)?, secret: sealed || p.guard == secure::ONLY })
+    make::CANCEL.store(false, Ordering::SeqCst);
+    let whole = opened(&lib, id).and_then(|(mut v, sealed, _)| {
+        let i = v.info;
+        let points = v.points(0, 0)?;
+        if i.dur <= 0 || !points.iter().any(|p| p.start) {
+            return Err(cut::KIND.into());
+        }
+        Ok(Look { dur: i.dur, turns: i.kind != cut::TS, w: i.wide, h: i.h, turn: i.turn, sounds: i.sounds, subs: i.subs, points, secret: sealed || p.guard == secure::ONLY, again: false })
+    });
+    let Err(why) = whole else { return whole };
+    let f = make::look(&lib, id).map_err(|_| why)?;
+    Ok(Look {
+        dur: (f.dur * 1e6) as i64,
+        turns: true,
+        w: f.w as i32,
+        h: f.h as i32,
+        turn: f.turn,
+        sounds: f.sounds.len() as i32,
+        subs: f.subs as i32,
+        points: vec![cut::Point { at: 0, start: true, more: false, end: false }],
+        secret: p.guard == secure::ONLY || library::reach(&lib, id)?.1.is_some(),
+        again: true,
+    })
+}
+
+/// The picture at a moment, to choose a part of it. No bigger than a screen.
+#[tauri::command(async)]
+pub fn cut_still(lib: State<Lib>, id: i64, at: f64) -> Res<tauri::ipc::Response> {
+    video(&lib, id)?;
+    let (path, sealed) = library::reach(&lib, id)?;
+    let img = crate::eye::still(id, sealed.is_none().then_some(path.as_path()), at).ok_or("Hizou couldn't get a picture from this video.")?;
+    let img = image::DynamicImage::ImageRgb8(img);
+    let img = if img.width().max(img.height()) > 1600 { img.resize(1600, 1600, image::imageops::FilterType::Triangle) } else { img };
+    let mut jpg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 88).encode_image(&img.to_rgb8()).map_err(err)?;
+    Ok(tauri::ipc::Response::new(jpg))
 }
 
 /// Where it can be cut between two moments (two minutes at most), with at least one place before and after.
@@ -929,6 +1025,14 @@ pub fn cut_place(app: AppHandle, at: [f64; 4]) {
     }
 }
 
+/// Shows only this part of the turned picture.
+#[tauri::command(async)]
+pub fn cut_crop(app: AppHandle, crop: Option<[f64; 4]>, turn: i32) {
+    if let Some(p) = crate::player::get(&app) {
+        p.cut_crop(crop, turn);
+    }
+}
+
 #[tauri::command(async)]
 pub fn cut_do(app: AppHandle, what: String, value: f64) -> Res<()> {
     crate::player::get(&app).map_or(Ok(()), |p| p.cut_do(&app, &what, value))
@@ -946,9 +1050,19 @@ pub fn cut_frame(lib: State<Lib>, id: i64, at: f64) -> Res<String> {
     Ok(name)
 }
 
+/// While `cut_save` still tries whether it can be done: the page doesn't want to wait.
+#[tauri::command]
+pub fn cut_cancel() {
+    make::CANCEL.store(true, Ordering::SeqCst);
+}
+
 /// Makes it in the background. The page hears "vault" and "vault-done", as with every long job.
 #[tauri::command(async)]
-pub fn cut_save(app: AppHandle, wish: Wish) -> Res<()> {
+pub fn cut_save(app: AppHandle, lib: State<Lib>, wish: Wish) -> Res<()> {
+    ready(&lib, &wish)?;
+    if make::CANCEL.swap(false, Ordering::SeqCst) {
+        return Err(vault::STOPPED.into());
+    }
     secure::start(&app, if wish.replace { "cut-over" } else { "cut" }, move |lib, go| match save(lib, &wish, go) {
         Ok(id) => Ok(Sum { done: 1, made: Some(id), ..Default::default() }),
         Err(e) if e == vault::STOPPED => Ok(Sum { stopped: true, ..Default::default() }),
@@ -1034,7 +1148,7 @@ mod tests {
     }
     /// From 3 s to 7 s.
     fn middle(file: i64, replace: bool) -> Wish {
-        Wish { parts: vec![Part { file, from: 3_000_000, to: Some(7_000_000) }], turn: 0, mute: false, replace }
+        Wish { parts: vec![Part { file, from: 3_000_000, to: Some(7_000_000) }], turn: 0, mute: false, replace, make: None }
     }
     fn markers(s: &Set, item: i64) -> Vec<(String, f64, Option<f64>)> {
         marks(&s.lib.db(), item).unwrap().into_iter().map(|m| (m.title, m.at, m.until)).collect()
@@ -1092,7 +1206,7 @@ mod tests {
         assert_eq!(scan(&s.lib), crate::scan::Summary::default());
         assert!(bin(&s).is_empty() && s.lib.meta(CUTTING).is_none());
         // A second one gets another name, also when it's made from the first. Turned, it's as wide as it was high.
-        let again = save(&s.lib, &Wish { parts: vec![Part { file: new, from: 0, to: None }], turn: 1, mute: true, replace: false }, &QUIET).unwrap();
+        let again = save(&s.lib, &Wish { parts: vec![Part { file: new, from: 0, to: None }], turn: 1, mute: true, replace: false, make: None }, &QUIET).unwrap();
         assert_eq!(again, id(&s, "day clip (2).mp4"));
         assert_eq!(n(&s.lib, &format!("select w*1000+h from files where id={again}")), 180_320);
         assert_eq!(opened(&s.lib, again).unwrap().0.info.sounds, 0);
@@ -1167,11 +1281,11 @@ mod tests {
         }
         // Places where it can't be cut, nothing at all, and things that aren't videos of the library.
         for parts in [vec![], vec![Part { file: day, from: 3_100_000, to: None }], vec![Part { file: day, from: 5_000_000, to: Some(4_000_000) }], vec![Part { file: 99, from: 0, to: None }], vec![Part { file: day, from: i64::MIN, to: Some(i64::MAX) }]] {
-            assert!(save(&s.lib, &Wish { parts, turn: 0, mute: false, replace: true }, &QUIET).is_err());
+            assert!(save(&s.lib, &Wish { parts, turn: 0, mute: false, replace: true, make: None }, &QUIET).is_err());
             as_before("nonsense");
         }
         let both = vec![Part { file: day, from: 0, to: None }, Part { file: id(&s, "night.mp4"), from: 0, to: None }];
-        assert!(save(&s.lib, &Wish { parts: both, turn: 0, mute: false, replace: true }, &QUIET).is_err());
+        assert!(save(&s.lib, &Wish { parts: both, turn: 0, mute: false, replace: true, make: None }, &QUIET).is_err());
         as_before("both");
         // Another program changed it while the new one was being made.
         let other = [&before[..], b"and more"].concat();
@@ -1192,7 +1306,17 @@ mod tests {
 
     #[test]
     fn what_only_hizou_has_stays_that_way() {
-        let s = set("only");
+        only_hizou_has(false);
+    }
+    #[test]
+    fn also_when_its_made_again() {
+        let _ = crate::eye::ENGINE.set(Path::new(env!("CARGO_MANIFEST_DIR")).join("../vendor/mpv/libmpv-2.dll"));
+        only_hizou_has(true);
+    }
+    fn only_hizou_has(again: bool) {
+        let middle = |file, replace| Wish { make: again.then(make::Change::default), ..middle(file, replace) };
+        let steps: Vec<&str> = ["Making the video", "Cutting", "Checking", "Encrypting"].into_iter().skip(!again as usize).collect();
+        let s = set(if again { "only-again" } else { "only" });
         let before = std::fs::read(s.pics.join("day.mp4")).unwrap();
         on(&s, ONLY);
         assert!(names(&s.pics).is_empty());
@@ -1208,7 +1332,7 @@ mod tests {
         };
         let go = Go { say: &look, stop: &|| false };
         let clip = save(&s.lib, &middle(day, false), &go).unwrap();
-        assert_eq!(*seen.lock().unwrap(), ["Cutting", "Checking", "Encrypting"]);
+        assert_eq!(*seen.lock().unwrap(), steps);
         assert_eq!(n(&s.lib, &format!("select count(*) from files where id={clip} and name='day clip.mp4' and original=0 and blob is not null and missing=0")), 1);
         assert_eq!(markers(&s, item(&s, clip)), kept());
         assert_eq!(n(&s.lib, &format!("select count(*) from item_tags where item_id={}", item(&s, clip))), 1);
@@ -1228,7 +1352,7 @@ mod tests {
         let count = |s: &Set| { let mut v = Vec::new(); vault::find_sealed(&s.base.join("vault"), &mut v); v.len() };
         let had = (count(&s), names(&s.base.join("vault")));
         let whole = id(&s, "day (2).mp4");
-        for word in ["Cutting", "Checking", "Encrypting"] {
+        for word in steps {
             for replace in [false, true] {
                 let now = std::sync::atomic::AtomicBool::new(false);
                 let go = Go { say: &|w, _| if w == word { now.store(true, Ordering::SeqCst) }, stop: &|| now.load(Ordering::SeqCst) };
@@ -1342,13 +1466,13 @@ mod tests {
         let there = item(&s, night);
         s.lib.db().execute("insert into markers(item_id,title,at) values(?1,'moon',2)", [there]).unwrap();
         let parts = fits(&s.lib, &[day, night], false).unwrap();
-        let new = save(&s.lib, &Wish { parts: parts.clone(), turn: 0, mute: false, replace: false }, &QUIET).unwrap();
+        let new = save(&s.lib, &Wish { parts: parts.clone(), turn: 0, mute: false, replace: false, make: None }, &QUIET).unwrap();
         assert_eq!(new, id(&s, "day joined.mp4"));
         assert!((dur(&s.lib, new) - 20.0).abs() < 0.3, "{}", dur(&s.lib, new));
         let m = markers(&s, item(&s, new));
         assert!(m.len() == 5 && m[4].0 == "moon" && (m[4].1 - 12.0).abs() < 0.1, "{m:?}");
         // The middle cut out: what's after it moves forward, and a marker that reaches into it ends there.
-        let cut = Wish { parts: vec![Part { file: day, from: 0, to: Some(5_000_000) }, Part { file: day, from: 8_000_000, to: None }], turn: 0, mute: false, replace: true };
+        let cut = Wish { parts: vec![Part { file: day, from: 0, to: Some(5_000_000) }, Part { file: day, from: 8_000_000, to: None }], turn: 0, mute: false, replace: true, make: None };
         save(&s.lib, &cut, &QUIET).unwrap();
         assert_eq!(markers(&s, item(&s, day)), [("early".into(), 1.0, Some(2.0)), ("kept".into(), 4.0, Some(5.0)), ("late".into(), 6.0, None)]);
         assert!((dur(&s.lib, day) - 7.0).abs() < 0.2);
@@ -1363,8 +1487,8 @@ mod tests {
         assert!(save(&s.lib, &middle(x, false), &QUIET).unwrap_err().contains("Unlock"));
         s.lib.unlocked.store(true, Ordering::Relaxed);
         let whole = |file| Part { file, from: 0, to: None };
-        assert!(save(&s.lib, &Wish { parts: vec![whole(night), whole(x)], turn: 0, mute: false, replace: false }, &QUIET).unwrap_err().contains("Start with that one"));
-        save(&s.lib, &Wish { parts: vec![whole(x), whole(night)], turn: 0, mute: false, replace: false }, &QUIET).unwrap();
+        assert!(save(&s.lib, &Wish { parts: vec![whole(night), whole(x)], turn: 0, mute: false, replace: false, make: None }, &QUIET).unwrap_err().contains("Start with that one"));
+        save(&s.lib, &Wish { parts: vec![whole(x), whole(night)], turn: 0, mute: false, replace: false, make: None }, &QUIET).unwrap();
         assert_eq!(names(&secret), ["x joined.mp4", "x.mp4"]);
         let _ = std::fs::remove_dir_all(s.base);
     }
@@ -1414,6 +1538,35 @@ mod tests {
         assert!(names(&s.pics).is_empty());
         assert_eq!(secure::open(&s.lib, two).unwrap().all().unwrap(), jpg);
         assert_eq!(two, id(&s, "day at 1.06.40.jpg"));
+        let _ = std::fs::remove_dir_all(s.base);
+    }
+
+    /// In the vault's own folders, which are on no disk.
+    #[test]
+    fn cutting_in_the_vaults_own_folders() {
+        let s = set("own-folders");
+        let before = std::fs::read(s.pics.join("day.mp4")).unwrap();
+        on(&s, 0);
+        let (day, night) = (id(&s, "day.mp4"), id(&s, "night.mp4"));
+        let trips = crate::safe::make(&s.lib, None, "Trips").unwrap();
+        assert_eq!(crate::safe::put_in(&s.lib, &[day], Some(trips), &crate::safe::Originals::Delete, &QUIET).unwrap().done, 1);
+        assert_eq!(markers(&s, item(&s, day)).len(), 4);
+        let clip = save(&s.lib, &middle(day, false), &QUIET).unwrap();
+        assert_eq!(save(&s.lib, &middle(day, true), &QUIET).unwrap(), day);
+        let both = Wish { parts: vec![Part { file: day, from: 0, to: None }, Part { file: night, from: 0, to: None }], turn: 0, mute: false, replace: false, make: None };
+        let long = save(&s.lib, &both, &QUIET).unwrap();
+        let shot = save_frame(&s.lib, day, 1.0, b"\xff\xd8\xff\xe0 not much of a picture").unwrap();
+        for f in [day, clip, long, shot] {
+            assert_eq!(n(&s.lib, &format!("select count(*) from files where id={f} and folder_id={trips} and original=0 and blob is not null and missing=0")), 1);
+        }
+        assert_eq!(names(&s.pics), ["night.mp4"]);
+        assert_eq!(readable(&s.base, &before), [s.pics.join("night.mp4")], "only the other one, which shows the same");
+        let b = bin(&s);
+        assert_eq!((b.len(), restore(&s, &b[0].key).done), (1, 1));
+        assert_eq!(secure::open(&s.lib, id(&s, "day (2).mp4")).unwrap().all().unwrap(), before);
+        assert_eq!(n(&s.lib, &format!("select count(*) from files where folder_id={trips}")), 5);
+        assert_eq!(scan(&s.lib).missing, 0);
+        assert_eq!(secure::check_all(&s.lib, &QUIET).unwrap().failed, 0);
         let _ = std::fs::remove_dir_all(s.base);
     }
 

@@ -27,6 +27,10 @@ export type Folder = {
   /** Totals for everything inside, subfolders included. */
   videos: number; images: number; size: number; modified: number; created: number; added: number; played: number; plays: number; o: number; dur: number;
   cover: Row | null;
+  /** One of the vault's own folders (Store.tsx). 1: they can be changed. 2: they came from the PC, and the phone only reads them. */
+  safe: 0 | 1 | 2;
+  /** Only shows with the PIN. 2: because the folder it's in does. */
+  hidden: 0 | 1 | 2;
 };
 export type Root = { id: number; path: string; private: boolean; videos: boolean; images: boolean };
 export type Named = { id: number; name: string };
@@ -81,12 +85,20 @@ export function retag(lib: Library, items: number[], tag: number, on: boolean): 
 const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 export const label = (r: Row) => r.title || r.name.replace(/\.[^.]+$/, '');
 
+/** `<Vault>` is on no disk. Where a path is shown, it reads like a folder's name. */
+export const inVault = (path: string) => /^\/?<Vault>(?=[\\/]|$)/.test(path);
+export const shownPath = (path: string) => path.replace(/^\/?<Vault>(?=[\\/]|$)/, 'Vault');
+/** The folder that all the others are in. There's none before the first file goes in. */
+export const vaultTop = (lib: Library) => [...lib.folders.values()].find((f) => f.safe === 1 && f.parent == null);
+
 export async function loadLibrary(): Promise<Library> {
   const v = await invoke<any>('library');
   sealed = v.sealed || !!v.served; served = !!v.served;
   const folders = new Map<number, Folder>();
+  const shut = new Map<number, string>(v.roots.filter((r: Root) => r.private).map((r: Root) => [r.id, r.path]));
   for (const [id, root, parent, name, path] of v.folders) {
-    folders.set(id, { id, root, parent, name, path, kids: [], videos: 0, images: 0, size: 0, modified: 0, created: 0, added: 0, played: 0, plays: 0, o: 0, dur: 0, cover: null });
+    const safe = !inVault(path) ? 0 : served && !path.startsWith('/') ? 2 : 1, hidden = !shut.has(root) ? 0 : shut.get(root) === path ? 1 : 2;
+    folders.set(id, { id, root, parent, name: safe === 2 && parent == null ? 'Vault on the PC' : name, path: shownPath(path), safe, hidden, kids: [], videos: 0, images: 0, size: 0, modified: 0, created: 0, added: 0, played: 0, plays: 0, o: 0, dur: 0, cover: null });
   }
   const inCollection = new Map<number, number[]>();
   for (const [c, item] of v.collectionItems) (inCollection.get(c) ?? inCollection.set(c, []).get(c)!).push(item);
@@ -109,7 +121,7 @@ function withTotals(lib: Library): Library {
     }
   }
   for (const f of lib.folders.values()) {
-    if (!f.videos && !f.images) continue; // empty folders would only be in the way
+    if (!f.videos && !f.images && f.safe !== 1) continue; // empty folders would only be in the way
     const up = f.parent == null ? undefined : lib.folders.get(f.parent);
     (up ? up.kids : lib.top).push(f);
   }

@@ -2,16 +2,20 @@
 // and save a moment as a picture. The video is played by Hizou's own engine (player.rs) in the place this
 // page gives it. Nothing is made again, so the pictures stay exactly as good as they were, but a video can
 // only be cut where it has a whole picture: the handles jump to the nearest of those places (cut.rs).
+// The exact picture, cropping, speed, volume and a smaller size (Tools.tsx) need it made again (make.rs).
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { label, type Row } from '../model';
 import { sheetOf, shotsOf, type Shot } from '../Panels';
-import { useBack } from '../phone/back';
+import { useBack, useEdges } from '../phone/back';
 import { Button, cx, Dialog, Icon, IconButton } from '../ui';
+import type { Rect } from '../edit/edit';
 import { exact, partsOf, settle, type Look, type Point } from './cut';
+import { Chips, Colours, CropPart, lostColours, SIZES, SPEEDS, stopped, times, turnRect, type Change, type Lost } from './Tools';
 
-type Time = { pos: number | null; paused: boolean; end: boolean; busy: boolean };
+type Time = { pos: number | null; paused: boolean; end: boolean; busy: boolean; fps?: number | null };
+type Tool = 'speed' | 'loud' | 'size';
 type Hand = 'a' | 'b';
 
 const tell = (what: string, value = 0) => invoke('cut_do', { what, value }).catch(() => {});
@@ -23,11 +27,16 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
   /** The part between the handles is cut out instead of kept. */
   const [out, setOut] = useState(false);
   const [turn, setTurn] = useState(0), [mute, setMute] = useState(false);
+  // What the video has to be made again for. `fine`: the handles stay exactly where they're put.
+  const [fine, setFine] = useState(false), [crop, setCrop] = useState<Rect | null>(null), [speed, setSpeed] = useState(1), [loud, setLoud] = useState(1), [short, setShort] = useState<number | null>(null);
+  const [tool, setTool] = useState<Tool | null>(null), [cropping, setCropping] = useState(false);
+  /** Saving it would change its colours, so that's asked first. In the place of the old one? */
+  const [colours, setColours] = useState<{ replace: boolean; what: Lost } | null>(null);
   const [time, setTime] = useState<Time>({ pos: 0, paused: true, end: false, busy: true });
   const [shots, setShots] = useState<Shot[]>([]);
   const [saving, setSaving] = useState(false), [leaving, setLeaving] = useState(false), [taking, setTaking] = useState(false);
   const first = look?.points.find((p) => p.start)?.at ?? 0, dur = look?.dur ?? 0;
-  const trimmed = a > first || b < dur, dirty = !!look && (out ? a > first || b < dur : trimmed || turn !== 0 || mute);
+  const trimmed = a > first || b < dur, changed = !!crop || speed !== 1 || (loud !== 1 && !mute) || short !== null, again = !!look?.again || fine || changed, dirty = !!look && (changed || (out ? a > first || b < dur : trimmed || turn !== 0 || mute));
   const parts = look ? partsOf(row.id, { first, dur, a, b, out }) : [];
   const left = parts.reduce((n, p) => n + (p.to ?? dur) - p.from, 0);
 
@@ -50,7 +59,7 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
   }, [row.id]);
 
   // Where the video goes: the player draws it there, over the page on the PC and behind it on the phone.
-  const stage = useRef<HTMLDivElement>(null), hidden = leaving;
+  const stage = useRef<HTMLDivElement>(null), hidden = leaving || cropping || colours !== null;
   useLayoutEffect(() => {
     if (!look) return;
     const el = stage.current!, see = () => {
@@ -64,7 +73,8 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
     return () => { o.disconnect(); removeEventListener('resize', see); };
   }, [!!look, hidden]);
 
-  const now = useRef({ a, b, out, time, dur, first }); now.current = { a, b, out, time, dur, first };
+  const now = useRef({ a, b, out, time, dur, first, again }); now.current = { a, b, out, time, dur, first, again };
+  const frameLong = 1e6 / (time.fps && time.fps > 1 ? time.fps : 30);
   const held = useRef<Hand | 'head' | null>(null), sent = useRef(0);
   const seek = (us: number, how: 'seek' | 'scrub' = 'seek') => { const s = Math.max(0, Math.min(now.current.dur, us)) / 1e6; tell(how, s); setTime((t) => ({ ...t, pos: s, end: false })); };
 
@@ -72,7 +82,7 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
   useEffect(() => {
     const off = listen<Time>('cut-time', ({ payload: t }) => {
       if (held.current) return;
-      setTime((was) => ({ ...t, pos: t.pos ?? was.pos }));
+      setTime((was) => ({ ...t, pos: t.pos ?? was.pos, fps: t.fps ?? was.fps }));
       if (t.paused || t.pos == null || t.busy) return;
       const { a, b, out, dur } = now.current, at = t.pos * 1e6;
       if (out && at >= a && at < b) { if (b >= dur) { tell('pause', 1); seek(a); } else seek(b); }
@@ -92,10 +102,19 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
   const line = useRef<HTMLDivElement>(null);
   const placeOf = (e: React.PointerEvent) => { const r = line.current!.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * dur; };
   const ask = (from: number, to: number) => invoke<Point[]>('cut_points', { id: row.id, from: Math.max(0, Math.round(from)), to: Math.round(to) });
+  // At the very beginning and end the handles are where Android would go back instead.
+  useEdges(phone && !leaving && (() => { const r = line.current!.getBoundingClientRect(); return [[r.top - 20, r.height + 40]]; }));
   /** Counts what was asked, so a slow answer doesn't move a handle that has gone on since. */
   const turnOf = useRef(0);
   const land = async (hand: Hand, at: number, way: -1 | 0 | 1 = 0) => {
     const mine = ++turnOf.current, n = now.current;
+    if (n.again) {
+      // Any picture will do.
+      const to = Math.round(hand === 'a' ? Math.max(n.first, Math.min(at + way * frameLong, n.b - 100_000)) : Math.min(n.dur, Math.max(at + way * frameLong, n.a + 100_000)));
+      if (hand === 'a') setA(to); else setB(to);
+      tell('pause', 1);
+      return seek((hand === 'a') !== out ? to : to - frameLong);
+    }
     try {
       const to = await settle(ask, { hand, at, way, out, dur: n.dur, first: n.first, a: n.a, b: n.b });
       if (mine !== turnOf.current) return;
@@ -136,14 +155,33 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
     const fresh = on && n.a <= n.first && n.b >= n.dur;
     const want = fresh ? { a: n.dur / 3, b: (n.dur * 2) / 3 } : { a: n.a, b: n.b };
     setOut(on);
+    if (n.again) { setA(want.a); setB(want.b); return; }
     try {
       const rest = { way: 0 as const, out: on, dur: n.dur, first: n.first };
       const na = await settle(ask, { ...rest, hand: 'a', at: want.a, a: n.first, b: n.dur }), nb = await settle(ask, { ...rest, hand: 'b', at: want.b, a: na, b: n.dur });
       if (mine === turnOf.current) { setA(na); setB(nb); }
     } catch (e) { say(e); }
   };
-  const reset = () => { turnOf.current++; setA(first); setB(dur); setOut(false); setMute(false); tell('mute', 0); setTurn(0); tell('turn', 0); seek(first); };
-  const spin = (by: number) => { const t = (turn + by + 4) % 4; setTurn(t); tell('turn', t); };
+  const reset = () => {
+    turnOf.current++; setA(first); setB(dur); setOut(false); setMute(false); tell('mute', 0); setTurn(0); tell('turn', 0);
+    setFine(false); part(null, 0); pace(1); level(1); setShort(null); setTool(null); seek(first);
+  };
+  const spin = (by: number) => { const t = (turn + by + 4) % 4; setTurn(t); tell('turn', t); if (crop) part(turnRect(crop, by > 0), t); };
+  const part = (c: Rect | null, t: number) => { setCrop(c); invoke('cut_crop', { crop: c && [c.x, c.y, c.w, c.h], turn: t }).catch(() => {}); };
+  const pace = (s: number) => { setSpeed(s); tell('speed', s); };
+  const level = (v: number) => { setLoud(v); tell('loud', v); };
+  // Back to copying: the handles go to places where it can be cut again.
+  const wasAgain = useRef(false);
+  useEffect(() => {
+    if (wasAgain.current && !again && look) (async () => {
+      const mine = ++turnOf.current, n = now.current, rest = { way: 0 as const, out: n.out, dur: n.dur, first: n.first };
+      try {
+        const na = await settle(ask, { ...rest, hand: 'a', at: n.a, a: n.first, b: n.dur }), nb = n.b >= n.dur ? n.dur : await settle(ask, { ...rest, hand: 'b', at: n.b, a: na, b: n.dur });
+        if (mine === turnOf.current) { setA(na); setB(nb); }
+      } catch (e) { say(e); }
+    })();
+    wasAgain.current = again;
+  }, [again]);
   const quiet = () => { setMute(!mute); tell('mute', mute ? 0 : 1); };
 
   const frame = async () => {
@@ -152,17 +190,25 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
     try { say(`Saved ${await invoke<string>('cut_frame', { id: row.id, at: time.pos ?? 0 })} beside the video.`); } catch (e) { say(e); }
     setTaking(false);
   };
-  const save = async (replace: boolean) => {
+  const save = async (replace: boolean, plain = false) => {
     if (!dirty || saving || !parts.length) return;
-    setSaving(true);
-    try { await invoke('cut_save', { wish: { parts, turn, mute, replace } }); onSaving(); onClose(); } catch (e) { say(e); setSaving(false); }
+    setSaving(true); tell('pause', 1);
+    const make: Change | null = again ? { crop: crop && [crop.x, crop.y, crop.w, crop.h], speed, volume: loud, short, plain } : null;
+    try { await invoke('cut_save', { wish: { parts, turn, mute, replace, make } }); onSaving(); onClose(); } catch (e) { setSaving(false); const what = lostColours(e); if (what) setColours({ replace, what }); else if (!stopped(e)) say(e); }
   };
-  const leave = () => { if (saving) return; if (dirty) setLeaving(true); else onClose(); };
+  // How big the picture is, turned and cropped.
+  const side = look ? (look.turn + turn) % 2 !== 0 : false, full = look ? (side ? { w: look.h, h: look.w } : { w: look.w, h: look.h }) : { w: 16, h: 9 };
+  const shortNow = Math.round(Math.min(full.w * (crop?.w ?? 1), full.h * (crop?.h ?? 1))), sizes = SIZES.filter((s) => s < shortNow - 8);
+  const lost = look ? [look.subs > 0 && 'subtitles inside it', look.sounds > 1 && 'all sound but the first track'].filter(Boolean).join(' and ') : '';
+  const open = (t: Tool) => setTool(tool === t ? null : t);
+  // While it's only being tried whether it can be made, that can be ended.
+  const leave = () => { if (saving) { if (again) invoke('cut_cancel').catch(() => {}); return; } if (dirty) setLeaving(true); else onClose(); };
   useBack(phone && (() => (leaving ? setLeaving(false) : leave())));
 
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e) => {
-    if (leaving || !look) return;
+    if (cropping && e.key === 'Escape') { setCropping(false); e.preventDefault(); e.stopPropagation(); return; }
+    if (leaving || cropping || colours !== null || !look) return;
     const on = (e.target as HTMLElement), k = e.key.toLowerCase(), hand = on.dataset?.hand as Hand | undefined;
     if (e.key === 'Escape') leave();
     else if (e.ctrlKey && k === 's') save(false);
@@ -187,29 +233,30 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
 
   const pc = (us: number) => (dur ? Math.max(0, Math.min(100, (us / dur) * 100)) : 0);
   const handle = (hand: Hand, at: number, name: string) => (
-    <div className={cx('hz-cut-hand', hand)} data-hand={hand} role="slider" tabIndex={0} aria-label={name} aria-valuemin={0} aria-valuemax={Math.round(dur / 1e6)} aria-valuenow={Math.round(at / 1e6)} aria-valuetext={exact(at)}
+    <div className={cx('hz-cut-hand', hand)} data-hand={hand} role="slider" tabIndex={0} aria-label={name} aria-valuemin={0} aria-valuemax={Math.round(dur / 1e6)} aria-valuenow={Math.round(at / 1e6)} aria-valuetext={exact(at, again)}
       style={{ left: `${pc(at)}%` }} onPointerDown={grab(hand)} onPointerMove={drag} onPointerUp={drop} onPointerCancel={drop}><i /></div>
   );
   const names = out ? ['Cut out from', 'Up to'] : ['Begins at', 'Ends at'];
   const step = (hand: Hand, at: number, name: string) => (
-    <div className="hz-cut-at"><span>{name}</span><IconButton icon="back" label={`${name}: one place earlier`} disabled={!look || saving} onClick={() => land(hand, at, -1)} /><b>{exact(at)}</b><IconButton icon="next" label={`${name}: one place later`} disabled={!look || saving} onClick={() => land(hand, at, 1)} /></div>
+    <div className="hz-cut-at"><span>{name}</span><IconButton icon="back" label={`${name}: one ${again ? 'picture' : 'place'} earlier`} disabled={!look || saving} onClick={() => land(hand, at, -1)} /><b>{exact(at, again)}</b><IconButton icon="next" label={`${name}: one ${again ? 'picture' : 'place'} later`} disabled={!look || saving} onClick={() => land(hand, at, 1)} /></div>
   );
   const playing = !time.paused && !time.end;
   return (
     <div className={cx('hz-cover hz-cutter', phone && 'phone')} role="dialog" aria-label={`Cutting ${label(row)}`}>
       <div className="hz-editor-bar">
-        <IconButton icon="close" label={phone ? 'Close' : 'Close (Esc)'} onClick={leave} />
+        <IconButton icon="close" label={saving && again ? 'Stop' : phone ? 'Close' : 'Close (Esc)'} onClick={leave} />
         <span className="hz-editor-name">{label(row)}</span>
         {!phone && <Button disabled={!dirty || saving} title="The video as it was is kept in the Bin for 30 days" onClick={() => save(true)}>Replace</Button>}
-        {!phone && <Button variant="primary" icon="check" disabled={!dirty || saving} onClick={() => save(false)}>Save as new clip</Button>}
+        {!phone && <Button variant="primary" icon="check" disabled={!dirty || saving} onClick={() => save(false)}>{saving && again ? 'Getting ready…' : 'Save as new clip'}</Button>}
       </div>
-      <div ref={stage} className="hz-cut-stage">{!look && <div className="hz-editor-wait">Opening the video…</div>}</div>
-      <div className="hz-cut-deck">
+      {cropping && <CropPart id={row.id} at={time.pos ?? 0} {...{ turn, crop, phone, say }} size={full} onClose={() => setCropping(false)} onDone={(c) => { part(c, turn); setCropping(false); }} />}
+      <div ref={stage} className="hz-cut-stage" hidden={cropping}>{!look && <div className="hz-editor-wait">Opening the video…</div>}</div>
+      <div className="hz-cut-deck" hidden={cropping}>
         <div className="hz-cut-row">
           <IconButton icon={playing ? 'pause' : 'play'} label={(playing ? 'Pause' : 'Play what stays') + (phone ? '' : ' (Space)')} disabled={!look} onClick={toggle} />
-          <span className="hz-cut-time">{exact(pos)} / {exact(dur)}</span>
+          <span className="hz-cut-time">{exact(pos, again)} / {exact(dur, again)}</span>
           <span className="hz-gap" />
-          <span className="hz-cut-left">New length {exact(left)}</span>
+          <span className="hz-cut-left">New length {exact(left / speed, again)}</span>
           <div className="hz-cut-ways" role="radiogroup" aria-label="What happens to the part between the handles">
             {[false, true].map((w) => <button key={String(w)} type="button" role="radio" aria-checked={out === w} className={cx('hz-ratio', out === w && 'on')} disabled={!look || saving} onClick={() => other(w)}>{w ? 'Cut this part out' : 'Keep this part'}</button>)}
           </div>
@@ -226,12 +273,22 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
         <div className="hz-cut-row hz-cut-tools">
           <button type="button" disabled={!look?.turns || saving} title={look && !look.turns ? "This kind of video can't be turned" : undefined} onClick={() => spin(1)}><Icon name="rotate-right" />Turn{turn ? ` (${turn * 90}°)` : ''}</button>
           <button type="button" aria-pressed={mute} disabled={!look || !look.sounds || saving} title={look && !look.sounds ? 'This video has no sound' : undefined} onClick={quiet}><Icon name={mute ? 'muted' : 'sound'} />{mute ? 'Sound removed' : 'Remove sound'}</button>
+          <button type="button" aria-pressed={again} disabled={!look || look.again || changed || saving} title={look?.again || changed ? 'The video is made again anyway, so it can be cut anywhere' : undefined} onClick={() => setFine(!fine)}><Icon name="cut" />Exact cut</button>
+          <button type="button" aria-pressed={!!crop} disabled={!look || saving} onClick={() => { tell('pause', 1); setCropping(true); }}><Icon name="crop" />{crop ? 'Cropped' : 'Crop'}</button>
+          <button type="button" aria-pressed={speed !== 1} aria-expanded={tool === 'speed'} disabled={!look || saving} onClick={() => open('speed')}><Icon name="resume" />Speed{speed !== 1 && ` ${times(speed)}`}</button>
+          <button type="button" aria-pressed={loud !== 1 && !mute} aria-expanded={tool === 'loud'} disabled={!look || !look.sounds || mute || saving} onClick={() => open('loud')}><Icon name="sound" />Volume{loud !== 1 && ` ${Math.round(loud * 100)}%`}</button>
+          <button type="button" aria-pressed={short !== null} aria-expanded={tool === 'size'} disabled={!look || saving || (!sizes.length && short === null)} title={look && !sizes.length ? "This video is small already" : undefined} onClick={() => open('size')}><Icon name="fill" />{short ? `Smaller: ${short}p` : 'Smaller'}</button>
           <button type="button" disabled={!look || taking || saving} onClick={frame}><Icon name="camera" />{taking ? 'Saving…' : 'Save this frame'}</button>
           <button type="button" disabled={!dirty || saving} onClick={reset}><Icon name="undo" />Start over</button>
         </div>
-        <p className="hz-cut-note">The quality stays exactly as it is. That's why the handles jump to the nearest place where the video can be cut.{first > 50_000 && ` Another app trimmed this video before, so it begins at ${exact(first)}.`} With Replace, the video as it was is kept in the Bin for 30 days.</p>
-        {phone && <div className="hz-cut-save"><Button disabled={!dirty || saving} onClick={() => save(true)}>Replace</Button><Button variant="primary" icon="check" disabled={!dirty || saving} onClick={() => save(false)}>Save as new clip</Button></div>}
+        {tool === 'speed' && <Chips label="Speed" all={SPEEDS} value={speed} name={times} pick={pace} />}
+        {tool === 'loud' && !mute && <label className="hz-cut-loud"><span>Volume</span><input type="range" min={0} max={200} step={5} value={Math.round(loud * 100)} onChange={(e) => level(Number(e.target.value) / 100)} /><b>{Math.round(loud * 100)}%</b></label>}
+        {tool === 'size' && <Chips label="Size" all={[null, ...sizes]} value={short} name={(s) => (s === null ? `As it is (${shortNow}p)` : `${s}p`)} pick={setShort} />}
+        {again ? <p className="hz-cut-note again"><Icon name="info" /><span>{look?.again ? "This kind of video can't be cut as it is, so it's made again." : 'For this, the video is made again.'} That takes longer, and the quality is a little lower.{lost && ` The new one doesn't have ${lost}.`} With Replace, the video as it was is kept in the Bin for 30 days.</span></p>
+        : <p className="hz-cut-note">The quality stays exactly as it is. That's why the handles jump to the nearest place where the video can be cut.{first > 50_000 && ` Another app trimmed this video before, so it begins at ${exact(first)}.`} With Replace, the video as it was is kept in the Bin for 30 days.</p>}
+        {phone && <div className="hz-cut-save"><Button disabled={!dirty || saving} onClick={() => save(true)}>Replace</Button><Button variant="primary" icon="check" disabled={!dirty || saving} onClick={() => save(false)}>{saving && again ? 'Getting ready…' : 'Save as new clip'}</Button></div>}
       </div>
+      {colours !== null && <Colours what={colours.what} phone={phone} onYes={() => { const r = colours.replace; setColours(null); save(r, true); }} onNo={() => setColours(null)} />}
       {leaving && (
         <Dialog title="Leave without saving?" onClose={() => setLeaving(false)}>
           <p>What you chose for {label(row)} will be lost. The video itself doesn't change.</p>

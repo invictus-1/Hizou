@@ -5,7 +5,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { label, type Row } from '../model';
-import { useBack } from '../phone/back';
+import { useBack, useEdges } from '../phone/back';
 import { Button, cx, Dialog, Icon, IconButton, type IconName } from '../ui';
 import { centredRect, CropOverlay } from './Crop';
 import { Adjust, adjustParams, encode, Edits, hasAdjust, isDirty, NO_ADJUST, NO_EDITS, Rect, renderGeometry } from './edit';
@@ -167,6 +167,12 @@ export function Editor({ row, phone, onClose, onSaved, say }: { row: Row; phone?
     const width = geo.w * k, height = geo.h * k;
     return { left: (box.w - width) / 2, top: (box.h - height) / 2, width, height };
   }, [geo?.w, geo?.h, box.w, box.h]);
+
+  // The corners of the crop are near the sides, where Android would go back instead.
+  useEdges(phone && cropping && !leaving && rect && (() => {
+    const y = canvas.current?.parentElement?.getBoundingClientRect().top ?? 0, c = edits.crop ?? FULL;
+    return [c.y, c.y + c.h].map((v): [number, number] => [y + rect.top + v * rect.height - 48, 96]);
+  }));
 
   // The picture turned, flipped and cropped (not while cropping), from the small copy.
   const canvas = useRef<HTMLCanvasElement>(null);

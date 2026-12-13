@@ -3,6 +3,7 @@ package app.hizou.library
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.graphics.Color
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.Process
 import android.view.MotionEvent
@@ -99,6 +100,13 @@ class MainActivity : TauriActivity(), SurfaceHolder.Callback {
     /** How much of each edge the phone's own bars take. The page also asks for it when it loads. */
     fun tellInsets() {
         page?.evaluateJavascript("window.hizouInsets && window.hizouInsets($insets)", null)
+    }
+
+    /** The top and the height of each place, as the page measures. None: the sides are Android's again. */
+    fun keepEdges(at: LongArray) {
+        val p = page ?: return
+        val d = resources.displayMetrics.density
+        ViewCompat.setSystemGestureExclusionRects(p, at.toList().chunked(2).filter { it.size == 2 }.map { (top, height) -> Rect(0, (top * d).toInt(), p.width, ((top + height) * d).toInt()) })
     }
 
     fun showStage(on: Boolean) {

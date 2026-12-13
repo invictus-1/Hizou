@@ -3,6 +3,7 @@
 //
 //   ?new       nothing has been brought yet         ?gate   there's a password ("test")
 //   ?own&sealed  the phone's own folders, encrypted, so files can be deleted
+//   ?own&sealed&mix   with the vault's own folders, and ordinary files that can go into it; &pin with a PIN (1234)
 //   ?n=20000   how many files                        ?theme=shrine
 const ask = new URLSearchParams(location.search), N = Number(ask.get('n') ?? 600), DAY = 864e5, NOW = Date.UTC(2026, 11, 1);
 let fresh = ask.has('new'), shut = ask.has('gate'), access = !fresh, callbacks = 0;
@@ -67,7 +68,27 @@ function work(what: string, name: string, then: () => void) {
 const binned: any[] = ask.has('bin') || ask.has('own') ? [3, 7, 12, 14, 21].map((n, i) => ({ key: `v:${n}`, file: n, item: n, name: `Page ${n}.jpg`, place: '/storage/emulated/0/DCIM', video: i === 2, older: i > 2, here: i === 4, at: Date.now() - i * 4 * DAY, until: Date.now() + (30 - i * 4) * DAY, size: 2e6 + i * 3e5, cover: i !== 1 && i < 3, android: i === 0 })) : [];
 const take = (keys: string[]) => keys.map((k) => binned.splice(binned.findIndex((b) => b.key === k), 1)[0]);
 let cutting = { at: 0, dur: 0, paused: true }, cutTimer = 0, logging = true;
+/* ---------- the vault's own folders ---------- */
+let touch = ask.has('finger');
+let pin = ask.has('pin') ? '1234' : '', locked = !!pin;
+const roots: any[] = [{ id: 1, path: 'E:\\Library', private: false, videos: true, images: true }, ...own.map((o) => ({ id: o.id, path: o.path, private: false, videos: true, images: true }))];
+const safe = (id: number, parent: number | null, name: string, path: string) => { folders.push([id, 1000, parent, name, path]); return id; };
+const hidden = new Set<number>();
+if (ask.has('own') && sealed) { roots.push({ id: 1000, path: '/<Vault>', private: false, videos: true, images: true }); safe(100, null, 'Vault', '/<Vault>'); safe(101, 100, 'Trips', '/<Vault>/Trips'); safe(102, 101, 'Japan', '/<Vault>/Trips/Japan'); safe(103, 100, 'Letters', '/<Vault>/Letters'); dirs.push({ id: 5, path: '/storage/emulated/0/Hizou Phone Vault', here: true, now: true, free: 2.6e10 });
+  for (const r of rows.slice(0, 9)) { r[4] = 101; r[23] = 2; }
+  if (ask.has('mix')) for (const r of rows.slice(9)) r[23] = 0; }
+const folderOf = (id: number) => folders.find((f) => f[0] === id) as any[];
 const commands: Record<string, (a: any) => unknown> = {
+  finger: () => ({ on: touch, can: ask.has('nofinger') ? 'empty' : '' }), finger_off: () => { touch = false; }, finger_set: async ({ password: p }) => { await wait(400); if (p !== password) throw "That's not it."; touch = true; }, finger_enter: async () => { await wait(1500); if (ask.has('cancel')) throw ''; shut = false; },
+  safe_make: async ({ up, name }) => { await wait(150); const u = folderOf(up ?? 100) ?? folderOf(safe(100, null, 'Vault', '/<Vault>')); if (folders.some((f) => f[4] === `${u[4]}/${name}`)) throw "There's something with that name already."; return safe(200 + folders.length, u[0], name, `${u[4]}/${name}`); },
+  safe_change: async ({ id, name, into }) => { await wait(150); const f = folderOf(id); if (name) f[3] = name; if (into) f[2] = into; const u = folderOf(f[2]); f[4] = `${u[4]}/${f[3]}`; },
+  safe_remove: async ({ id }) => { if (rows.some((r) => r[4] === id) || folders.some((f) => f[2] === id)) throw "This folder isn't empty. Move or delete what's in it first."; folders.splice(folders.findIndex((f) => f[0] === id), 1); },
+  safe_hide: ({ id, on }) => { const f = folderOf(id); if (on) { hidden.add(id); roots.push({ id: 2000 + id, path: f[4], private: true, videos: true, images: true }); f[1] = 2000 + id; } else { hidden.delete(id); roots.splice(roots.findIndex((r) => r.id === 2000 + id), 1); f[1] = 1000; } },
+  safe_rename: ({ file, name }) => { const r = rows[file - 1] as any[]; r[5] = name + r[5].slice(r[5].lastIndexOf('.')); },
+  safe_in: ({ files, to, keep, forGood, password: p }) => { if (forGood && p !== password) throw "That's not it."; work(keep ? 'Copying into the vault' : 'Moving into the vault', keep ? 'copy' : 'in', () => { if (!keep) for (const f of files) { (rows[f - 1] as any[])[4] = to ?? 100; (rows[f - 1] as any[])[23] = 2; } }); },
+  safe_out: ({ files }) => work('Taking out of the vault', 'out', () => { for (const f of files) { (rows[f - 1] as any[])[4] = 3; (rows[f - 1] as any[])[23] = 0; } }),
+  set_pin: async ({ old, new: next }) => { await wait(300); if (pin && old !== pin) throw "That isn't the current PIN."; pin = next; locked = false; },
+  set_root: ({ id, private: on }) => { roots.find((r) => r.id === id).private = on; },
   gate_shut: () => shut,
   gate_enter: ({ password }) => { if (password !== 'test') throw "That's not it."; shut = false; },
   gate_close: () => { shut = true; emit('locked', true); },
@@ -81,7 +102,7 @@ const commands: Record<string, (a: any) => unknown> = {
   phone_look: () => { let n = 0; const t = setInterval(() => { n += 60; if (n < 900) emit('job', { what: 'Making covers and previews', done: n, total: 900 }); else { clearInterval(t); emit('job', null); } }, 250); },
   phone_password: async ({ old, new: next }) => { await wait(500); if (password && old !== password) throw "That's not it."; password = next; return next && !old ? 'ABCD-EFGH-JKLM-NPQR-STUV-WXYZ' : null; },
   phone_vault: () => { dirs.push({ id: 5, path: '/storage/emulated/0/Hizou Phone Vault', here: true, now: true, free: 2.6e10 }); },
-  vault_status: () => ({ on: sealed, dirs, roots: own.map((o) => ({ ...o, sealedBytes: 0 })), checked: null, backup: null, backupAt: null, backedUp: false, keysSure: !ask.has('keys'), waiting: 0, untagged: 0, deleted: ask.has('old') ? 3 : 0, replaced: 0, running, last: null }),
+  vault_status: () => ({ on: sealed, dirs, roots: [...own.map((o) => ({ ...o, sealedBytes: 0 })), ...(folderOf(100) ? [{ id: 2 ** 40 + 900, path: '/<Vault>', safe: true, guard: 2, files: 9, bytes: 9e7, sealed: 9, sealedBytes: 9e7, originals: 0 }] : [])], checked: null, backup: null, backupAt: null, backedUp: false, keysSure: !ask.has('keys'), waiting: 0, untagged: 0, deleted: ask.has('old') ? 3 : 0, replaced: 0, running, last: null }),
   vault_begin: async ({ password: p }) => { await wait(700); pending = p; return 'ABCD-EFGH-JKLM-NPQR-STUV-WXYZ'; },
   vault_cancel: () => null,
   vault_confirm: async ({ recovery }) => { await wait(700); if (recovery.replace(/[^a-z]/gi, '').toUpperCase() !== 'ABCDEFGHJKLMNPQRSTUVWXYZ') throw "That isn't the key."; password = pending; sealed = true; },
@@ -96,8 +117,8 @@ const commands: Record<string, (a: any) => unknown> = {
   bin_restore: async ({ keys }) => { await wait(300); const all = take(keys); for (const b of all) if (!b.older && rows[b.file - 1]) rows[b.file - 1][11] = 0; return { done: all.length, failed: 0, why: null, only: 0 }; },
   bin_delete: async ({ keys }) => { await wait(300); return { done: take(keys).length, failed: 0, why: null, only: 0 }; },
   phone_delete: async ({ files }) => { await wait(400); for (const f of files) { const r = rows[f - 1] as any[]; r[11] = 1; binned.push({ key: `v:${f}`, file: f, item: f, name: r[5], place: '/storage/emulated/0/DCIM', video: r[2] === 0, older: false, here: false, at: Date.now(), until: Date.now() + 30 * DAY, size: r[7], cover: true, android: false }); } return { done: files.length, failed: 0, why: null, only: 0 }; },
-  phone_patience: () => null, phone_turn: () => null, phone_bars: () => null, phone_leave: () => null, lock: () => null, unlock: () => { throw 'Wrong PIN.'; },
-  library: () => ({ locked: false, hasPin: false, hasGate: !!password, sealed, ffmpeg: false, stashDir: null, roots: [{ id: 1, path: 'E:\\Library', private: false, videos: true, images: true }], rows, folders, collections: [{ id: 1, name: 'Best of' }], smart: [], collectionItems: [[1, 3], [1, 5], [1, 6]], away: 42 }),
+  phone_patience: () => null, phone_turn: () => null, phone_bars: () => null, phone_edges: () => null, phone_leave: () => null, lock: () => { locked = !!pin; }, unlock: ({ pin: p }) => { if (p !== pin) throw 'Wrong PIN.'; locked = false; },
+  library: () => ({ locked, hasPin: !!pin, hasGate: !!password, sealed, ffmpeg: false, stashDir: null, roots: roots.filter((r) => !locked || !r.private), rows: rows.filter((r) => !locked || !hidden.has(r[4] as number)), folders: folders.filter((f) => !locked || !hidden.has(f[0] as number)), collections: [{ id: 1, name: 'Best of' }], smart: [], collectionItems: [[1, 3], [1, 5], [1, 6]], away: 42 }),
   tags: tagBytes,
   details: ({ file }) => ({ path: `E:\\Library\\${rows[file - 1][5]}`, plays: [NOW], os: [], markers: rows[file - 1][2] ? [] : [{ id: 1, title: 'The bridge', at: 60 }], urls: [], copies: [], tags: tagged[file - 1].map((t) => [t, 0.8, null]), info: { vcodec: 'h264', acodec: 'aac', fps: 29.97, bitrate: null, details: null, date: null } }),
   set_favorite: ({ item, on }) => { rows[item - 1][18] = on ? 1 : 0; changed(rows[item - 1]); },
@@ -108,12 +129,13 @@ const commands: Record<string, (a: any) => unknown> = {
   player_do: ({ what, value }) => player(what, value),
   player_tracks: () => JSON.stringify([{ id: 1, type: 'video' }, { id: 1, type: 'audio', lang: 'ja', selected: true }, { id: 2, type: 'audio', lang: 'en' }, { id: 1, type: 'sub', lang: 'en', title: 'Full' }]),
   // Cutting: places every second, in a video without a picture.
-  cut_look: async ({ id }) => { await wait(300); const r = rows[id - 1] as any[]; cutting = { at: 0, dur: (r[14] as number) * 1e6, paused: true }; return { dur: cutting.dur, turns: true, w: 1920, h: 1080, turn: 0, sounds: 1, subs: 0, points: [{ at: 0, start: true, more: true, end: false }], secret: false }; },
+  cut_look: async ({ id }) => { await wait(300); const r = rows[id - 1] as any[]; cutting = { at: 0, dur: (r[14] as number) * 1e6, paused: true }; return { dur: cutting.dur, turns: true, w: 1920, h: 1080, turn: 0, sounds: 1, subs: 0, points: [{ at: 0, start: true, more: true, end: false }], secret: false, again: location.search.includes('again') }; },
+  cut_crop: () => null, cut_cancel: () => null, cut_still: async () => { const c = new OffscreenCanvas(1280, 720), g = c.getContext('2d')!; g.fillStyle = '#356'; g.fillRect(0, 0, 1280, 720); g.fillStyle = '#e94'; g.beginPath(); g.arc(400, 300, 150, 0, 7); g.fill(); return (await c.convertToBlob({ type: 'image/jpeg' })).arrayBuffer(); },
   cut_points: ({ from, to }) => { const l = []; for (let t = Math.ceil(Math.max(0, from - 1e6) / 1e6) * 1e6; t <= to + 1e6; t += 1e6) l.push({ at: t, start: true, more: true, end: true }); return l; },
   cut_open: () => { clearInterval(cutTimer); cutTimer = setInterval(() => { if (!cutting.paused) cutting.at = Math.min(cutting.dur, cutting.at + 40000); emit('cut-time', { pos: cutting.at / 1e6, paused: cutting.paused, end: cutting.at >= cutting.dur, busy: false }); }, 40) as any; },
-  cut_place: () => null, cut_frame: () => 'Clip at 0.04.jpg', cut_fits: ({ ids }) => ids.map((file: number) => ({ file, from: 0, to: null })),
+  cut_place: () => null, cut_frame: () => 'Clip at 0.04.jpg', cut_fits: ({ ids }) => { if (location.search.includes('nofit')) throw "These videos don't match, so they can't be joined as they are."; return ids.map((file: number) => ({ file, from: 0, to: null })); },
   cut_do: ({ what, value }) => { if (what === 'pause') cutting.paused = !!value; if (what === 'seek' || what === 'scrub') cutting.at = value * 1e6; if (what === 'close') clearInterval(cutTimer); },
-  cut_save: ({ wish }) => { work('Saving the video', wish.replace ? 'cut-over' : 'cut', () => {}); },
+  cut_save: async ({ wish }) => { (window as any).wish = wish; if (wish.make) await wait(900); if (wish.make && !wish.make.plain && location.search.includes('hdr')) throw "HDR can't be kept here."; work('Saving the video', wish.replace ? 'cut-over' : 'cut', () => {}); },
   problem_log: () => ({ left: false, on: logging, list: logging ? [{ when: '2026-12-12', version: '1.2.0', place: 'Playing', what: "A video couldn't be opened.", fix: "Check that its drive is connected. If other programs can't play it either, the file is damaged.", code: 21, detail: '', spot: 'trouble.rs 150', times: 2 }] : [], report: 'Hizou 1.2.0, android, times in UTC\n\n2026-12-12  Hizou 1.2.0\nPlaying: A video couldn\'t be opened.\ncode 21, trouble.rs 150, 2 times\n' }),
   problem_clear: () => true, problem_record: ({ on }) => { logging = on; return true; }, problem_page: () => null, problem_crashed: () => false,
   'plugin:event|listen': ({ event, handler }) => { (ears.get(event) ?? ears.set(event, new Set()).get(event)!).add(handler); return handler; },

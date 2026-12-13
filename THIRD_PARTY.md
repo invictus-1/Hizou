@@ -15,7 +15,7 @@ The Android app (`Hizou-<version>.apk`) ships:
 
 | Component | Where | License |
 | --- | --- | --- |
-| **libmpv** 0.42 with **FFmpeg** 9.1, built with [mpv-android](https://github.com/mpv-android/mpv-android)'s build scripts, the same build as Dōga's | `libmpv.so`, `libav*.so`, `libsw*.so` | GPL-2.0-or-later and LGPL-2.1-or-later. Sources: [mpv](https://github.com/mpv-player/mpv), [FFmpeg](https://ffmpeg.org) |
+| **libmpv** 0.42 with **FFmpeg** 9.1, built with [mpv-android](https://github.com/mpv-android/mpv-android)'s build scripts. FFmpeg also has the phone's own encoders, with a small addition for HDR (`tools/phone-engine`) | `libmpv.so`, `libav*.so`, `libsw*.so` | GPL-2.0-or-later and LGPL-2.1-or-later. Sources: [mpv](https://github.com/mpv-player/mpv), [FFmpeg](https://ffmpeg.org) |
 | **FFmpeg** 9.1: only the parts that take videos apart and put them together again (`tools/cutter.ps1` says which) | built into the app | LGPL-2.1-or-later. Source: [FFmpeg](https://ffmpeg.org), license in `licenses/libraries-android.txt` |
 | **LLVM libc++** from the Android NDK | `libc++_shared.so` | Apache-2.0 with LLVM exception |
 | **AndroidX** (WebKit, AppCompat, Activity, Lifecycle) and the **Kotlin** standard library | built into the app | Apache-2.0 |

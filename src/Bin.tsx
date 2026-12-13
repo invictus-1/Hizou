@@ -2,7 +2,7 @@
 // backend decides what's in it and checks every key again (trash.rs); this only shows it.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { bytes, dateTime, many, mediaUrl } from './model';
+import { bytes, dateTime, many, mediaUrl, shownPath } from './model';
 import type { Say } from './Panels';
 import { Button, cx, Icon } from './ui';
 
@@ -99,7 +99,7 @@ export function Bin({ phone, has, Frame, say, changed, title, locked }: {
     </div>
     {on.size > 0 && <div className="hz-bin-bar"><Button variant="primary" icon="undo" disabled={work} onClick={() => (swaps(picked) ? setAsk({ list: picked, what: 'back' }) : run('bin_restore', picked))}>Restore {on.size.toLocaleString()}</Button><Button variant="danger" icon="trash" disabled={work} onClick={() => setAsk({ list: picked, what: 'gone' })}>Delete now</Button></div>}
     {open && <Frame title={open.name} onClose={() => setOpen(null)}>{(close) => <div className="hz-bin-one"><Pic b={open} longest={1600} />
-      <dl><dt>It was in</dt><dd className="hz-path">{open.place}</dd><dt>{open.older ? 'Replaced' : 'Deleted'}</dt><dd>{dateTime(open.at)}</dd><dt>Stays until</dt><dd>{dateTime(open.until)}</dd><dt>Size</dt><dd>{bytes(open.size)}</dd></dl>
+      <dl><dt>It was in</dt><dd className="hz-path">{shownPath(open.place)}</dd><dt>{open.older ? 'Replaced' : 'Deleted'}</dt><dd>{dateTime(open.at)}</dd><dt>Stays until</dt><dd>{dateTime(open.until)}</dd><dt>Size</dt><dd>{bytes(open.size)}</dd></dl>
       {open.older && <p>{open.here && !open.video ? 'This takes the place of the picture as it is now, which is then kept here for 30 days.' : 'This comes back as a file of its own, under another name if its own is taken.'}</p>}
       <div className="hz-row"><Button variant="primary" icon="undo" disabled={work} onClick={() => run('bin_restore', [open], close)}>Restore</Button><Button variant="danger" icon="trash" disabled={work} onClick={() => { setAsk({ list: [open], what: 'gone' }); close(); }}>Delete now</Button></div></div>}</Frame>}
     {ask && <Frame title={ask.what === 'back' ? `Restore ${many(ask.list.length, 'file')}?` : ask.list.length === 1 ? `Delete ${ask.list[0].name} for good?` : `Delete ${many(ask.list.length, 'file')} for good?`} onClose={() => setAsk(null)}>{(close) => <div className="hz-bin-one">

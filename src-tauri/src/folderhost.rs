@@ -18,7 +18,7 @@ static MAPPED: Mutex<Option<HashSet<i64>>> = Mutex::new(None);
 
 fn library(lib: &Lib) -> Vec<(i64, String)> {
     let db = lib.db();
-    let all = db.prepare("select id,path from roots where videos or images").and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect());
+    let all = db.prepare(&format!("select id,path from roots where (videos or images) and not {}", crate::db::safe_root("roots"))).and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect());
     all.unwrap_or_default()
 }
 

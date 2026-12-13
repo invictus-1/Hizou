@@ -39,6 +39,12 @@ class Turn { var way: String = "free" }
 class Bars { var light: Boolean = false; var hidden: Boolean = false }
 
 @InvokeArg
+class Words { var text: String = "" }
+
+@InvokeArg
+class Edges { var at: LongArray = longArrayOf() }
+
+@InvokeArg
 class Paths { var paths: Array<String> = arrayOf(); var sizes: LongArray = longArrayOf(); var times: LongArray = longArrayOf() }
 
 /** What only Android can do, asked for by the Rust half (phone/mod.rs). */
@@ -132,6 +138,16 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
                 systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 if (args.hidden) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
             }
+            invoke.resolve()
+        }
+    }
+
+    /** Where the page wants the sides of the screen for itself, instead of "go back". */
+    @Command
+    fun edges(invoke: Invoke) {
+        val at = invoke.parseArgs(Edges::class.java).at
+        main.runOnUiThread {
+            main.keepEdges(at)
             invoke.resolve()
         }
     }
@@ -232,6 +248,24 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
         val left = CountDownLatch(paths.size)
         MediaScannerConnection.scanFile(activity, paths, null) { _, _ -> left.countDown() }
         left.await(10L + paths.size, TimeUnit.SECONDS)
+    }
+
+    @Command
+    fun fingerCan(invoke: Invoke) { invoke.resolve(JSObject().put("can", Finger.can(activity))) }
+
+    @Command
+    fun fingerDrop(invoke: Invoke) { Finger.drop(); invoke.resolve() }
+
+    @Command
+    fun fingerKeep(invoke: Invoke) {
+        val text = invoke.parseArgs(Words::class.java).text
+        main.runOnUiThread { Finger.keep(activity, text) { got, why -> invoke.resolve(JSObject().put("secret", got).put("why", why)) } }
+    }
+
+    @Command
+    fun fingerOpen(invoke: Invoke) {
+        val text = invoke.parseArgs(Words::class.java).text
+        main.runOnUiThread { Finger.open(activity, text) { got, why -> invoke.resolve(JSObject().put("secret", got).put("why", why)) } }
     }
 
     @Command

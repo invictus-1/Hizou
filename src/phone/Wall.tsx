@@ -20,7 +20,8 @@ const tidy = (f: Filter) => (JSON.stringify(f) === JSON.stringify(NO_FILTER) ? N
 type List = ReturnType<typeof entries>;
 const count = (list: List) => { const f = list.filter((e) => e.folder).length, n = list.length - f; return [f && many(f, 'folder'), n && many(n, 'file')].filter(Boolean).join(', '); };
 
-export function Wall({ lib, top, change, back, go, list, sort, mode, size, asked, deep, tools, open, hold, picked, setPicked }: {
+export function Wall({ lib, top, change, back, go, list, sort, mode, size, asked, deep, tools, open, hold, picked, setPicked, more }: {
+  /** What can be done with the folder this shows, if it's one of the vault's own. */ more: (() => void) | null;
   lib: Library; top: Page; change: (c: Partial<Page>) => void; back: () => void; go: (v: Place) => void; list: List; sort: Sort; mode: Mode; size: number; asked: boolean;
   /** Not one of the pages in the bar, so it needs a way back. */ deep: boolean; tools: () => void; open: (i: number) => void; hold: (i: number) => void;
   /** The files that are selected, by number. */ picked: ReadonlySet<number>; setPicked: (p: ReadonlySet<number>) => void;
@@ -43,6 +44,7 @@ export function Wall({ lib, top, change, back, go, list, sort, mode, size, asked
           : <b className={cx(!deep && 'first')}>{title}</b>}
         {!finding && <IconButton icon="search" label="Search here" onClick={() => setFinding(true)} />}
         <IconButton icon="filter" label="Sort and filter" className={cx(hot && 'hz-hot')} onClick={tools} />
+        {more && <IconButton icon="more" label="This folder" onClick={more} />}
       </header>}
       {(ideas.length > 0 || filter.tags.length > 0) && <div className="ph-ideas">
         {filter.tags.map((id) => <button key={id} type="button" className="on" aria-label={`Without ${lib.tagById.get(id)?.name} again`} onClick={() => change({ filter: tidy({ ...filter, tags: filter.tags.filter((x) => x !== id) }) })}>{lib.tagById.get(id)?.name}<Icon name="close" size={14} /></button>)}
@@ -52,7 +54,7 @@ export function Wall({ lib, top, change, back, go, list, sort, mode, size, asked
           {used.length > 300 && <p>These are the 300 most used. Search for any of the other {(used.length - 300).toLocaleString()}.</p>}</section>
           : <section><p>Tags show up here once your library has some.</p></section>}</div>
         : list.length ? <Grid {...{ lib, list, size, mode, sort, picked }} seen={top.seen} place={key + (asked ? '?' : '')} acts={{ open, hold }} head={<p className="ph-count">{count(list)}</p>} />
-        : <div className="hz-none"><p>{asked ? 'Nothing here fits that.' : v.t === 'favorites' ? 'What you give a heart ends up here.' : v.t === 'continue' ? 'Videos you stop halfway wait here.' : 'There is nothing here.'}</p></div>}
+        : <div className="hz-none"><p>{asked ? 'Nothing here fits that.' : v.t === 'favorites' ? 'What you give a heart ends up here.' : v.t === 'continue' ? 'Videos you stop halfway wait here.' : more ? 'Nothing in here yet. Select photos or videos in your other folders, then tap “To vault”.' : 'There is nothing here.'}</p></div>}
     </div>
   );
 }

@@ -142,6 +142,7 @@ input { font-size: 16px !important; user-select: text; }
 /* On a narrow, tall screen the password is as wide as fits, and stays above the keyboard. */
 .ph .wl { --u: min(1.05vh, 2vw); top: min(var(--at, 50%), calc(100vh - var(--foot) - 12 * var(--u))); transition: top 180ms ease; }
 @media (orientation: landscape) { .ph .wl { --u: min(1.9vh, 1.2vw); } }
+.wl-finger { position: fixed; z-index: 82; left: 50%; bottom: calc(40px + var(--in-bottom)); transform: translateX(-50%); height: 48px; padding: 0 22px; border-radius: 24px; font-size: 15px; white-space: nowrap; background: rgba(8, 12, 14, .72); color: #f2f6f5; border-color: rgba(255, 255, 255, .28); }
 .ph .wl-in input { font-size: max(16px, calc(2.5 * var(--u))) !important; }
 .ph .wg b, .ph .hm-leaf b, .ph-sign { font-family: "Yu Mincho", "Noto Serif CJK JP", "Noto Serif JP", "Source Han Serif", serif; }
 

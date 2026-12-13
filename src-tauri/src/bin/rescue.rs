@@ -11,6 +11,7 @@
 #[path = "../vault.rs"]
 mod vault;
 
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 use std::path::{Component, Path, PathBuf, Prefix};
 use vault::{KeyFile, Keys, Sealed};
@@ -72,6 +73,39 @@ fn target(to: &Path, was: &str) -> PathBuf {
     out
 }
 
+/// Where a file goes: where the vault's own list says it is now, or else where it says itself it was first.
+/// What was moved into the vault one by one is in a folder called "Vault".
+fn place(to: &Path, list: &BTreeMap<String, String>, file: &Path, was: &str) -> PathBuf {
+    let own = file.file_name().and_then(|n| list.get(&n.to_string_lossy().to_lowercase())).cloned();
+    let first = || was.trim_start_matches('/').strip_prefix("<Vault>").filter(|r| r.starts_with(['/', '\\'])).map(|r| if was.starts_with('/') { r.to_string() } else { r.replace('\\', "/") });
+    match own.or_else(first) {
+        Some(p) => vault::parts(&p).iter().fold(to.join("Vault"), |d, n| d.join(name(std::ffi::OsStr::new(n)))),
+        None => target(to, was),
+    }
+}
+
+/// The newest list in the vault folder, and in every folder of it that was dragged in with it.
+fn places(from: &Path, files: &[PathBuf], keys: &Keys) -> BTreeMap<String, String> {
+    // <vault>/files/ab/ab12.hzv
+    let mut dirs: Vec<PathBuf> = files.iter().filter_map(|f| f.ancestors().nth(3).map(Path::to_path_buf)).chain([from.to_path_buf()]).collect();
+    dirs.sort();
+    dirs.dedup();
+    let mut all: Vec<vault::Places> = dirs.iter().filter_map(|d| vault::Places::read(keys, d)).collect();
+    all.sort_by_key(|p| p.turn);
+    all.into_iter().flat_map(|p| p.files).collect()
+}
+
+/// Where a file has the name of a folder that's needed, the folder is called "name (2)", every time the same.
+fn around(to: &Path, out: &Path) -> PathBuf {
+    let (Ok(rest), Some(last)) = (out.strip_prefix(to), out.file_name()) else { return out.to_path_buf() };
+    let dirs = rest.parent().into_iter().flat_map(Path::components).fold(to.to_path_buf(), |d, c| {
+        let first = d.join(c);
+        let name = c.as_os_str().to_string_lossy().into_owned();
+        if first.is_file() { (2..).map(|n| d.join(format!("{name} ({n})"))).find(|p| !p.is_file()).unwrap_or(first) } else { first }
+    });
+    dirs.join(last)
+}
+
 /// Nothing is ever overwritten.
 fn free(p: PathBuf) -> PathBuf {
     let (stem, ext) = (p.file_stem().unwrap_or_default().to_string_lossy().into_owned(), p.extension().map_or(String::new(), |e| format!(".{}", e.to_string_lossy())));
@@ -129,14 +163,17 @@ fn run() -> Result<bool, String> {
             None => println!("That doesn't open this vault. Try again.\n"),
         }
     };
+    let list = places(&from, &files, &keys);
     let (mut done, mut there, mut bad) = (0, 0, Vec::new());
     for (n, f) in files.iter().enumerate() {
         let one = || -> Result<bool, String> {
             let s = Sealed::open_any(&keys, f)?;
             let meta = s.meta.clone();
-            let mut out = target(&to, &meta.path);
+            let mut out = around(&to, &place(&to, &list, f, &meta.path));
             println!("{}/{}  {}", n + 1, files.len(), out.display());
-            if out.exists() {
+            if out.is_dir() {
+                out = free(out); // a folder has its name
+            } else if out.exists() {
                 let mut old = std::fs::File::open(&out).map_err(|e| e.to_string())?;
                 if vault::sha256(&mut old, &mut |_| true)? == meta.sha256 {
                     return Ok(false); // from an earlier time
@@ -200,6 +237,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn what_was_moved_into_the_vault_is_in_its_folders() {
+        let list = BTreeMap::from([("ab.hzv".to_string(), "Trips/Japan/sea.jpg".to_string()), ("cd.hzv".into(), "../../evil/C:/x?.png".into())]);
+        let p = |file: &str, was: &str| place(Path::new(r"D:\Out"), &list, Path::new(file), was);
+        assert_eq!(p(r"V:\files\ab\AB.hzv", r"<Vault>\sea.jpg"), Path::new(r"D:\Out\Vault\Trips\Japan\sea.jpg"));
+        assert_eq!(p(r"V:\files\ab\AB.hzv", r"C:\Pics\sea.jpg"), Path::new(r"D:\Out\Vault\Trips\Japan\sea.jpg"));
+        assert_eq!(p("cd.hzv", "x"), Path::new(r"D:\Out\Vault\_\_\evil\C_\x_.png"));
+        // Not in the list, from a PC and from a phone
+        assert_eq!(p("ef.hzv", r"<Vault>\Old\sea.jpg"), Path::new(r"D:\Out\Vault\Old\sea.jpg"));
+        assert_eq!(p("ef.hzv", r"/<Vault>/Old/a\b.jpg"), Path::new(r"D:\Out\Vault\Old\a_b.jpg"));
+        assert_eq!(p("ef.hzv", r"E:\Art\a.png"), Path::new(r"D:\Out\E\Art\a.png"));
+    }
+
+    #[test]
+    fn a_folder_named_like_a_file_is_no_obstacle() {
+        let to = std::env::temp_dir().join(format!("hizou-rescue-same-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&to);
+        std::fs::create_dir_all(to.join("Vault/a.png")).unwrap();
+        std::fs::write(to.join("Vault/sea.png"), b"a file").unwrap();
+        assert_eq!(around(&to, &to.join("Vault/sea.png/x.png")), to.join("Vault").join("sea.png (2)").join("x.png"));
+        assert_eq!(around(&to, &to.join("Vault/sea.png")), to.join("Vault/sea.png"));
+        assert_eq!(free(to.join("Vault/a.png")), to.join("Vault/a (2).png"));
+        std::fs::remove_dir_all(to).unwrap();
+    }
     #[test]
     fn files_go_where_they_belong() {
         let t = |p: &str| target(Path::new(r"D:\Out"), p);

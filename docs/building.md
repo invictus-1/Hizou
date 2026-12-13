@@ -27,7 +27,7 @@ Commit your changes, then:
 
 ## Android
 
-You also need Android Studio (its SDK, NDK and Java) and the Rust target `aarch64-linux-android`. Put the engine (libmpv with FFmpeg, built with [mpv-android](https://github.com/mpv-android/mpv-android)'s build scripts) in `vendor/android/arm64-v8a/`, and run `.\tools\cutter.ps1 -Source <FFmpeg's folder> -Android` for the part that cuts videos (`vendor/cutter-android/`). Then, in PowerShell:
+You also need Android Studio (its SDK, NDK and Java) and the Rust target `aarch64-linux-android`. Put the engine (libmpv with FFmpeg, built with [mpv-android](https://github.com/mpv-android/mpv-android)'s build scripts) in `vendor/android/arm64-v8a/`. Build its FFmpeg once more with `tools/phone-engine/ffmpeg.sh`, which adds the phone's encoders, and copy that over it. Then run `.\tools\cutter.ps1 -Source <FFmpeg's folder> -Android` for the part that cuts videos (`vendor/cutter-android/`). Then, in PowerShell:
 
 ```
 .\android\build.ps1             # a test build, "Hizou test", which sits beside the real app

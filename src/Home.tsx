@@ -24,15 +24,28 @@ export const Gate = ({ open, slam, look }: { open: boolean; slam: boolean; look:
 };
 
 /** The lock on it, when Hizou has a password. It lets go first, and then `enter` opens the gate. */
-export const Lock = ({ look, enter }: { look: string; enter: () => void }) => {
+export const Lock = ({ look, enter, finger }: { look: string; enter: () => void; /** On the phone: `now` asks by itself, once. */ finger?: { now: boolean } }) => {
   const world = worldOf(look), field = useRef<HTMLInputElement>(null);
   const html = useMemo(() => ({ __html: lock(world) }), [world]);
   const [state, setState] = useState<'' | 'busy' | 'no' | 'ok'>(''), [note, setNote] = useState(''), tries = useRef(0);
   useEffect(() => {
     // Wherever you click or whatever you type, it goes in the field.
     const back = () => field.current?.focus();
-    back(); addEventListener('focus', back); addEventListener('click', back);
+    if (!finger) { back(); addEventListener('focus', back); }
+    addEventListener('click', back);
     return () => { removeEventListener('focus', back); removeEventListener('click', back); };
+  }, []);
+  const touch = () => {
+    if (state === 'ok') return;
+    setNote('');
+    invoke('finger_enter').then(() => { setState('ok'); setTimeout(enter, still() ? 0 : 480); }, (x) => { if (x) { setState('no'); setNote(String(x)); } });
+  };
+  const asked = useRef(!finger?.now);
+  useEffect(() => {
+    if (!finger) return;
+    const see = () => { if (document.hidden) asked.current = false; else if (!asked.current) { asked.current = true; touch(); } };
+    see(); document.addEventListener('visibilitychange', see);
+    return () => document.removeEventListener('visibilitychange', see);
   }, []);
   const open = (e: React.FormEvent) => {
     e.preventDefault();
@@ -44,12 +57,13 @@ export const Lock = ({ look, enter }: { look: string; enter: () => void }) => {
     });
   };
   return (
-    <form className={cx('wl', 'w-' + world, (state === 'no' || state === 'ok') && state)} data-theme={look} onSubmit={open} onAnimationEnd={(e) => { if (e.animationName === 'wl-no') setState(''); }}>
+    <><form className={cx('wl', 'w-' + world, (state === 'no' || state === 'ok') && state)} data-theme={look} onSubmit={open} onAnimationEnd={(e) => { if (e.animationName === 'wl-no') setState(''); }}>
       <div className="wl-hang" aria-hidden="true" dangerouslySetInnerHTML={html} />
       <div className="wl-in"><label htmlFor="wl-field">Password</label>
-        <input ref={field} id="wl-field" type="password" autoFocus autoComplete="off" spellCheck={false} onChange={() => setNote('')} />
+        <input ref={field} id="wl-field" type="password" autoFocus={!finger} autoComplete="off" spellCheck={false} onChange={() => setNote('')} />
         <button type="submit" aria-label="Open the gates" disabled={state === 'busy'}><Icon name="next" /></button><p role="alert">{note}</p></div>
     </form>
+    {finger && state !== 'ok' && <Button className="wl-finger" icon="finger" onClick={(e) => { e.stopPropagation(); touch(); }}>Use your fingerprint</Button>}</>
   );
 };
 
