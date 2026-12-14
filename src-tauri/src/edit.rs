@@ -148,7 +148,7 @@ pub fn save(lib: &Lib, id: i64, bytes: Vec<u8>, ext: &str) -> Res<i64> {
 
 /// Puts `bytes` in the place of picture `id`. An edited one gets the photo information of the one it
 /// replaces; one brought back is written exactly as it was kept.
-fn put(lib: &Lib, id: i64, bytes: Vec<u8>, ext: &str, edited: bool) -> Res<i64> {
+pub(crate) fn put(lib: &Lib, id: i64, bytes: Vec<u8>, ext: &str, edited: bool) -> Res<i64> {
     lib.expires_before(); // keeps an eye on the clock
     let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
     if secure::running() {
@@ -265,6 +265,7 @@ fn in_vault(lib: &Lib, p: &Pic, bytes: &[u8], name: &str) -> Res<i64> {
         let _ = std::fs::remove_file(&at);
         return Err(e);
     }
+    crate::safe::keep(lib);
     Ok(now)
 }
 
@@ -380,11 +381,31 @@ pub fn older(lib: &Lib, id: i64) -> Res<Vec<Older>> {
             }
         }
     }
-    for (name, at, ext) in kept(lib).into_iter().filter(|k| k.0.starts_with(&format!("{id}."))) {
+    for (name, at, ext) in kept(lib).into_iter().filter(|k| k.0.starts_with(&format!("{id}.")) && is_of(lib, id, k.1)) {
         all.push(Older { key: format!("k:{name}"), at, ext });
     }
     all.sort_by_key(|o| -o.at);
     Ok(all)
+}
+
+/// Was an older version, kept at `at`, made of the file that has this number now? A library that came from a backup
+/// gives numbers again that it had given since. Such a file is newer than the version. (Not so if its own date can't
+/// be right.)
+pub fn is_of(lib: &Lib, id: i64, at: i64) -> bool {
+    let again = lib.meta(AGAIN).is_some_and(|t| t.split(',').filter_map(|e| e.split_once('|')).any(|(last, when)| last.parse().is_ok_and(|l: i64| id > l) && when.parse().is_ok_and(|w: i64| at <= w)));
+    !again && lib.db().query_row("select added from files where id=?1", [id], |r| r.get::<_, i64>(0)).is_ok_and(|added| added <= at || added > db::now())
+}
+
+/// "900|1797000000000": a library whose last file had number 900 was put back then. Higher ones were given again, so
+/// what was kept before then isn't theirs, whatever date they have.
+pub const AGAIN: &str = "numbers_again";
+
+pub fn begin_anew(db: &Connection) -> Res<()> {
+    let last: i64 = db.query_row("select coalesce(max(id),0) from files", [], |r| r.get(0)).map_err(err)?;
+    let all: Option<String> = db.query_row("select value from meta where key=?1", [AGAIN], |r| r.get(0)).optional().map_err(err)?;
+    let mut all: Vec<String> = all.iter().flat_map(|t| t.split(',')).filter(|e| e.split_once('|').is_some_and(|e| e.0 != last.to_string())).map(str::to_string).collect();
+    all.push(format!("{last}|{}", db::now()));
+    db.execute("insert or replace into meta values(?1,?2)", [AGAIN, &all.join(",")]).map(|_| ()).map_err(err)
 }
 
 /// Everything in `media/older`: its name (without the sealed ending), time and kind.
@@ -421,7 +442,7 @@ pub fn older_bytes(lib: &Lib, id: i64, key: &str) -> Res<(Vec<u8>, String)> {
         return Ok((s.all().map_err(err)?, ext));
     }
     let name = key.strip_prefix("k:").ok_or_else(gone)?;
-    let (_, _, ext) = kept(lib).into_iter().find(|k| k.0 == name && name.starts_with(&format!("{id}."))).ok_or_else(gone)?;
+    let (_, _, ext) = kept(lib).into_iter().find(|k| k.0 == name && name.starts_with(&format!("{id}.")) && is_of(lib, id, k.1)).ok_or_else(gone)?;
     Ok((lib.picture(&format!("{OLDER}/{name}")).ok_or_else(gone)?, ext))
 }
 

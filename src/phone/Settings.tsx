@@ -18,16 +18,17 @@ export function Worlds({ theme, setTheme, plain }: { theme: string; setTheme: (t
     {plain && <><h3>Or just colors, with the storehouse doors</h3><div className="hz-themes">{swatches(THEMES)}</div></>}</>;
 }
 
-export function Settings({ unlock, lib, job, vault, start, reload, from, away, patience, setPatience, theme, setTheme, autoTurn, setAutoTurn, film, setFilm, openBin, shut, bring, back, say }: {
+export function Settings({ unlock, lib, job, vault, start, reload, from, away, patience, setPatience, shots, setShots, theme, setTheme, autoTurn, setAutoTurn, film, setFilm, openBin, shut, bring, back, say }: {
   /** Asks for the PIN. */ unlock: () => void;
   lib: Library | null; /** What's being done in the background. */ job: string; vault: VaultJob; start: Start; reload: () => void; from: string | null; /** Files in the library that aren't on this phone. */ away: number; patience: number; setPatience: (m: number) => void;
-  theme: string; setTheme: (t: string) => void; autoTurn: boolean; setAutoTurn: (on: boolean) => void; film: boolean; setFilm: (on: boolean) => void; openBin: () => void; shut: () => void; bring: (what: What) => void; back: () => void; say: Say;
+  /** Are screenshots allowed? */ shots: boolean; setShots: (on: boolean) => void; theme: string; setTheme: (t: string) => void; autoTurn: boolean; setAutoTurn: (on: boolean) => void; film: boolean; setFilm: (on: boolean) => void; openBin: () => void; shut: () => void; bring: (what: What) => void; back: () => void; say: Say;
 }) {
-  const [own, setOwn] = useState<Own | null>(null), [asked, setAsked] = useState<OwnFolder | null>(null), [s, setS] = useState<VaultStatus | null>(null);
+  const [got, setOwn] = useState<{ own: Own; locked: boolean } | null>(null), [asked, setAsked] = useState<OwnFolder | null>(null), [s, setS] = useState<VaultStatus | null>(null);
   const [page, setPage] = useState<'' | 'gate' | 'change' | 'ready'>(''), [plan, setPlan] = useState<{ id: number; guard: number } | null>(null), [removing, setRemoving] = useState(false), [pinning, setPinning] = useState(false), [touching, setTouching] = useState(false), [finger, setFinger] = useState<{ on: boolean; can: string } | null>(null);
   const feel = () => invoke<{ on: boolean; can: string }>('finger').then(setFinger, () => {});
   useEffect(() => { feel(); }, [page]);
-  useEffect(() => { getOwn().then(setOwn, say); invoke<VaultStatus>('vault_status').then(setS, say); }, [lib, !vault]);
+  const locked = !!lib?.locked, own = got?.locked === locked ? got.own : null; // Nothing from before they were hidden stays on the screen.
+  useEffect(() => { getOwn().then((own) => setOwn({ own, locked }), say); invoke<VaultStatus>('vault_status').then(setS, say); }, [lib, !vault]);
   const remove = (f: OwnFolder) => invoke('phone_remove', { id: f.id }).then(() => { say(`${last(f.path)} is out of Hizou. Its files are still on your phone, and its favorites and tags come back if you add it again.`); reload(); }, say);
   const run = (cmd: string, args: object = {}) => { invoke(cmd, args as any).catch(say); };
   const now = s?.dirs.find((d) => d.now), folders = own?.folders ?? [], going = vault ?? s?.running ?? null, busy = !!going;
@@ -58,8 +59,7 @@ export function Settings({ unlock, lib, job, vault, start, reload, from, away, p
           <Button icon="gate" onClick={shut}>Close the gates now</Button>
           {!from && <Button onClick={() => setPage('change')}>Change the password</Button>}
           {finger && finger.can !== 'none' && (finger.on ? <Button icon="finger" onClick={() => invoke('finger_off').then(() => { say('Only your password opens the gates now.'); feel(); }, say)}>Stop using the fingerprint</Button>
-            : <Button icon="finger" onClick={() => (finger.can === 'empty' ? say("Add a fingerprint in your phone's own settings first.") : setTouching(true))}>Open with a fingerprint</Button>)}
-          <p>What's in Hizou doesn't show up in screenshots or among your recent apps.</p></section>}
+            : <Button icon="finger" onClick={() => (finger.can === 'empty' ? say("Add a fingerprint in your phone's own settings first.") : setTouching(true))}>Open with a fingerprint</Button>)}</section>}
         {lib && !lib.hasGate && <section><h2>The gates</h2><p>Right now they open for anyone who has your phone in their hand.</p><Button icon="lock" onClick={() => setPage('gate')}>Set a password</Button></section>}
         {!start.access && <section><h2>Reading files</h2><p>Android doesn't let Hizou read your files any more, so nothing new can be shown.</p><Button variant="primary" onClick={() => invoke('phone_allow').catch(say)}>Allow reading files</Button></section>}
         <section><h2>Folders on this phone</h2>
@@ -74,7 +74,10 @@ export function Settings({ unlock, lib, job, vault, start, reload, from, away, p
           <p>{lib.hasPin ? (lib.locked ? 'They stay out of sight until you type the PIN.' : 'They show right now, until you hide them or have been away from Hizou for a while.') : 'With a PIN, folders can stay out of sight until you type it, also ones in the vault. This hides them inside Hizou only.'}</p>
           {lib.hasPin && <Button icon="lock" onClick={() => (lib.locked ? unlock() : invoke('lock').then(() => { say('They are out of sight again.'); reload(); }, say))}>{lib.locked ? 'Type the PIN' : 'Hide them now'}</Button>}
           <Button onClick={() => setPinning(true)}>{lib.hasPin ? 'Change the PIN' : 'Choose a PIN'}</Button></section>}
-        {s && <Looking {...{ s, from, busy, run, openBin }} />}
+        {lib && <section><h2>Screenshots</h2>
+          <Choice label="Screenshots and screen recordings of Hizou" value={shots ? 1 : 0} options={[[0, 'Keep Hizou out of them'], [1, 'Allow them']]} onChange={(v) => invoke('phone_shots', { on: !!v }).then(() => setShots(!!v), say)} />
+          <p>{shots ? 'They show what Hizou shows, also encrypted files, and so do other apps that record or share your screen. Private folders and the places where you type a password or PIN stay black.' : 'In a screenshot or a recording, Hizou is only black.'} Among your recent apps it's always blank.</p></section>}
+        {s && <Looking {...{ s, from, busy, run, openBin }} again={reload} />}
         {start.left && <section><h2>From before</h2><p>An earlier Hizou on this phone left encrypted files behind.</p><Button icon="lock" onClick={() => bring('left')}>Open them again</Button></section>}
         <section><h2>Library from your PC</h2>
           {from ? <><p>{away > 0 && `${many(away, 'more file')} ${away === 1 ? 'is' : 'are'} in the library but not in the folder you copied, so ${away === 1 ? "it isn't" : "they aren't"} shown.`}</p>

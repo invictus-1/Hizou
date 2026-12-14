@@ -25,6 +25,8 @@ const bin = async () => (await p.invoke('bin_list')).all;
 { const v = await p.invoke('vault_status'), x = v.roots.find((r) => r.path === D); if (x && (x.guard || x.sealed)) { const l = await bin(); if (l.length) await p.invoke('bin_restore', { keys: l.map((b) => b.key) }); await job(p, 'vault_put_back', { root: x.id }, 200000); await p.invoke('vault_guard', { root: x.id, guard: 0 }); await look(p); } }
 // What an earlier run left in the bin
 const left = await bin(); if (left.length) { await p.invoke('bin_restore', { keys: left.map((x) => x.key) }); await look(p); }
+// Samsung's bin doesn't give a name like this one back by itself.
+adb('shell', `cd "${D}/Sketchbook" && { [ -e "Ferry (1).png" ] || cp -p Ferry.png "Ferry (1).png"; }`); await look(p);
 const before = both(), all = await live(); console.log(Object.keys(before).length, 'files,', all.length, 'in the library, Android bin:', st.bin);
 ok('every file is in the library', all.length === Object.keys(before).length);
 const id = (n) => all.find((r) => r[5] === n)[0];
@@ -53,7 +55,7 @@ for (const ms of [30, 120, 300, 700]) {
   b = await bin(); const n = hidden(); ok('the Bin and the library agree with the folder', b.length === n && (await live()).length === ids.length - n, `${b.length} ${n} ${(await live()).length}`);
   p.invoke('bin_restore', { keys: b.map((x) => x.key) }).catch(() => {}); await sleep(ms); await again();
   ok('stopped while restoring too', same(base(both()), before));
-  await p.invoke('bin_restore', { keys: (await bin()).map((x) => x.key) }); await look(p); ok('and all of it back', same(both(), before) && (await live()).length === ids.length, hidden());
+  const rest = await bin(); d = await p.invoke('bin_restore', { keys: rest.map((x) => x.key) }); await look(p); { const t = both(), l = (await live()).length; ok('and all of it back', same(t, before) && l === ids.length, JSON.stringify({ d, rest: rest.map((x) => [x.name, x.key]), l, odd: [...Object.keys(t).filter((f) => t[f] !== before[f]), '/', ...Object.keys(before).filter((f) => !t[f])] })); }
 }
 
 // Encrypted, only in Hizou

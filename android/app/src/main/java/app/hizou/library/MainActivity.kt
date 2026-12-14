@@ -2,10 +2,15 @@ package app.hizou.library
 
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.database.ContentObserver
 import android.graphics.Color
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
+import android.provider.MediaStore
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -38,9 +43,9 @@ class MainActivity : TauriActivity(), SurfaceHolder.Callback {
         Native.init(applicationContext)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         // What's in here is nobody else's business: not in screenshots, not in the list of recent apps.
-        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) {
-            window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-        }
+        // (Somebody can allow screenshots later. The recent apps stay blank all the same.)
+        shade(on = true, chosen = false)
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         media = Media(this)
         if (made) {
             startActivity(Intent(this, Again::class.java).putExtra("pid", Process.myPid()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -59,6 +64,37 @@ class MainActivity : TauriActivity(), SurfaceHolder.Callback {
 
     fun leave() {
         moveTaskToBack(true)
+    }
+
+    private var shaded = false
+
+    /** `chosen`: somebody decided about it. Until then the test version can be photographed, for its own tests. */
+    fun shade(on: Boolean, chosen: Boolean) {
+        shaded = chosen || applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0
+        if (on && shaded) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    /** Before Android 13 the recent apps show what's on the screen now. */
+    override fun onPause() {
+        if (Build.VERSION.SDK_INT < 33 && shaded) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        super.onPause()
+    }
+
+    /** The page knows whether it may be seen again. */
+    override fun onResume() {
+        super.onResume()
+        page?.evaluateJavascript("window.hizouShade && window.hizouShade()", null)
+    }
+
+    private val hands = Handler(Looper.getMainLooper())
+    private val fresh = Runnable { page?.evaluateJavascript("window.hizouNew && window.hizouNew()", null) }
+
+    /** A new photo, a recording that just ended, a download: the page has it looked for. */
+    private val files = object : ContentObserver(hands) {
+        override fun onChange(self: Boolean) {
+            hands.removeCallbacks(fresh)
+            hands.postDelayed(fresh, 1500)
+        }
     }
 
     override fun onWebViewCreate(webView: WebView) {
@@ -144,11 +180,14 @@ class MainActivity : TauriActivity(), SurfaceHolder.Callback {
         Native.away(false)
         super.onStart()
         media.foreground(true)
+        contentResolver.registerContentObserver(MediaStore.Files.getContentUri("external"), true, files)
     }
 
     override fun onStop() {
         Native.away(true)
         media.foreground(false)
+        contentResolver.unregisterContentObserver(files)
+        hands.removeCallbacks(fresh)
         super.onStop()
     }
 

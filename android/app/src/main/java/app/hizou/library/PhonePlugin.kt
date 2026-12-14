@@ -33,6 +33,9 @@ import java.util.concurrent.TimeUnit
 class OnOff { var on: Boolean = false }
 
 @InvokeArg
+class Shade { var on: Boolean = true; var chosen: Boolean = false }
+
+@InvokeArg
 class Turn { var way: String = "free" }
 
 @InvokeArg
@@ -113,6 +116,13 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
             main.media.playing(on)
             invoke.resolve()
         }
+    }
+
+    /** Out of screenshots and recordings, or not (phone/shade.rs). */
+    @Command
+    fun shade(invoke: Invoke) {
+        val args = invoke.parseArgs(Shade::class.java)
+        main.runOnUiThread { main.shade(args.on, args.chosen); invoke.resolve() }
     }
 
     @Command

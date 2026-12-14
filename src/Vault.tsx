@@ -4,7 +4,7 @@ import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 import { useCallback, useEffect, useState } from 'react';
 import { bytes, dateTime, many, type Library, type Row } from './model';
 import { Button, Dialog } from './ui';
-import { vaultNews, vaultPart, vaultText, type VaultDone, type VaultJob, type VaultRoot as Root, type VaultStatus as Status } from './vaultText';
+import { vaultNews, vaultPart, vaultStuck, vaultText, type VaultDir, type VaultDone, type VaultJob, type VaultRoot as Root, type VaultStatus as Status } from './vaultText';
 
 type Say = (t: unknown) => void;
 const KEPT = { 0: 'Ordinary files', 1: 'Encrypted copy, originals stay', 2: 'Only in Hizou' } as const;
@@ -64,8 +64,19 @@ function TurnOff({ close, start }: { close: () => void; start: (args: object) =>
   );
 }
 
+/** A vault folder isn't waited for any longer. */
+function GoOn({ d, close, done }: { d: VaultDir; close: () => void; done: () => void }) {
+  const w = vaultStuck(d), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false);
+  if (!w) return null;
+  const go = () => { setBusy(true); invoke('safe_go_on', { id: d.id }).then(close, (x) => { setWrong(String(x)); setBusy(false); }).finally(done); };
+  return (
+    <Dialog title={w.title} onClose={close}><p className="hz-path">{d.path}</p><p>{w.more}</p>{wrong && <p role="alert" className="hz-wrong">{wrong}</p>}
+      <div className="hz-row"><Button variant="primary" disabled={busy} onClick={go}>{w.button.replace('…', '')}</Button><Button onClick={close}>Cancel</Button></div></Dialog>
+  );
+}
+
 export function Vault({ lib, job, busy, say, reload, openBin }: { lib: Library; job: VaultJob; busy: boolean; say: Say; reload: () => void; openBin: () => void }) {
-  const [s, setS] = useState<Status | null>(null), [open, setOpen] = useState<'' | 'on' | 'remove' | 'off'>('');
+  const [s, setS] = useState<Status | null>(null), [open, setOpen] = useState<'' | 'on' | 'remove' | 'off'>(''), [stuck, setStuck] = useState<VaultDir | null>(null);
   const look = useCallback(() => { invoke<Status>('vault_status').then(setS, say); }, []);
   // Looked at again whenever a job begins or ends, or the library changes.
   useEffect(look, [lib, !job]);
@@ -89,6 +100,8 @@ export function Vault({ lib, job, busy, say, reload, openBin }: { lib: Library; 
     <section id="vault"><h2>Maximum security</h2>
       <p>Encryption is on. Without your password or your recovery key, nobody can read your library or the files below.</p>
       {s.dirs.filter((d) => !d.here).map((d) => <p key={d.id} className="hz-wrong" role="alert">The vault folder can't be reached: {d.path}. <Button variant="ghost" onClick={async () => { const p = await folder('Where is the vault folder now?'); if (p) go('vault_folder', { path: p, id: d.id }); }}>Find it…</Button></p>)}
+      {s.dirs.map((d) => { const w = vaultStuck(d); return w && <p key={d.id} className="hz-wrong" role="alert">{w.text || d.path} <Button variant="ghost" disabled={!idle} onClick={() => setStuck(d)}>{w.button}</Button></p>; })}
+      {stuck && <GoOn d={stuck} close={() => setStuck(null)} done={() => { reload(); look(); }} />}
       {!s.keysSure && <p className="hz-wrong" role="alert">The file vault.key was damaged or changed, so your recovery key may not work any more. Your password does. Put everything back, turn encryption off and on again, and you get new keys.</p>}
       <h3>Where encrypted files go</h3>
       <div className="hz-row">{now && <span className="hz-path">{now.path}</span>}<Button disabled={!idle} onClick={async () => { const p = await folder('Where should the encrypted files go?'); if (p) go('vault_folder', { path: p }); }}>{now ? 'Use another folder' : 'Choose a folder…'}</Button></div>

@@ -81,16 +81,17 @@ export default function Phone() {
     invoke('phone_bars', { light: !dark, hidden: false }).catch(() => {});
   }, [look, v.t, !!viewer, video, !!gate]);
 
-  const begin = async () => { const s = await invoke<Start>('phone_start'); setStart(s); setPatience(s.patience); return s; };
+  const begin = async () => { const s = await invoke<Start>('phone_start'); setStart(s); setPatience(s.patience); setShots(!!s.shots); return s; };
   const openGate = async () => {
     const now = era.current;
     setSlam(false); await frame(); setGate('open');
     await wait(still() ? 50 : 1300);
     if (now === era.current) setGate('');
   };
-  /** Is there anything new in the phone's folders? Not more than once a minute. */
-  const looked = useRef(0);
-  const peek = () => { if (Date.now() - looked.current < 60_000) return; looked.current = Date.now(); invoke('phone_look').catch(say); };
+  /** Is there anything new in the phone's folders? Each time you come back, and when Android says that something changed. */
+  const looked = useRef(0), looking = useRef(false);
+  const seek = () => { looked.current = Date.now(); looking.current = true; invoke('phone_look').catch(say); };
+  const peek = () => { if (Date.now() - looked.current > 3000) seek(); };
   /** After a picture was edited or an earlier version brought back: its new cover is made. */
   const edited = () => { load().catch(say); invoke('phone_look').catch(say); };
   /** Past the password, or there was none. */
@@ -106,6 +107,37 @@ export default function Phone() {
   const putAway = () => { era.current++; setLib(null); setPages(HALL); setViewer(null); setPicked(NONE); setAsking(null); leaving.current = false; setEditing(null); setCutting(null); setJoining([]); setPlaying(null); setOpening(false); setDetail(null); setSheet(''); setStoring([]); setReadying(false); setOuting([]); setAbout(null); setMenu(null); setPinning(false); setBringing(''); setJob(''); setVault(null); setTrouble(null); setToast(''); forgetScrolls(); };
   const closeGate = async () => { byHand.current = true; setSlam(true); setGate('open'); await frame(); setGate('shut'); await wait(still() ? 0 : 260); invoke('gate_close').catch(say); };
 
+  /** Something changed while a job was running, maybe by the job itself: that's looked at after it. */
+  const later = useRef(false), fresh = useRef(() => {});
+  /** When the last look was over, and how long it took. Another app may write files all the time: there's a pause between two looks then, five times as long. */
+  const over = useRef(0), took = useRef(0), due = useRef(0);
+  fresh.current = () => {
+    if (document.hidden || shut || gate || !start?.own || !start.access) return;
+    if (vault) { later.current = true; return; }
+    const now = Date.now(), pause = looking.current && now - looked.current < 60_000 ? 1000 : over.current + Math.min(30_000, took.current * 5) - now;
+    clearTimeout(due.current);
+    if (pause > 0) due.current = window.setTimeout(() => fresh.current(), pause); else seek();
+  };
+  useEffect(() => { (window as any).hizouNew = () => fresh.current(); return () => { delete (window as any).hizouNew; }; }, []);
+
+  /** Screenshots, if somebody allowed them: not while something hidden shows, and not where a password or the recovery key is. */
+  const [shots, setShots] = useState(false), clear = shots && !shut && !gate && !!lib && (!lib.hasPin || lib.locked);
+  /** One after the other, so that the last thing that was said counts. */
+  const line = useRef(Promise.resolve());
+  const shade = (clear: boolean) => (line.current = line.current.then(() => invoke<void>('phone_shade', { clear })));
+  // A page that was loaded again may begin with the password.
+  useEffect(() => { line.current = shade(false).catch(() => {}); }, []);
+  useEffect(() => {
+    if (!shots) return;
+    let said: boolean | null = null;
+    const tell = () => { const now = clear && !document.querySelector('input[type=password],.hz-recovery,[aria-label="Recovery key"]'); if (now === said) return; said = now; line.current = shade(now).catch(() => { said = null; }); };
+    const see = new MutationObserver(tell);
+    see.observe(document.body, { childList: true, subtree: true });
+    (window as any).hizouShade = () => { said = null; tell(); };
+    tell();
+    return () => { see.disconnect(); delete (window as any).hizouShade; };
+  }, [shots, clear]);
+
   const drawn = useRef(0);
   /** What came of a job with encrypted files. */
   const ended = (d: VaultDone) => { if (d.sum?.failed) setTrouble(d); else { const said = vaultNews(d); if (said) say(said); } if (d.sum?.made) return edited(); if (d.what !== 'tidy') load().catch(say); };
@@ -118,9 +150,9 @@ export default function Phone() {
       // By itself it goes from one video to the next, so where you are goes along.
       listen<Array<{ file: number; on: boolean }>>('player-tabs', (e) => { const on = e.payload.find((t) => t.on); if (!on || leaving.current) return; setFile(on.file); setViewer((v) => { const i = v ? v.ids.indexOf(on.file) : -1; return v && i >= 0 && i !== v.i ? { ...v, i } : v; }); }),
       listen<string>('notice', (e) => say(e.payload)),
-      listen<{ what: string; done: number; total: number } | null>('job', (e) => { const j = e.payload; setJob(!j ? '' : j.total ? `${j.what}, ${j.done.toLocaleString()} of ${j.total.toLocaleString()}` : j.what); }),
+      listen<{ what: string; done: number; total: number } | null>('job', (e) => { const j = e.payload; if (!j) { over.current = Date.now(); if (looking.current) { looking.current = false; took.current = over.current - looked.current; } } setJob(!j ? '' : j.total ? `${j.what}, ${j.done.toLocaleString()} of ${j.total.toLocaleString()}` : j.what); }),
       listen<VaultJob>('vault', (e) => setVault(e.payload)),
-      listen<VaultDone>('vault-done', (e) => { setVault(null); ended(e.payload); }),
+      listen<VaultDone>('vault-done', (e) => { setVault(null); ended(e.payload); if (later.current) { later.current = false; seek(); } }),
       listen<number[][]>('covers', (e) => { newCovers(e.payload); clearTimeout(drawn.current); drawn.current = window.setTimeout(() => setLib((l) => l && { ...l }), 300); }),
       listen<{ new?: number; changed?: boolean; error?: string }>('looked', (e) => { const l = e.payload; if (l.error) return say(l.error); if (l.new) say(`${many(l.new, 'new file')} in your folders`); if (l.changed) load().catch(say); }),
       listen<boolean>('locked', (e) => { putAway(); if (e.payload) { setShut(true); setSlam(false); setGate('shut'); } else load().catch(say); }),
@@ -275,7 +307,7 @@ export default function Phone() {
             {v.t === 'hall' ? <Hall {...{ lib, world, surprise }} job={vault ? vaultText(vault) : job} lit={gate !== 'shut'} go={(d) => go(d.t === 'tags' ? { t: 'search' } : d)} worlds={() => setSheet('worlds')} settings={() => go({ t: 'settings' })} unlock={() => setSheet('pin')} shut={closeGate} />
               : v.t === 'bin' ? <div className="ph-page"><Bin phone has={start?.bin} Frame={InSheet} say={say} locked={lib?.locked} changed={() => { load().catch(say); invoke('phone_look').catch(say); }}
                 title={(n, clear) => <header className="ph-bar">{n ? <IconButton icon="close" label="Stop selecting" onClick={clear} /> : <IconButton icon="back" label="Back" onClick={back} />}<b>{n ? `${n.toLocaleString()} selected` : 'Bin'}</b></header>} /></div>
-              : v.t === 'settings' && start ? <Settings unlock={() => setSheet('pin')} {...{ lib, job, vault, patience, setPatience, theme, setTheme, autoTurn, setAutoTurn, film, setFilm, back, say }} openBin={() => go({ t: 'bin' })} start={start!} away={lib?.away ?? 0} from={start?.from ?? null} shut={closeGate} reload={() => load().catch(say)} bring={setBringing} />
+              : v.t === 'settings' && start ? <Settings unlock={() => setSheet('pin')} {...{ lib, job, vault, patience, setPatience, shots, setShots, theme, setTheme, autoTurn, setAutoTurn, film, setFilm, back, say }} openBin={() => go({ t: 'bin' })} start={start!} away={lib?.away ?? 0} from={start?.from ?? null} shut={closeGate} reload={() => load().catch(say)} bring={setBringing} />
               : lib ? <Wall more={v.t === 'folder' && lib.folders.get(v.id)?.safe === 1 ? () => setMenu(lib.folders.get(v.id)!) : null} {...{ lib, top, change, back, go, list, sort, mode, size, asked, picked, setPicked }} deep={!BAR.some(([b]) => b.t === v.t)} tools={() => setSheet('sort')}
                 open={(i) => { const e = list[i]; if (picked.size) { if (e?.row) pick(e.row.id); } else if (e?.folder) go({ t: 'folder', id: e.folder.id }); else if (e) openRow(e.row); }} hold={(i) => { const r = list[i]?.row; if (r) pick(r.id); }} />
               : <div className="hz-none"><p role="status">Opening your library…</p></div>}</div>}

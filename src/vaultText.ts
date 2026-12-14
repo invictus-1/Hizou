@@ -5,10 +5,25 @@ export type VaultJob = { what: string; done: number; total: number; bytes: numbe
 type Sum = { done: number; bytes: number; failed: number; why: string[]; repaired: number; renewed: number; stopped: boolean; full: boolean; others: number; /** The new video, when one was cut. */ made?: number | null };
 export type VaultDone = { what: string; sum?: Sum; error?: string };
 export type VaultRoot = { id: number; path: string; guard: number; files: number; bytes: number; sealed: number; sealedBytes: number; originals: number; /** One of the vault's own folders (Store.tsx). */ safe?: boolean };
+export type VaultDir = { id: number; path: string; here: boolean; now: boolean; free: number | null; /** Its list has to be read before anything else. */ waits: boolean; /** It has files that aren't shown, as its list can't be read. */ unread: boolean; /** The library has files in it. */ used: boolean };
 export type VaultStatus = {
-  on: boolean; dirs: Array<{ id: number; path: string; here: boolean; now: boolean; free: number | null }>; roots: VaultRoot[]; checked: number | null; backup: string | null; backupAt: number | null; backedUp: boolean; keysSure: boolean;
+  on: boolean; dirs: VaultDir[]; roots: VaultRoot[]; checked: number | null; backup: string | null; backupAt: number | null; backedUp: boolean; keysSure: boolean;
   waiting: number; untagged: number; deleted: number; replaced: number; running: VaultJob; last: VaultDone | null;
 };
+
+/** What's wrong with a vault folder, and the way out of it. Null if there's none, or none is needed. */
+export function vaultStuck(d: VaultDir): { text: string; button: string; title: string; more: string } | null {
+  if (d.waits) return {
+    text: `Hizou put an older library back. The list in ${d.path} says which folders were hidden since, ${d.here ? "and it can't be read" : "but that folder can't be reached"}. Until then your PIN hides everything in the vault's folders, and nothing is deleted for good.`,
+    button: 'Go on without it…', title: 'Go on without this list?', more: `Nothing is deleted. But folders you hid after that backup was made can show again until you hide them.${d.here ? '' : ' If you can still connect the drive, do that instead.'}`,
+  };
+  if (d.unread) return {
+    text: `Some files in ${d.path} aren't shown, because the list that says where they belong can't be read. Some of them may be from a hidden folder.`,
+    button: 'Show them…', title: 'Show these files?', more: 'They go where they were first. If some were in a hidden folder, they show until you hide them again.',
+  };
+  if (!d.here && !d.used && !d.now) return { text: '', button: 'Forget it…', title: 'Forget this folder?', more: "Your library has no file in it. If it turns up again, choose it as the folder for encrypted files, and Hizou finds what's in it." };
+  return null;
+}
 
 export const vaultText = (j: NonNullable<VaultJob>) => j.what + (j.total > 0 ? ` ${Math.min(j.done + 1, j.total).toLocaleString()} of ${j.total.toLocaleString()}` : '');
 export const vaultPart = (j: NonNullable<VaultJob>) => (j.all > 0 ? j.bytes / j.all : j.total > 0 ? j.done / j.total : 1) * 100;

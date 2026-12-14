@@ -5,6 +5,7 @@ mod bring;
 mod finger;
 pub mod own;
 pub mod order;
+pub mod shade;
 pub mod stage;
 
 use crate::db::{self, Lib};
@@ -15,7 +16,7 @@ use crate::problems::{self, note, Detail};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use tauri::plugin::PluginHandle;
 use tauri::{AppHandle, Emitter, Manager, State, Wry};
 
@@ -162,7 +163,7 @@ fn phone_start(lib: State<Lib>) -> Res<Value> {
         p["free"] = json!(p["path"].as_str().and_then(|at| secure::free(Path::new(at))));
     }
     Ok(json!({ "access": files["on"], "places": places, "bin": files["bin"], "left": left.map(|p| p.to_string_lossy().into_owned()), "patience": patience(&lib), "new": library::is_empty(&lib) && from.is_none(),
-        "from": from.as_ref().map(|p| p.to_string_lossy().into_owned()), "there": from.is_none_or(|p| p.join("files").is_dir()), "own": own::any(&lib)? }))
+        "from": from.as_ref().map(|p| p.to_string_lossy().into_owned()), "there": from.is_none_or(|p| p.join("files").is_dir()), "own": own::any(&lib)?, "shots": lib.meta(library::SHOTS).as_deref() == Some("1") }))
 }
 
 /// Android's own screen, where Hizou is allowed to read folders.
@@ -305,7 +306,7 @@ fn phone_leave() -> Res<()> {
 
 /// Answers nothing but the gate while that's shut.
 fn gated(handler: impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static) -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
-    const ALSO: [&str; 4] = ["phone_bars", "phone_edges", "phone_leave", "phone_turn"];
+    const ALSO: [&str; 5] = ["phone_shade", "phone_bars", "phone_edges", "phone_leave", "phone_turn"];
     move |invoke| {
         let what = invoke.message.command();
         if !ALSO.contains(&what) && gate::refuses(&invoke.message.webview_ref().state::<Lib>(), what) {
@@ -422,6 +423,7 @@ pub fn run() {
             secure::vault_off,
             safe::safe_in,
             safe::safe_out,
+            safe::safe_go_on,
             safe::safe_make,
             safe::safe_change,
             safe::safe_remove,
@@ -429,6 +431,8 @@ pub fn run() {
             safe::safe_rename,
             secure::vault_stop,
             phone_patience,
+            shade::phone_shade,
+            shade::phone_shots,
             phone_turn,
             phone_bars,
             phone_edges,

@@ -86,7 +86,7 @@ Hizou for Android keeps your phone's photos and videos private, the same way as 
 
 To install it, open `Hizou-<version>.apk` from the [latest release](https://github.com/invictus-1/Hizou/releases/latest) on your phone. Your browser or file manager asks once whether it may install apps. It needs Android 9 or newer on a 64-bit phone.
 
-Hizou asks for **All files access**, so it can read your folders and keep its encrypted ones. It has **no internet permission at all**, so nothing can leave the phone. That also means it can't look for updates. To update, install the newer APK over it, and your library stays. Screenshots and the recent-apps preview of Hizou stay blank.
+Hizou asks for **All files access**, so it can read your folders and keep its encrypted ones. It has **no internet permission at all**, so nothing can leave the phone. That also means it can't look for updates. To update, install the newer APK over it, and your library stays. Screenshots of Hizou stay black unless you allow them in its settings, and its recent-apps preview stays blank.
 
 Still to come: your PC's library over your home Wi-Fi.
 

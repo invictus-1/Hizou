@@ -557,6 +557,8 @@ impl Save<'_> {
         self.describe(&tx, id)?;
         self.like(&tx, item)?;
         tx.commit().map_err(err)?;
+        drop(db);
+        crate::safe::keep(lib);
         Ok(id)
     }
 
@@ -724,6 +726,7 @@ impl Save<'_> {
             Ok((item, marks))
         });
         let (item, marks) = saved.inspect_err(|_| self.unsealed(&blob, &at))?;
+        crate::safe::keep(lib);
         self.forget_pictures(item, &marks);
         Ok(p.id)
     }
@@ -1544,6 +1547,7 @@ mod tests {
     /// In the vault's own folders, which are on no disk.
     #[test]
     fn cutting_in_the_vaults_own_folders() {
+        let _one = crate::safe::tests::TURN.lock().unwrap_or_else(|e| e.into_inner());
         let s = set("own-folders");
         let before = std::fs::read(s.pics.join("day.mp4")).unwrap();
         on(&s, 0);

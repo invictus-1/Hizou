@@ -16,6 +16,7 @@ Numbers are little endian. Text is UTF-8.
 | `<vault folder>\vault.key` | The master key, sealed. The same file is in `%APPDATA%\Hizou` and its `backups` folder. |
 | `<vault folder>\places.hzi`, `places.old.hzi` | Where the files are now that were moved into the vault one by one, and the list before that one. Not there before the first. |
 | `%APPDATA%\Hizou\library.vdb`, `auto.vdb`, `backups\*.vdb` | The library, encrypted SQLite databases. |
+| `%APPDATA%\Hizou\vault.list` | The newest list of places, and what else a backup of the library can't know. |
 | `%APPDATA%\Hizou\media\*\*.hzp` | Covers and previews. |
 | `%APPDATA%\Hizou\library.db` | An empty database that says version 1000, so an older Hizou asks for an update. |
 
@@ -81,13 +82,27 @@ encrypted file never changes, so it only knows where it was first. This list say
 written like a picture with the name `places`, and it's JSON inside:
 
 - `turn` goes up each time. Of the two lists, the highest one that opens counts.
+  If `places.hzi` doesn't open, Hizou doesn't rely on the older one to say what's hidden.
 - `folders` has every folder, also the empty ones, such as `Trips/Japan`.
-- `hidden` has the ones that only show with the PIN. The PIN itself is only in the library.
+- `hidden` has the ones that only show with the PIN. The PIN itself is never in here.
 - `files` goes from an encrypted file's name (`….hzv`) to where it is: `Trips/Japan/sea.jpg`.
 
 Without the list nothing is lost but the newer names and folders: each file still says where it came from.
 Files that were made in there, such as an edited copy, have `<Vault>\Trips\sea.jpg` as their `path`
 (`/<Vault>/Trips/sea.jpg` on a phone), which can't be a real folder.
+
+## The list beside the library (vault.list)
+
+Written like a picture with the name `beside`, before any list in a vault folder. It's only for the library
+it's beside: after an older backup of that was put back, it says which folders were hidden since, without
+waiting for a drive that's away. `places` is the list of places, `dirs` has the vault folders and `now` the
+one for new files, `pin` is the PIN as the library keeps it (Argon2id), and `private` has the ordinary folders
+that only show with it. `came` has the files in hidden folders that were in an ordinary one first: their number in
+the library, which of the folders in `from` they were in, their size and time there, and where their encrypted file
+is (which of `dirs`, and its name). `run` is the number in `vault.run` beside it, which goes up each time Hizou
+opens the library. The list only counts with the same number, and not while `vault.list.old` is there: that file
+says that a newer list couldn't be written. Losing it loses nothing: Hizou reads the lists in the vault folders then, and hides
+the vault's folders until it has read all of them.
 
 ## The library (.vdb)
 

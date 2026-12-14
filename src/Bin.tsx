@@ -6,13 +6,13 @@ import { bytes, dateTime, many, mediaUrl, shownPath } from './model';
 import type { Say } from './Panels';
 import { Button, cx, Icon } from './ui';
 
-export type Binned = { key: string; file: number; item: number; name: string; place: string; video: boolean; older: boolean; here: boolean; at: number; until: number; size: number; cover: boolean; android: boolean };
+export type Binned = { key: string; file: number; item: number; name: string; place: string; video: boolean; older: boolean; here: boolean; at: number; until: number; size: number; cover: boolean; android: boolean; /** It was in the bin of an older library that was put back, so it doesn't go by itself. */ stays?: boolean };
 type Done = { done: number; failed: number; why: string | null; only: number; sealed?: number };
 /** How the PC and the phone each show a question or one file. */
 export type Frame = (p: { title: string; onClose: () => void; children: (close: () => void) => React.ReactNode }) => React.ReactNode;
 
 const DAY = 864e5;
-export const left = (b: Binned) => { const d = Math.ceil((b.until - Date.now()) / DAY); return d <= 1 ? 'Last day' : `${d} days left`; };
+export const left = (b: Binned) => { if (b.stays) return 'Stays here'; const d = Math.ceil((b.until - Date.now()) / DAY); return d <= 1 ? 'Last day' : `${d} days left`; };
 
 // A few pictures at a time, so that a big bin doesn't ask for hundreds at once.
 let busy = 0;
@@ -93,13 +93,15 @@ export function Bin({ phone, has, Frame, say, changed, title, locked }: {
     <div className={cx('hz-bin', phone ? 'ph-scroll ph-doc' : 'hz-doc')}>
       {all && !all.length && <div className="hz-none"><Icon name="trash" size={34} /><p>{phone ? 'What you delete stays here for 30 days, in case you want it back.' : 'What you delete from the vault stays here for 30 days, and so does a picture or video as it was before you edited it.'}</p></div>}
       {away > 0 && <p>{many(away, 'more file')} can't be found right now. Is {away === 1 ? 'its' : 'their'} drive or card connected?</p>}
+      {all?.some((b) => b.stays) && <p>Hizou put back an older library. What was in its Bin stays here until you restore it or delete it yourself, because you may have restored it after that backup.</p>}
       {group('Deleted', plain && has ? "Encrypted files wait in Hizou. The others are in Android's bin, where other gallery apps can see them too." : 'After 30 days they go for good. If Hizou wasn\'t opened for over a month, they wait another 30.', deleted, true)}
       {group('Earlier versions', 'Pictures and videos as they were before they were edited or changed.', older, false)}
       {!phone && all && <p>Files that aren't encrypted go to the Windows Recycle Bin. Open it on your desktop to get those back.</p>}
     </div>
     {on.size > 0 && <div className="hz-bin-bar"><Button variant="primary" icon="undo" disabled={work} onClick={() => (swaps(picked) ? setAsk({ list: picked, what: 'back' }) : run('bin_restore', picked))}>Restore {on.size.toLocaleString()}</Button><Button variant="danger" icon="trash" disabled={work} onClick={() => setAsk({ list: picked, what: 'gone' })}>Delete now</Button></div>}
     {open && <Frame title={open.name} onClose={() => setOpen(null)}>{(close) => <div className="hz-bin-one"><Pic b={open} longest={1600} />
-      <dl><dt>It was in</dt><dd className="hz-path">{shownPath(open.place)}</dd><dt>{open.older ? 'Replaced' : 'Deleted'}</dt><dd>{dateTime(open.at)}</dd><dt>Stays until</dt><dd>{dateTime(open.until)}</dd><dt>Size</dt><dd>{bytes(open.size)}</dd></dl>
+      <dl><dt>It was in</dt><dd className="hz-path">{shownPath(open.place)}</dd><dt>{open.older ? 'Replaced' : 'Deleted'}</dt><dd>{dateTime(open.at)}</dd><dt>Stays until</dt><dd>{open.stays ? 'you delete it' : dateTime(open.until)}</dd><dt>Size</dt><dd>{bytes(open.size)}</dd></dl>
+      {open.stays && <p>This was in the Bin of an older library that Hizou put back. You may have restored it after that backup, so it's never deleted by itself.</p>}
       {open.older && <p>{open.here && !open.video ? 'This takes the place of the picture as it is now, which is then kept here for 30 days.' : 'This comes back as a file of its own, under another name if its own is taken.'}</p>}
       <div className="hz-row"><Button variant="primary" icon="undo" disabled={work} onClick={() => run('bin_restore', [open], close)}>Restore</Button><Button variant="danger" icon="trash" disabled={work} onClick={() => { setAsk({ list: [open], what: 'gone' }); close(); }}>Delete now</Button></div></div>}</Frame>}
     {ask && <Frame title={ask.what === 'back' ? `Restore ${many(ask.list.length, 'file')}?` : ask.list.length === 1 ? `Delete ${ask.list[0].name} for good?` : `Delete ${many(ask.list.length, 'file')} for good?`} onClose={() => setAsk(null)}>{(close) => <div className="hz-bin-one">

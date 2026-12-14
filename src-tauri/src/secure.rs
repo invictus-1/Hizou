@@ -544,6 +544,7 @@ pub fn encrypt_library(lib: &Lib, file: &KeyFile, keys: Arc<Keys>) -> Res<()> {
         }
     }
     *lib.key_file.lock().unwrap_or_else(|e| e.into_inner()) = Some(file.clone());
+    first_run(lib);
     Ok(())
 }
 
@@ -571,7 +572,8 @@ pub fn tidy(lib: &Lib, say: &dyn Fn(&str, u64, u64), stop: &dyn Fn() -> bool) ->
     // Half of an ordinary copy, from a time Hizou was cut off.
     for p in list(".").into_iter().chain(list("backups")).chain(list("archive")) {
         let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        if name.contains(".partial") && !name.contains(".vdb.partial") && !name.starts_with(KEY_FILE) {
+        // (Not the key, and what's beside the library: they may just be being written.)
+        if name.contains(".partial") && !name.contains(".vdb.partial") && !name.starts_with("vault.") {
             gone(&p)?;
         }
     }
@@ -803,7 +805,11 @@ pub fn decrypt_library(lib: &Lib, say: &dyn Fn(&str, u64, u64)) -> Res<()> {
     let db = lib.db();
     // (The vault's own folders are there again, as they were, when there's a vault.)
     db.execute(&format!("update roots set videos=0,images=0 where {}", db::safe_root("roots")), []).map_err(err)?;
-    db.execute_batch("delete from vaults; update roots set guard=0; delete from meta where key in ('vault_dir','vault_backup','vault_backup_at','vault_checked','vault_newer');").map_err(err)
+    db.execute_batch("delete from vaults; update roots set guard=0; delete from meta where key in ('vault_dir','vault_backup','vault_backup_at','vault_checked','vault_newer','places_unsure','places_unread','places_unseen','places_went','bin_stays');").map_err(err)?;
+    for n in [safe::BESIDE, safe::BESIDE_OLD] {
+        let _ = std::fs::remove_file(lib.dir.join(n));
+    }
+    Ok(())
 }
 
 /* ---------- the files ---------- */
@@ -1633,12 +1639,18 @@ pub fn adopt(lib: &Lib) -> Res<usize> {
 /// On the phone, the folder from the PC is gone through once, if it came without a library.
 pub fn adopt_from(lib: &Lib, pc: bool) -> Res<usize> {
     let Some(keys) = lib.keys() else { return Ok(0) };
+    // What the lists say comes first. After that nothing on its way is where it was then.
+    safe::restored(lib)?;
     safe::recover(lib)?;
     let dirs: Vec<_> = vault_dirs(&lib.db()).into_iter().filter(|d| pc || d.0 != db::FROM_PC).collect();
     // The newest list first: a file can be in one vault folder, and where it belongs in another one's.
-    let mut lists: Vec<vault::Places> = dirs.iter().filter(|d| d.0 != db::FROM_PC).filter_map(|d| vault::Places::read(&keys, &d.1)).collect();
-    lists.sort_by_key(|l| std::cmp::Reverse(l.turn));
-    safe::restored(lib)?;
+    let lists = safe::lists(lib, &keys);
+    let waits = safe::waits(&lib.db())?;
+    // With a PIN, and a list that can't be read: another one may be older, and not know what was hidden since.
+    let damaged: Vec<i64> = if lib.meta("pin").is_none() || safe::Beside::newest(lib, &keys).is_some_and(|b| !b.lacks) { Vec::new() } else {
+        dirs.iter().filter(|d| d.0 != db::FROM_PC && d.1.is_dir() && vault::Places::sure(&keys, &d.1).is_err()).map(|d| d.0).collect()
+    };
+    let mut unread: Vec<i64> = Vec::new();
     // By the file's own name, which is never used twice: one vault folder can have several addresses.
     let mut known: HashMap<String, String> = {
         let db = lib.db();
@@ -1648,8 +1660,15 @@ pub fn adopt_from(lib: &Lib, pc: bool) -> Res<usize> {
     };
     let mut new = 0;
     for (id, dir) in dirs {
-        let pcs = (id == db::FROM_PC).then(|| vault::Places::read(&keys, &dir)).flatten();
+        let own = id != db::FROM_PC;
+        let pcs = if own { None } else {
+            // Nobody knows what's hidden there, then.
+            vault::Places::sure(&keys, &dir).map_err(|e| format!("{e} It says which files are hidden, so Hizou doesn't open this folder without it. Copy it from your PC again, or open it with Hizou on a PC."))?
+        };
         pcs.as_ref().map_or(Ok(()), |l| safe::fill_in(lib, l, true))?;
+        // Files that no list knows are only taken in once there's no list that can't be read. (One that's damaged says
+        // nothing any more. Without a PIN nothing is hidden, so nothing can show that shouldn't.)
+        let blind = own && (waits || (vault::Places::sure(&keys, &dir).is_err() && (lib.meta("pin").is_some() || vault::Places::look(&keys, &dir).is_err())));
         let mut all = Vec::new();
         vault::find_sealed(&dir.join("files"), &mut all);
         for p in all {
@@ -1669,13 +1688,25 @@ pub fn adopt_from(lib: &Lib, pc: bool) -> Res<usize> {
                 }
                 continue;
             }
+            if own && !waits && !damaged.is_empty() {
+                unread.extend(&damaged);
+                unread.sort_unstable();
+                unread.dedup();
+                continue;
+            }
+            let list = if own { lists.iter().find(|l| l.files.contains_key(&name.to_lowercase())) } else { pcs.as_ref() };
+            if blind && list.is_none() {
+                if !waits && !unread.contains(&id) {
+                    unread.push(id);
+                }
+                continue;
+            }
             let Ok(was) = vault::Sealed::open(&keys, &p).map(|s| s.meta) else { continue };
-            let list = if id == db::FROM_PC { pcs.as_ref() } else { lists.iter().find(|l| l.files.contains_key(&name.to_lowercase())) };
-            let meta = safe::home(list, &name, &was, id == db::FROM_PC);
-            if let Some(l) = list.filter(|_| id != db::FROM_PC) {
+            let meta = safe::home(list, &name, &was, !own);
+            if let Some(l) = list.filter(|_| own) {
                 safe::hide_as(&lib.db(), l, &name)?;
             }
-            if id != db::FROM_PC && p.is_file() && safe::follow(lib, &blob, &was, &meta)? {
+            if own && p.is_file() && safe::follow(lib, &blob, &was, &meta)? {
                 new += 1;
                 known.insert(name.to_lowercase(), blob);
                 continue;
@@ -1690,18 +1721,27 @@ pub fn adopt_from(lib: &Lib, pc: bool) -> Res<usize> {
             }
         }
     }
+    safe::unread(lib, &unread)?;
     // An old address that leads nowhere, with nothing left that needs it.
-    let db = lib.db();
-    for (id, _) in vault_dirs(&db).into_iter().filter(|d| !d.1.is_dir()) {
-        db.execute(
-            "delete from vaults where id=?1 and not exists(select 1 from files where blob like ?1||'/%') and not exists(select 1 from vault_trash where blob like ?1||'/%')
-             and not exists(select 1 from meta where key='vault_dir' and value=?1||'')",
-            [id],
-        )
-        .map_err(err)?;
+    let away: Vec<i64> = vault_dirs(&lib.db()).into_iter().filter(|d| !d.1.is_dir()).map(|d| d.0).collect();
+    let mut forgot = 0;
+    if !away.is_empty() {
+        let needed = safe::needed(lib, &keys)?;
+        let db = lib.db();
+        for id in away.iter().filter(|i| !needed.contains(i)) {
+            forgot += db.execute(UNUSED, [id]).map_err(err)?;
+        }
+    }
+    // (Or else the list beside the library brings the address back at the next start.)
+    if new > 0 || forgot > 0 {
+        safe::keep(lib);
     }
     Ok(new)
 }
+
+/// Forgets a vault folder that the library knows nothing in, and that isn't the one for new files.
+pub const UNUSED: &str = "delete from vaults where id=?1 and not exists(select 1 from files where blob like ?1||'/%') and not exists(select 1 from vault_trash where blob like ?1||'/%')
+    and not exists(select 1 from meta where key='vault_dir' and value=?1||'')";
 
 pub fn take_in(db: &mut Connection, blob: &str, m: &Meta) -> Res<bool> {
     let path = Path::new(&m.path);
@@ -1838,8 +1878,9 @@ fn empty_some(lib: &Lib, all: bool, only: Option<&HashSet<String>>) -> Res<usize
     // (Those at 0 were to go right away.)
     let limit = if all { i64::MAX } else { old.unwrap_or(1) };
     let old: Vec<String> = db.prepare(&format!("select blob from vault_trash where at<?1{}", if all { seen_bin(lib) } else { "" })).map_err(err)?.query_map([limit], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
-    let mut n = 0;
-    for b in old.into_iter().filter(|b| !db::from_pc(b) && only.is_none_or(|o| o.contains(b))) {
+    let stays = staying(&db)?;
+    let mut went = Vec::new();
+    for b in old.into_iter().filter(|b| !db::from_pc(b) && only.is_none_or(|o| o.contains(b)) && (all || !stays.contains(safe::bare(b)))) {
         let Some(p) = blob_path(&db, &b) else { continue };
         // First it's written down that it goes: cut off now, the next start does the rest.
         let at: i64 = db.query_row("select at from vault_trash where blob=?1", [&b], |r| r.get(0)).map_err(err)?;
@@ -1849,12 +1890,17 @@ fn empty_some(lib: &Lib, all: bool, only: Option<&HashSet<String>>) -> Res<usize
         // Not while its drive is away: it would come back as a file nobody knows.
         if std::fs::remove_file(&p).is_ok() || (!p.exists() && p.ancestors().nth(3).is_some_and(|d| d.is_dir())) {
             db.execute("delete from vault_trash where blob=?1", [&b]).map_err(err)?;
-            n += 1;
+            went.push(b);
         } else {
             db.execute("update vault_trash set at=?2 where blob=?1", params![b, at]).map_err(err)?;
         }
     }
-    Ok(n)
+    safe::went(&db, &went)?;
+    drop(db);
+    if !went.is_empty() {
+        safe::keep(lib);
+    }
+    Ok(went.len())
 }
 
 /// The library was put back from somewhere: everything in the bin gets its 30 days again. Also what was to go
@@ -1866,21 +1912,62 @@ pub fn begin_anew(db: &Connection) -> Res<()> {
     for b in soon.iter().filter(|b| !gone(db, b)) {
         db.execute("update vault_trash set at=?2 where blob=?1", params![b, now()]).map_err(err)?;
     }
-    Ok(())
+    db.execute("insert or replace into meta select ?1,group_concat(substr(blob,instr(blob,'/')+1)) from vault_trash where at>0 having count(*)>0", [STAYS]).map(|_| ()).map_err(err)
+}
+
+/// What was in the bin of a library that was put back: it may have come back from there since, and then it's the only
+/// one. So it never goes by itself, only when somebody deletes it.
+pub const STAYS: &str = "bin_stays";
+
+/// The ones of those that are still in the bin, by their own names: the vault folder can have another address by now.
+pub fn staying(db: &Connection) -> Res<HashSet<String>> {
+    let all: Option<String> = db.query_row("select value from meta where key=?1", [STAYS], |r| r.get(0)).optional().map_err(err)?;
+    let Some(all) = all else { return Ok(HashSet::new()) };
+    let mut st = db.prepare("select blob from vault_trash where at>0").map_err(err)?;
+    let there: HashSet<String> = st.query_map([], |r| r.get::<_, String>(0)).map_err(err)?.map(|b| b.map(|b| safe::bare(&b).to_lowercase()).map_err(err)).collect::<Res<_>>()?;
+    let left: HashSet<String> = all.split(',').filter(|b| there.contains(&b.to_lowercase())).map(str::to_string).collect();
+    if left.is_empty() {
+        db.execute("delete from meta where key=?1", [STAYS]).map_err(err)?;
+    } else if left.len() < all.split(',').count() {
+        db.execute("insert or replace into meta values(?1,?2)", [STAYS, &left.iter().cloned().collect::<Vec<_>>().join(",")]).map_err(err)?;
+    }
+    Ok(left)
 }
 
 /// Counts the times the library was opened, in it and beside it. One that's behind was put back from
 /// somewhere: what it says was deleted long ago may have been brought back since, so the time starts anew.
 pub fn count_run(lib: &Lib) -> Res<()> {
+    count(lib, true)
+}
+
+/// How often it was opened, as it says beside the library.
+pub fn run_beside(lib: &Lib) -> Option<u64> {
+    // (Another program may just be looking at it. That isn't the same as none.)
+    let read = || match std::fs::read_to_string(lib.dir.join("vault.run")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        other => Ok(other.ok()),
+    };
+    safe::patiently(read).ok().flatten().and_then(|v| v.trim().parse::<u64>().ok())
+}
+
+/// Encryption was turned on just now, or a library came from the PC. This counts as the first time: the next start isn't one after a backup.
+pub fn first_run(lib: &Lib) {
+    let n = (lib.meta("vault_run").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0).max(run_beside(lib).unwrap_or(0)) + 1).to_string();
+    if vault::write_whole(&lib.dir.join("vault.run"), n.as_bytes()).is_ok() {
+        let _ = lib.set_meta("vault_run", Some(&n));
+    }
+}
+
+fn count(lib: &Lib, opened: bool) -> Res<()> {
     let beside = lib.dir.join("vault.run");
     let here = lib.meta("vault_run").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
-    let there = std::fs::read_to_string(&beside).ok().and_then(|v| v.trim().parse::<u64>().ok());
+    let there = run_beside(lib);
     if there.is_none_or(|n| n > here) {
         begin_anew(&lib.db())?;
-    }
-    if there.is_none_or(|n| n > here) {
         safe::behind(&lib.db())?;
         let _ = safe::restored(lib);
+    } else if opened {
+        let _ = safe::begin(lib);
     }
     let next = here.max(there.unwrap_or(0)) + 1;
     lib.set_meta("vault_run", Some(&next.to_string()))?;
@@ -1891,7 +1978,7 @@ pub fn count_run(lib: &Lib) -> Res<()> {
 pub fn undelete(lib: &Lib, only: Option<&HashSet<String>>) -> Res<usize> {
     let wanted = |b: &str| only.is_none_or(|o| o.contains(b));
     lib.expires_before(); // keeps an eye on the clock
-    count_run(lib)?; // a backup from before this mustn't count as the same
+    count(lib, false)?; // a backup from before this mustn't count as the same
     let mut db = lib.db();
     let tx = db.transaction().map_err(err)?;
     let all: Vec<(String, i64)> = tx.prepare(&format!("select blob,file_id from vault_trash where replaced=0{} order by at desc", seen_bin(lib))).map_err(err)?.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
@@ -1924,6 +2011,11 @@ pub fn undelete(lib: &Lib, only: Option<&HashSet<String>>) -> Res<usize> {
         }
     }
     show_roots(&db)?;
+    drop(db);
+    // (If one of them is deleted again, that's 30 days like any other.)
+    staying(&lib.db())?;
+    // Right away: an older library that's put back would still have them in the bin, and that's emptied.
+    safe::keep(lib);
     Ok(n)
 }
 
@@ -2084,7 +2176,9 @@ pub fn vault_status(lib: State<Lib>) -> Res<Value> {
     let backed_up = lib.meta("vault_backup_at").is_some() && lib.meta("vault_newer").is_none();
     let (checked, backup, backup_at) = (int("vault_checked"), lib.meta("vault_backup"), int("vault_backup_at"));
     let db = lib.db();
-    let dirs: Vec<Value> = vault_dirs(&db).into_iter().map(|(id, p)| json!({ "id": id, "path": p.to_string_lossy(), "here": p.is_dir(), "now": Some(id) == here, "free": free(&p) })).collect();
+    let (waits, unread) = safe::told(&db)?;
+    let used = |id: i64| db.query_row("select exists(select 1 from files where blob like ?1||'/%') or exists(select 1 from vault_trash where blob like ?1||'/%') or exists(select 1 from moving where blob like ?1||'/%')", [id], |r| r.get::<_, bool>(0)).map_err(err);
+    let dirs = vault_dirs(&db).into_iter().map(|(id, p)| Ok(json!({ "id": id, "path": p.to_string_lossy(), "here": p.is_dir(), "now": Some(id) == here, "free": free(&p), "waits": waits.contains(&id), "unread": unread.contains(&id), "used": used(id)? }))).collect::<Res<Vec<Value>>>()?;
     let ready = to_do(&lib, false).replace(" order by i.kind, f.added, f.id", "");
     let roots = crate::library::list(
         &db,
@@ -2190,7 +2284,9 @@ pub fn vault_folder(lib: State<Lib>, path: String, id: Option<i64>) -> Res<()> {
     match id {
         Some(id) => repoint(&lib, id, Path::new(&path)),
         None => use_dir(&lib, &own_folder(Path::new(&path), "Hizou Vault")),
-    }
+    }?;
+    safe::keep(&lib);
+    Ok(())
 }
 
 /// How a folder is kept. Going back to ordinary files is `vault_put_back`.
@@ -2316,13 +2412,18 @@ pub fn wake(app: &AppHandle) {
         let _ = empty_trash(&lib, false);
     }
     crate::edit::forget_old(&lib);
-    let _ = start(app, "tidy", |lib, go| {
+    let begun = start(app, "tidy", |lib, go| {
+        // First: what's beside the library only counts if it's from this time.
+        safe::keep(lib);
         sweep_all(lib);
         spread_keys(lib);
         let _ = safe::recover(lib);
         safe::keep(lib);
         tidy(lib, &|w, a, b| (go.say)(w, [a, b, 0, 0]), go.stop).map(|_| Sum::default())
     });
+    if begun.is_err() {
+        safe::keep(&lib);
+    }
 }
 
 #[cfg(test)]
@@ -3307,6 +3408,8 @@ mod tests {
         count_run(&lib).unwrap();
         lib.db().execute("update vault_trash set at=?1", [long_ago]).unwrap();
         count_run(&lib).unwrap();
+        assert_eq!(empty_trash(&lib, false).unwrap(), 0, "not what was in there then");
+        lib.set_meta(STAYS, None).unwrap();
         assert_eq!(empty_trash(&lib, false).unwrap(), 1);
         drop(lib);
         let _ = std::fs::remove_dir_all(s.base);

@@ -6,7 +6,7 @@ import { Button, cx, Icon, IconButton } from '../ui';
 import { useBack } from './back';
 import { AddFolders } from './Own';
 
-export type Start = { access: boolean; places: Array<{ path: string; name: string; free: number | null }>; patience: number; new: boolean; from: string | null; there: boolean; /** The phone has folders of its own in the library. */ own: boolean; /** Encrypted files from before Hizou was uninstalled. */ left: string | null; /** Android keeps what's deleted for a while. */ bin: boolean };
+export type Start = { access: boolean; places: Array<{ path: string; name: string; free: number | null }>; patience: number; new: boolean; from: string | null; there: boolean; /** The phone has folders of its own in the library. */ own: boolean; /** Encrypted files from before Hizou was uninstalled. */ left: string | null; /** Android keeps what's deleted for a while. */ bin: boolean; /** Screenshots and recordings are allowed. */ shots?: boolean };
 type Folders = { path: string; up: string | null; vault: boolean; folders: Array<{ name: string; path: string; vault: boolean }> };
 export const last = (path: string) => path.split('/').filter(Boolean).pop() ?? path;
 export type What = 'own' | 'pc' | 'left';

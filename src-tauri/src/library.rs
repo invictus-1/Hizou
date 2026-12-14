@@ -39,6 +39,17 @@ pub fn open(lib: &Lib) -> bool {
     lib.unlocked.load(Ordering::Relaxed)
 }
 
+/// "1": screenshots are allowed. Nothing: they aren't.
+#[cfg_attr(desktop, allow(dead_code))]
+pub const SHOTS: &str = "phone_shots";
+
+/// May screenshots and recordings show what Hizou shows right now? Only if somebody allowed it, past the password,
+/// and while the private folders are out of sight. (phone/shade.rs)
+#[cfg_attr(desktop, allow(dead_code))]
+pub fn may_be_seen(lib: &Lib) -> bool {
+    !lib.waiting() && !lib.gate_shut() && !(lib.has_pin.load(Ordering::SeqCst) && lib.unlocked.load(Ordering::SeqCst)) && lib.meta(SHOTS).as_deref() == Some("1")
+}
+
 /// `item_id in (...)` for items that may be shown right now.
 pub fn visible(open: bool) -> &'static str {
     if open {
@@ -427,7 +438,10 @@ pub fn set_root(lib: State<Lib>, id: i64, private: bool, videos: bool, images: b
     if db.query_row(&format!("select {} from roots r where id=?1", crate::db::safe_root("r")), [id], |r| r.get(0)).map_err(err)? {
         return Err("Hide or show the vault's folders where they are, under Folders.".into());
     }
-    db.execute("update roots set private=?2,videos=?3,images=?4 where id=?1", params![id, private, videos, images]).map(|_| ()).map_err(err)
+    db.execute("update roots set private=?2,videos=?3,images=?4 where id=?1", params![id, private, videos, images]).map_err(err)?;
+    drop(db);
+    crate::safe::keep(&lib);
+    Ok(())
 }
 
 fn check_pin(lib: &Lib, pin: &str) -> bool {
@@ -446,6 +460,8 @@ pub fn set_pin(lib: State<Lib>, old: String, new: String) -> Res<()> {
     if !check_pin(&lib, &old) {
         return Err("That isn't the current PIN.".into());
     }
+    #[cfg(mobile)]
+    let _shade = crate::phone::shade::before(&lib)?;
     if new.is_empty() {
         {
             let mut db = lib.db();
@@ -455,7 +471,6 @@ pub fn set_pin(lib: State<Lib>, old: String, new: String) -> Res<()> {
             tx.execute("delete from meta where key='pin'", []).map_err(err)?;
             tx.commit().map_err(err)?;
         }
-        crate::safe::keep(&lib);
     } else {
         let salt = SaltString::generate(&mut OsRng);
         let hash = Argon2::default().hash_password(new.as_bytes(), &salt).map_err(|e| e.to_string())?;
@@ -464,6 +479,7 @@ pub fn set_pin(lib: State<Lib>, old: String, new: String) -> Res<()> {
     }
     lib.has_pin.store(!new.is_empty(), Ordering::Relaxed);
     lib.unlocked.store(true, Ordering::Relaxed);
+    crate::safe::keep(&lib);
     Ok(())
 }
 
@@ -472,6 +488,8 @@ pub fn unlock(lib: State<Lib>, pin: String) -> Res<()> {
     if !check_pin(&lib, &pin) {
         return Err("Wrong PIN.".into());
     }
+    #[cfg(mobile)]
+    let _shade = crate::phone::shade::before(&lib)?;
     lib.unlocked.store(true, Ordering::Relaxed);
     Ok(())
 }
@@ -512,6 +530,31 @@ pub fn is_empty(lib: &Lib) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screenshots_only_when_allowed_and_nothing_hidden_shows() {
+        let base = std::env::temp_dir().join(format!("hizou-shots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let lib = Lib::open(&base).unwrap();
+        let set = |gate: bool, inside: bool, pin: bool, unlocked: bool| {
+            lib.has_gate.store(gate, Ordering::SeqCst);
+            lib.inside.store(inside, Ordering::SeqCst);
+            lib.has_pin.store(pin, Ordering::SeqCst);
+            lib.unlocked.store(unlocked, Ordering::SeqCst);
+            may_be_seen(&lib)
+        };
+        for chosen in [None, Some("0"), Some("x")] {
+            lib.set_meta("phone_shots", chosen).unwrap();
+            assert!(!set(false, false, false, true));
+        }
+        lib.set_meta("phone_shots", Some("1")).unwrap();
+        assert!(set(false, false, false, true), "no password and no PIN");
+        assert!(set(true, true, true, false), "past the password, private folders out of sight");
+        assert!(!set(true, true, true, true), "private folders show");
+        assert!(!set(true, false, true, false) && !set(true, false, false, true), "the gates are shut");
+        drop(lib);
+        let _ = std::fs::remove_dir_all(base);
+    }
 
     #[test]
     fn a_bigger_folder_takes_over_the_ones_inside() {

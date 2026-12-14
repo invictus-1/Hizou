@@ -73,7 +73,7 @@ fn point_at(db: &mut Connection, from: &Path) -> Res<()> {
     // These are about the PC.
     tx.execute("delete from moving", []).map_err(err)?;
     tx.execute("drop table if exists auto.problems", []).map_err(err)?;
-    tx.execute("delete from meta where key in ('problems','vault_dir','vault_run','vault_backup','vault_backup_at','vault_newer','vault_checked','stash_dir','tagger','clock','clock_high','clock_reset','places_turn','places_unsure')", []).map_err(err)?;
+    tx.execute("delete from meta where key in ('problems','vault_dir','vault_run','vault_backup','vault_backup_at','vault_newer','vault_checked','stash_dir','tagger','clock','clock_high','clock_reset','places_turn','places_unsure','places_unread','places_unseen','places_went','bin_stays','numbers_again')", []).map_err(err)?;
     tx.execute("insert or replace into meta values('phone_from',?1)", [from.to_string_lossy()]).map_err(err)?;
     tx.commit().map_err(err)
 }
@@ -120,7 +120,10 @@ fn carry(from: &Connection, db: &mut Connection, same: bool) -> Res<()> {
         copy(from, &to, "vault_trash", &format!("blob not like '{FROM_PC}/%'"), "", plain)?;
         copy(from, &to, "moving", &format!("blob not like '{FROM_PC}/%'"), "", plain)?;
         // What it knows of the vault's folders (safe.rs).
-        copy(from, &to, "meta", "key in ('places_turn','places_unsure')", "", plain)?;
+        // (A library that was just made from the PC's files has some of that too.)
+        let about = "key in ('places_turn','places_unsure','places_unread','places_unseen','places_went','bin_stays')";
+        to.execute(&format!("delete from meta where {about}"), []).map_err(err)?;
+        copy(from, &to, "meta", about, "", plain)?;
     }
     // What Hizou hid on phones without a bin: nobody else would ever delete it.
     if from.query_row("select exists(select 1 from sqlite_master where name='hidden')", [], |r| r.get(0)).map_err(err)? {
@@ -182,7 +185,7 @@ fn carry(from: &Connection, db: &mut Connection, same: bool) -> Res<()> {
         }
     }
     // (What the phone knows about its clock goes with its bin. Without it, files there could go too early.)
-    let mut keep = vec!["phone_patience", "clock", "clock_high", "clock_reset"];
+    let mut keep = vec!["phone_patience", "clock", "clock_high", "clock_reset", crate::library::SHOTS, crate::edit::AGAIN];
     if same {
         keep.extend(["vault_dir", "vault_run", "vault_checked", "vault_newer", "vault_backup", "vault_backup_at"]);
     } else {
@@ -200,6 +203,8 @@ fn carry(from: &Connection, db: &mut Connection, same: bool) -> Res<()> {
             to.execute("insert or replace into meta values(?1,?2)", params![k, v]).map_err(err)?;
         }
     }
+    // There may only be a PIN now, while a list of the phone's still has to be read.
+    crate::safe::cover(&to)?;
     to.commit().map_err(err)
 }
 
@@ -245,6 +250,12 @@ pub fn bring(lib: &Lib, from: &Path, secret: &str) -> Res<()> {
     });
     let _ = clear();
     done?;
+    // The next start isn't one after a backup.
+    if lib.meta("vault_run").is_none() {
+        secure::first_run(lib);
+    }
+    // There may be another PIN now.
+    crate::safe::keep(lib);
     // Whatever was readable until now: covers, backups.
     let _ = secure::tidy(lib, &|_, _, _| {}, &|| false);
     Ok(())

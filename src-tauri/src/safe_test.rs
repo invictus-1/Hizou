@@ -474,6 +474,7 @@ fn an_older_library_finds_the_newer_files() {
         let _ = std::fs::remove_file(base.join("data").join(e));
     }
     std::fs::write(base.join("data/library.vdb"), old).unwrap();
+    bare_if_so(&base.join("data"));
     let lib = Lib::open(&base.join("data")).unwrap();
     lib.enter(keys, false).unwrap();
     keep(&lib); // what it says about the one the library doesn't know stays in it
@@ -710,6 +711,7 @@ fn what_was_hidden_since_a_backup_stays_hidden() {
         let _ = std::fs::remove_file(data.join(e));
     }
     std::fs::write(data.join("library.vdb"), old).unwrap();
+    bare_if_so(&data);
     let lib = Lib::open(&data).unwrap();
     lib.enter(keys, false).unwrap();
     let shown = |lib: &Lib| n(lib, "select count(*) from folders d join roots r on r.id=d.root_id where r.private=0 and (d.path like '%Secret%' or d.path like '%Trips%')")
@@ -833,6 +835,7 @@ fn an_older_library_shows_nothing_that_was_hidden_since() {
             let _ = std::fs::remove_file(data.join(e));
         }
         std::fs::write(data.join("library.vdb"), old).unwrap();
+    bare_if_so(&data);
         if away {
             std::fs::rename(&vault, base.join("elsewhere")).unwrap();
         }
@@ -918,6 +921,47 @@ fn an_original_that_cant_be_read_is_waited_for() {
 
 /// A library as it is now, to be put back later.
 struct Then(Vec<u8>);
+
+thread_local!(static BARE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+/// Without the list beside the library: an older Hizou didn't write one, or it's damaged.
+fn bare_if_so(data: &Path) {
+    if BARE.get() {
+        let _ = std::fs::remove_file(data.join(BESIDE));
+    }
+}
+macro_rules! bare_too {
+    ($($f:ident)*) => {
+        mod without_the_list_beside {
+            $(
+                #[test]
+                fn $f() {
+                    super::BARE.set(true);
+                    super::$f();
+                    super::BARE.set(false);
+                }
+            )*
+        }
+    };
+}
+bare_too! {
+    what_was_hidden_since_a_backup_stays_hidden an_older_library_shows_nothing_that_was_hidden_since
+    another_picture_with_the_same_name_doesnt_take_its_place a_list_from_elsewhere_doesnt_show_what_is_hidden
+    an_ordinary_file_of_then_is_followed_into_its_folder an_old_name_is_forgotten the_backups_list_is_older
+    what_came_back_from_the_bin_stays an_older_library_put_there_by_hand_hides_too
+    what_was_deleted_in_a_hidden_folder_doesnt_show an_unknown_vault_folder_keeps_its_hidden_ones
+    what_was_on_its_way_then_is_where_it_went an_older_library_finds_the_newer_files
+    an_earlier_version_that_came_back_stays back_from_the_bin_is_written_down deleted_on_a_drive_that_comes_later
+    the_list_remembers_files_on_a_drive_thats_away a_vault_folder_thats_needed_keeps_its_address
+    a_dead_drive_can_be_given_up a_damaged_list_isnt_taken_for_one_that_was_read a_vault_folder_without_files_is_there
+    what_arrived_meanwhile_isnt_taken_away
+}
+#[cfg(windows)]
+#[test]
+fn nothing_is_deleted_while_a_list_cant_be_read_without_the_one_beside() {
+    BARE.set(true);
+    nothing_is_deleted_while_a_list_cant_be_read();
+    BARE.set(false);
+}
 impl Set {
     fn with_pin(name: &str) -> Set {
         let s = set(name);
@@ -947,6 +991,7 @@ impl Set {
         let _ = std::fs::remove_dir_all(data.join("backups"));
         std::fs::create_dir_all(data.join("backups")).unwrap();
         std::fs::write(data.join("backups/library-2026-01-01.vdb"), &then.0).unwrap();
+        bare_if_so(&data);
         let lib = Lib::open(&data).unwrap();
         lib.enter_restored(keys).unwrap();
         assert!(!data.join("library-back.vdb").exists());
@@ -1149,11 +1194,10 @@ fn what_came_back_from_the_bin_stays() {
     let only = s.lib.db().query_row("select blob from vault_trash where file_id=?1", [sea], |r| r.get::<_, String>(0)).unwrap();
     secure::undelete(&s.lib, Some(&[only].into())).unwrap();
     assert_eq!(s.has(), ["Trips/sea.png"]);
-    keep(&s.lib);
     let s = s.back(&then);
     assert_eq!((s.has(), n(&s.lib, "select count(*) from vault_trash")), (vec!["Trips/sea.png".to_string()], 1), "the other one is still in the bin");
     s.days_go_by();
-    assert_eq!((s.has(), n(&s.lib, "select count(*) from vault_trash"), blobs(&s.vault())), (vec!["Trips/sea.png".to_string()], 0, 1));
+    assert_eq!((s.has(), n(&s.lib, "select count(*) from vault_trash"), blobs(&s.vault())), (vec!["Trips/sea.png".to_string()], 1, 2), "what was in there then stays until somebody deletes it");
     done(s);
 }
 
@@ -1175,6 +1219,7 @@ fn an_older_library_put_there_by_hand_hides_too() {
         let _ = std::fs::remove_file(data.join(e));
     }
     std::fs::write(data.join("library.vdb"), &then.0).unwrap();
+    bare_if_so(&data);
     let lib = Lib::open(&data).unwrap();
     lib.enter(keys, false).unwrap();
     let s = Set { base, lib, pics, _turn };
@@ -1205,9 +1250,11 @@ fn nothing_is_deleted_while_a_list_cant_be_read() {
     let s = s.back(&then);
     let before = blobs(&s.vault());
     for _ in 0..2 {
-        s.days_go_by();
-        assert_eq!(secure::empty_trash(&s.lib, true).unwrap(), 0);
-        assert_eq!((blobs(&s.vault()), s.shows("Secret")), (before, 0));
+        if BARE.get() {
+            s.days_go_by();
+            assert_eq!(secure::empty_trash(&s.lib, true).unwrap(), 0);
+        }
+        assert_eq!((blobs(&s.vault()), s.shows("Secret"), s.lib.meta(UNSURE).is_some()), (before, 0, BARE.get()));
     }
     drop(held);
     for _ in 0..2 {
@@ -1259,7 +1306,7 @@ fn an_unknown_vault_folder_keeps_its_hidden_ones() {
             secure::use_dir(&s.lib, &s.base.join("v3")).unwrap();
             s.lib.unlocked.store(true, Ordering::Relaxed);
             put_in(&s.lib, &[id(&s.lib, "day.mp4")], None, &Originals::Delete, &QUIET).unwrap();
-            assert_eq!(s.shows("day"), 0, "until the first one was read");
+            assert_eq!(s.shows("day"), if BARE.get() { 0 } else { 1 }, "until the first one was read, if that's needed");
             secure::back_up(&s.lib, &other, &QUIET).unwrap();
         }
         let first = n(&s.lib, "select min(id) from vaults");
@@ -1323,5 +1370,1274 @@ fn what_was_on_its_way_then_is_where_it_went() {
         s.days_go_by();
         assert_eq!((s.has(), s.shows("Diary"), s.shows("Work"), n_moving(&s.lib)), (vec!["Work/hill.png".to_string(), "Work/sea.png".into()], 0, 0, 0));
     }
+    done(s);
+}
+
+fn in_the_bin(s: &Set, f: i64) {
+    secure::retire(&s.lib.db(), f, false).unwrap();
+    s.lib.db().execute("update files set missing=1 where id=?1", [f]).unwrap();
+}
+fn deleted_for_good(s: &Set, f: i64) {
+    in_the_bin(s, f);
+    secure::empty_trash(&s.lib, true).unwrap();
+}
+fn blob_of(s: &Set, f: i64) -> String {
+    s.lib.db().query_row("select blob from files where id=?1", [f], |r| r.get(0)).unwrap()
+}
+/// Is this encrypted file anywhere in the set's folder?
+fn on_disk(s: &Set, blob: &str) -> bool {
+    walk(&s.base).iter().any(|p| p.file_name().unwrap().to_string_lossy() == bare(blob))
+}
+fn list_in(s: &Set, vault: &Path) -> Places {
+    Places::sure(&s.lib.keys().unwrap(), vault).unwrap().unwrap()
+}
+fn waiting(s: &Set) -> bool {
+    waits(&s.lib.db()).unwrap()
+}
+
+/// A video was cut, and the whole one was taken out of the bin after the backup. It isn't deleted with the bin of then.
+#[test]
+fn an_earlier_version_that_came_back_stays() {
+    for only in [false, true] {
+        let s = Set::with_pin(&format!("earlier-{only}"));
+        let day = id(&s.lib, "day.mp4");
+        let trips = make(&s.lib, None, "Trips").unwrap();
+        put_in(&s.lib, &[day], Some(trips), &Originals::Delete, &QUIET).unwrap();
+        let first = blob_of(&s, day);
+        // As edit::in_vault and clip.rs do it.
+        let (vault, dir) = secure::vault_dir(&s.lib).unwrap();
+        let meta = vault::Meta { path: at(&long(SAFE, "Trips"), "day.mp4"), root: SAFE.into(), size: 0, mtime: now(), btime: None, sha256: String::new() };
+        let (made, _) = vault::seal_bytes(&s.lib.keys().unwrap(), b"a cut one", meta, &dir).unwrap();
+        secure::retire(&s.lib.db(), day, true).unwrap();
+        s.lib.db().execute("update files set blob=?2,size=9,mtime=?3,original=0 where id=?1", params![day, format!("{vault}/{made}"), now()]).unwrap();
+        let then = s.then();
+        assert_eq!(secure::undelete(&s.lib, Some(&[first.clone()].into())).unwrap(), 1);
+        if only {
+            deleted_for_good(&s, day);
+        }
+        let want = if only { 1 } else { 2 };
+        assert_eq!(s.has().len(), want);
+        let s = s.back(&then);
+        for _ in 0..3 {
+            s.days_go_by();
+            assert!(on_disk(&s, &first), "only {only}");
+            assert_eq!(s.has().len(), want, "{:?}", s.has());
+        }
+        done(s);
+    }
+}
+
+/// Nobody has to write the list by hand after something came back from the bin, or went into it.
+#[test]
+fn back_from_the_bin_is_written_down() {
+    let s = Set::with_pin("bin-list");
+    let day = id(&s.lib, "day.mp4");
+    put_in(&s.lib, &[day], None, &Originals::Delete, &QUIET).unwrap();
+    let b = blob_of(&s, day);
+    in_the_bin(&s, day);
+    let then = s.then();
+    assert!(list_in(&s, &s.vault()).bin.contains(bare(&b)));
+    assert_eq!(crate::trash::restore(&s.lib, &[format!("v:{b}")], &|_| Vec::new()).unwrap().done, 1);
+    let l = list_in(&s, &s.vault());
+    assert!(l.files.contains_key(bare(&b)) && l.bin.is_empty());
+    let s = s.back(&then);
+    s.days_go_by();
+    s.days_go_by();
+    assert!(on_disk(&s, &b));
+    assert_eq!(s.has(), ["day.mp4"]);
+    done(s);
+}
+
+/// Its folder has another name since and is hidden, and the file was deleted for good. Its drive comes back last.
+#[test]
+fn deleted_on_a_drive_that_comes_later() {
+    let s = Set::with_pin("comes-later");
+    let (day, hill) = (id(&s.lib, "day.mp4"), id(&s.lib, "pics/deep/hill.png"));
+    let (v2, off) = (s.base.join("vault2"), s.base.join("off"));
+    let diary = make(&s.lib, None, "Diary").unwrap();
+    put_in(&s.lib, &[hill], Some(diary), &Originals::Delete, &QUIET).unwrap();
+    secure::use_dir(&s.lib, &v2).unwrap();
+    put_in(&s.lib, &[day], Some(diary), &Originals::Delete, &QUIET).unwrap();
+    let then = s.then();
+    change(&s.lib, diary, Some("Work"), None).unwrap();
+    hide(&s.lib, diary, true).unwrap();
+    deleted_for_good(&s, day);
+    std::fs::rename(&v2, &off).unwrap();
+    let s = s.back(&then);
+    for _ in 0..2 {
+        s.days_go_by();
+        assert_eq!((s.shows("Diary"), s.shows("day")), (0, 0), "away");
+    }
+    std::fs::rename(&off, &v2).unwrap();
+    for _ in 0..3 {
+        s.days_go_by();
+        assert_eq!((s.shows("Diary"), s.shows("day"), s.has(), waiting(&s)), (0, 0, vec!["Work/hill.png".to_string()], false));
+    }
+    assert_eq!(s.lib.meta(UNSEEN), None);
+    done(s);
+}
+
+/// The library doesn't know a file on a drive that's away. The lists that are written meanwhile still do.
+#[test]
+fn the_list_remembers_files_on_a_drive_thats_away() {
+    let s = Set::with_pin("remembers");
+    let (day, hill) = (id(&s.lib, "day.mp4"), id(&s.lib, "pics/deep/hill.png"));
+    let (v1, v2, off) = (s.vault(), s.base.join("vault2"), s.base.join("off"));
+    secure::use_dir(&s.lib, &v2).unwrap();
+    let trips = make(&s.lib, None, "Trips").unwrap();
+    put_in(&s.lib, &[hill], Some(trips), &Originals::Delete, &QUIET).unwrap();
+    let then = s.then();
+    put_in(&s.lib, &[day], Some(trips), &Originals::Delete, &QUIET).unwrap();
+    secure::use_dir(&s.lib, &v1).unwrap();
+    std::fs::rename(&v2, &off).unwrap();
+    let secret = make(&s.lib, None, "Secret").unwrap();
+    hide(&s.lib, secret, true).unwrap();
+    put_in(&s.lib, &[day], Some(secret), &Originals::Delete, &QUIET).unwrap();
+    let s = s.back(&then);
+    s.lib.unlocked.store(true, Ordering::Relaxed);
+    for i in 0..2 {
+        s.days_go_by();
+        make(&s.lib, None, &format!("New {i}")).unwrap();
+    }
+    std::fs::rename(&off, &v2).unwrap();
+    for _ in 0..3 {
+        s.days_go_by();
+        assert_eq!((s.has(), s.shows("day")), (vec!["Secret/day.mp4".to_string(), "Trips/hill.png".into()], 0));
+    }
+    // What's deleted while a drive is away isn't remembered for ever.
+    std::fs::rename(&v1, &off).unwrap();
+    let hill = id(&s.lib, "Trips/hill.png");
+    let b = blob_of(&s, hill);
+    deleted_for_good(&s, hill);
+    keep(&s.lib);
+    assert!(!list_in(&s, &v2).files.contains_key(bare(&b)));
+    std::fs::rename(&off, &v1).unwrap();
+    keep(&s.lib);
+    assert!([&v1, &v2].iter().all(|v| !list_in(&s, v).files.contains_key(bare(&b))));
+    assert_eq!(s.lib.meta(WENT), None);
+    done(s);
+}
+
+/// Nothing that this library knows is in that vault folder, and its drive is away. Its address is kept all the same.
+#[test]
+fn a_vault_folder_thats_needed_keeps_its_address() {
+    let s = Set::with_pin("address");
+    let (v1, v2) = (s.vault(), s.base.join("vault2"));
+    let (day, hill) = (id(&s.lib, "day.mp4"), id(&s.lib, "pics/deep/hill.png"));
+    secure::use_dir(&s.lib, &v2).unwrap();
+    let trips = make(&s.lib, None, "Trips").unwrap();
+    put_in(&s.lib, &[day], Some(trips), &Originals::Delete, &QUIET).unwrap();
+    let then = s.then();
+    secure::use_dir(&s.lib, &v1).unwrap();
+    std::fs::rename(&v2, s.base.join("off2")).unwrap();
+    hide(&s.lib, trips, true).unwrap();
+    put_in(&s.lib, &[hill], Some(trips), &Originals::Delete, &QUIET).unwrap();
+    std::fs::rename(s.base.join("off2"), &v2).unwrap();
+    std::fs::rename(&v1, s.base.join("off1")).unwrap();
+    let s = s.back(&then);
+    for _ in 0..3 {
+        s.days_go_by();
+        assert_eq!((s.shows("Trips"), n(&s.lib, "select count(*) from vaults")), (0, 2));
+    }
+    std::fs::rename(s.base.join("off1"), &v1).unwrap();
+    for _ in 0..3 {
+        s.days_go_by();
+        assert_eq!((s.has(), s.shows("Trips"), waiting(&s)), (vec!["Trips/day.mp4".to_string(), "Trips/hill.png".into()], 0, false));
+    }
+    done(s);
+}
+
+/// That drive never comes back.
+#[test]
+fn a_dead_drive_can_be_given_up() {
+    let s = Set::with_pin("dead");
+    let (day, hill, sea) = (id(&s.lib, "day.mp4"), id(&s.lib, "pics/deep/hill.png"), id(&s.lib, "pics/sea.png"));
+    let v2 = s.base.join("vault2");
+    put_in(&s.lib, &[hill], None, &Originals::Delete, &QUIET).unwrap();
+    secure::use_dir(&s.lib, &v2).unwrap();
+    put_in(&s.lib, &[day, sea], None, &Originals::Delete, &QUIET).unwrap();
+    let then = s.then();
+    std::fs::remove_dir_all(s.vault()).unwrap();
+    let s = s.back(&then);
+    let b = blob_of(&s, day);
+    in_the_bin(&s, day);
+    let covered = "select private from roots where path like '%<Vault>'";
+    assert_eq!(waiting(&s), BARE.get());
+    if BARE.get() {
+        s.days_go_by();
+        assert_eq!((on_disk(&s, &b), n(&s.lib, covered)), (true, 1));
+        assert!(go_on(&s.lib, 1).is_err(), "the PIN first");
+        s.lib.unlocked.store(true, Ordering::Relaxed);
+        go_on(&s.lib, 1).unwrap();
+    }
+    assert_eq!((waiting(&s), n(&s.lib, covered)), (false, 0));
+    s.days_go_by();
+    assert!(!on_disk(&s, &b), "the bin goes on");
+    // The library still says what was on it.
+    assert_eq!((s.has(), n(&s.lib, "select count(*) from vaults")), (vec!["hill.png".to_string(), "sea.png".into()], 2));
+    done(s);
+}
+
+/// A damaged list says nothing about what was hidden last. Neither does one that isn't there any more.
+#[test]
+fn a_damaged_list_isnt_taken_for_one_that_was_read() {
+    for what in ["newest", "both", "gone"] {
+        let s = Set::with_pin(&format!("damaged-{what}"));
+        let trips = make(&s.lib, None, "Trips").unwrap();
+        put_in(&s.lib, &[id(&s.lib, "day.mp4")], Some(trips), &Originals::Delete, &QUIET).unwrap();
+        let then = s.then();
+        hide(&s.lib, trips, true).unwrap();
+        for p in &vault::PLACES[..if what == "newest" { 1 } else { 2 }] {
+            let at = s.vault().join(p);
+            if what == "gone" {
+                std::fs::remove_file(at).unwrap();
+                continue;
+            }
+            let mut b = std::fs::read(&at).unwrap();
+            let m = b.len() / 2;
+            b[m] ^= 1;
+            std::fs::write(at, b).unwrap();
+        }
+        let s = s.back(&then);
+        for _ in 0..2 {
+            s.days_go_by();
+            assert_eq!((s.shows("Trips"), s.shows("day"), waiting(&s)), (0, 0, BARE.get()), "{what}");
+        }
+        if BARE.get() {
+            s.lib.unlocked.store(true, Ordering::Relaxed);
+            go_on(&s.lib, 1).unwrap();
+        }
+        s.days_go_by();
+        assert_eq!((waiting(&s), s.has()), (false, vec!["Trips/day.mp4".to_string()]), "{what}");
+        assert_eq!(list_in(&s, &s.vault()).files.len(), 1, "{what}: there's a good one again");
+        done(s);
+    }
+}
+
+/// Files that nobody knows, and the list that would say where they belong can't be read. They wait for that, or for
+/// somebody to decide.
+#[cfg(windows)]
+#[test]
+fn files_without_a_list_wait() {
+    use std::os::windows::fs::OpenOptionsExt;
+    for damaged in [false, true] {
+        let s = Set::with_pin(&format!("no-list-{damaged}"));
+        let (hill, sea) = (id(&s.lib, "pics/deep/hill.png"), id(&s.lib, "pics/sea.png"));
+        s.lib.db().execute("update roots set guard=1", []).unwrap();
+        secure::encrypt(&s.lib, &QUIET).unwrap();
+        let v1 = s.vault();
+        let secret = make(&s.lib, None, "Secret").unwrap();
+        hide(&s.lib, secret, true).unwrap();
+        put_in(&s.lib, &[hill, sea], Some(secret), &Originals::Delete, &QUIET).unwrap();
+        let all = blobs(&v1);
+        // Another library, with a PIN and a vault folder of its own.
+        let file = KeyFile::read(&s.base.join("data").join(vault::KEY_FILE)).unwrap();
+        let keys = s.lib.keys().unwrap();
+        let Set { base, lib, pics, _turn } = s;
+        drop(lib);
+        let new = Lib::open(&base.join("data2")).unwrap();
+        secure::encrypt_library(&new, &file, keys).unwrap();
+        new.set_meta("pin", Some("x")).unwrap();
+        new.has_pin.store(true, Ordering::Relaxed);
+        new.unlocked.store(false, Ordering::Relaxed);
+        secure::use_dir(&new, &base.join("v9")).unwrap();
+        make(&new, None, "Ordinary").unwrap();
+        let s = Set { base, lib: new, pics, _turn };
+        let list = v1.join(vault::PLACES[0]);
+        if damaged {
+            std::fs::write(&list, b"rubbish").unwrap();
+            std::fs::remove_file(v1.join(vault::PLACES[1])).unwrap();
+        }
+        let held = std::fs::File::options().read(true).share_mode(if damaged { 7 } else { 0 }).open(&list).unwrap();
+        secure::use_dir(&s.lib, &v1).unwrap();
+        let vid = n(&s.lib, "select max(id) from vaults");
+        for _ in 0..2 {
+            s.days_go_by();
+            assert_eq!((n(&s.lib, "select count(*) from files where blob is not null"), told(&s.lib.db()).unwrap()), (0, (vec![], vec![vid])));
+        }
+        drop(held);
+        if damaged {
+            assert_eq!(std::fs::read(&list).unwrap(), b"rubbish", "not written over");
+            assert!(go_on(&s.lib, vid).is_err(), "the PIN first");
+            s.lib.unlocked.store(true, Ordering::Relaxed);
+            go_on(&s.lib, vid).unwrap();
+        }
+        for _ in 0..2 {
+            s.days_go_by();
+            assert_eq!((n(&s.lib, "select count(*) from files where blob is not null and missing=0") as usize, told(&s.lib.db()).unwrap()), (all, (vec![], vec![])));
+            if !damaged {
+                assert_eq!((s.has(), s.shows("hill"), s.shows("Secret")), (vec!["Secret/hill.png".to_string(), "Secret/sea.png".into()], 0, 0));
+            }
+        }
+        done(s);
+    }
+}
+
+/// The vault folder is there, but nothing is in it any more.
+#[test]
+fn a_vault_folder_without_files_is_there() {
+    let s = Set::with_pin("no-files");
+    put_in(&s.lib, &[id(&s.lib, "day.mp4")], None, &Originals::Delete, &QUIET).unwrap();
+    let then = s.then();
+    std::fs::remove_dir_all(s.vault().join("files")).unwrap();
+    let s = s.back(&then);
+    s.days_go_by();
+    assert!(!waiting(&s));
+    done(s);
+}
+
+/// The backup was made while a file was on its way in. It has arrived since, and a copy was saved to where it came from.
+/// The first thing that happens is a look through the folders.
+#[test]
+fn what_arrived_meanwhile_isnt_taken_away() {
+    let s = Set::with_pin("arrived");
+    let day = id(&s.lib, "day.mp4");
+    let secret = make(&s.lib, None, "Secret").unwrap();
+    hide(&s.lib, secret, true).unwrap();
+    let turn_then = s.lib.meta(super::TURN).unwrap();
+    put_in(&s.lib, &[day], Some(secret), &Originals::Delete, &QUIET).unwrap();
+    let (blob, size, time): (String, i64, i64) = s.lib.db().query_row("select blob,size,mtime from files where id=?1", [day], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+    let at = s.pics.join("day.mp4");
+    // As it was in the middle of that.
+    s.lib.db().execute("update files set blob=null,original=1,folder_id=(select id from folders where path=?2) where id=?1", params![day, s.pics.to_string_lossy()]).unwrap();
+    s.lib.db().execute("insert into moving values(?1,?2,?3,'day.mp4',?4,?5,?6,1)", params![blob, day, secret, at.to_string_lossy(), size, time]).unwrap();
+    s.lib.set_meta(super::TURN, Some(&turn_then)).unwrap();
+    let to = s.base.join("then.vdb");
+    db::copy_db(&s.lib.db(), &to).unwrap();
+    let then = Then(std::fs::read(to).unwrap());
+    std::fs::write(&at, vec![7u8; 300_000]).unwrap();
+    std::fs::rename(s.vault(), s.base.join("off")).unwrap();
+    let s = s.back(&then);
+    std::fs::rename(s.base.join("off"), s.vault()).unwrap();
+    for _ in 0..2 {
+        look_again(&s.lib);
+        assert!(on_disk(&s, &blob));
+        assert_eq!(s.has(), ["Secret/day.mp4"]);
+    }
+    done(s);
+}
+
+/// What only the list beside the library can know: the vault's drive was away when it happened, or it's in a vault
+/// folder that the older library never knew.
+#[test]
+fn what_happened_while_the_drive_was_away() {
+    let s = Set::with_pin("meanwhile");
+    let trips = make(&s.lib, None, "Trips").unwrap();
+    put_in(&s.lib, &[id(&s.lib, "day.mp4")], Some(trips), &Originals::Delete, &QUIET).unwrap();
+    let then = s.then();
+    let (v1, v2, off) = (s.vault(), s.base.join("vault2"), s.base.join("off"));
+    std::fs::rename(&v1, &off).unwrap();
+    hide(&s.lib, trips, true).unwrap();
+    let s = s.back(&then);
+    assert_eq!((s.shows("Trips"), waiting(&s)), (0, false), "away");
+    std::fs::rename(&off, &v1).unwrap();
+    s.days_go_by();
+    assert_eq!((s.shows("Trips"), s.has(), list_in(&s, &v1).hidden), (0, vec!["Trips/day.mp4".to_string()], vec!["Trips".to_string()]));
+    s.lib.unlocked.store(true, Ordering::Relaxed);
+    secure::use_dir(&s.lib, &v2).unwrap();
+    let trips = s.lib.db().query_row("select id from folders where name='Trips'", [], |r| r.get(0)).unwrap();
+    put_in(&s.lib, &[id(&s.lib, "pics/deep/hill.png")], Some(trips), &Originals::Delete, &QUIET).unwrap();
+    std::fs::rename(&v2, &off).unwrap();
+    let s = s.back(&then);
+    for _ in 0..2 {
+        s.days_go_by();
+        assert_eq!((s.shows("Trips"), n(&s.lib, "select count(*) from vaults")), (0, 2));
+    }
+    std::fs::rename(&off, &v2).unwrap();
+    s.days_go_by();
+    assert_eq!((s.shows("Trips"), s.has()), (0, vec!["Trips/day.mp4".to_string(), "Trips/hill.png".into()]));
+    assert_eq!(secure::vault_dir(&s.lib).unwrap().1, v2, "new files go there");
+    done(s);
+}
+
+#[test]
+fn a_library_from_before_the_pin() {
+    for vaults in [true, false] {
+        let s = set(&format!("before-pin-{vaults}"));
+        s.lib.unlocked.store(true, Ordering::Relaxed);
+        if !vaults {
+            s.lib.db().execute_batch("delete from vaults; delete from meta where key='vault_dir'").unwrap();
+        }
+        let then = s.then();
+        secure::use_dir(&s.lib, &s.vault()).unwrap();
+        let trips = make(&s.lib, None, "Trips").unwrap();
+        s.lib.set_meta("pin", Some("x")).unwrap();
+        s.lib.has_pin.store(true, Ordering::Relaxed);
+        s.lib.db().execute("update roots set private=1 where path=?1", [s.pics.to_string_lossy()]).unwrap();
+        hide(&s.lib, trips, true).unwrap();
+        put_in(&s.lib, &[id(&s.lib, "day.mp4")], Some(trips), &Originals::Delete, &QUIET).unwrap();
+        let s = s.back(&then);
+        assert!(!library::open(&s.lib), "it asks for the PIN");
+        for _ in 0..2 {
+            s.days_go_by();
+            assert_eq!((s.shows("Trips"), s.shows("day"), s.shows("hill"), s.has()), (0, 0, 0, vec!["Trips/day.mp4".to_string()]), "vaults {vaults}");
+        }
+        done(s);
+    }
+}
+
+/// Nothing beside the library that can't be opened, or that's from before, is taken for the newest.
+#[test]
+fn the_list_beside_the_library_can_be_wrong() {
+    for what in ["damaged", "older"] {
+        let s = Set::with_pin(&format!("beside-{what}"));
+        let trips = make(&s.lib, None, "Trips").unwrap();
+        put_in(&s.lib, &[id(&s.lib, "day.mp4")], Some(trips), &Originals::Delete, &QUIET).unwrap();
+        keep(&s.lib);
+        let at = s.lib.dir.join(BESIDE);
+        let old = std::fs::read(&at).unwrap();
+        make(&s.lib, None, "More").unwrap();
+        let then = s.then();
+        hide(&s.lib, trips, true).unwrap();
+        std::fs::write(&at, if what == "older" { &old[..] } else { b"rubbish" }).unwrap();
+        std::fs::rename(s.vault(), s.base.join("off")).unwrap();
+        let s = s.back(&then);
+        assert_eq!((s.shows("Trips"), waiting(&s)), (0, true), "{what}");
+        std::fs::rename(s.base.join("off"), s.vault()).unwrap();
+        s.days_go_by();
+        assert_eq!((s.shows("Trips"), waiting(&s), s.has()), (0, false, vec!["Trips/day.mp4".to_string()]), "{what}");
+        assert!(Beside::read(&s.lib, &s.lib.keys().unwrap()).is_some_and(|b| b.places.hidden == ["Trips"]), "{what}");
+        done(s);
+    }
+}
+
+/// By the time the originals go, the lists say where the encrypted ones are.
+#[test]
+fn the_list_is_written_before_originals_go() {
+    let s = Set::with_pin("list-first");
+    let (hill, sea) = (id(&s.lib, "pics/deep/hill.png"), id(&s.lib, "pics/sea.png"));
+    s.lib.db().execute("update roots set guard=1", []).unwrap();
+    secure::encrypt(&s.lib, &QUIET).unwrap();
+    let secret = make(&s.lib, None, "Secret").unwrap();
+    hide(&s.lib, secret, true).unwrap();
+    let seen = std::cell::Cell::new(0);
+    {
+        let put = bin(&s.base);
+        let look = |p: &[PathBuf], w: &[(u64, i64)]| {
+            for l in [list_in(&s, &s.vault()), Beside::read(&s.lib, &s.lib.keys().unwrap()).unwrap().places] {
+                seen.set(seen.get() + l.files.values().filter(|f| f.starts_with("Secret/")).count());
+            }
+            put(p, w)
+        };
+        fine(&put_in(&s.lib, &[hill, sea], Some(secret), &Originals::Bin(&look), &QUIET).unwrap(), 2);
+    }
+    assert_eq!(seen.get(), 4);
+    done(s);
+}
+
+/// `media/older` goes by the file's number, and an older library gives numbers again.
+#[test]
+fn an_older_version_stays_with_its_own_picture() {
+    let s = Set::with_pin("own-version");
+    let png = |c: u8| {
+        let mut o = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(8, 8, image::Rgb([c, c, c])).write_to(&mut o, image::ImageFormat::Png).unwrap();
+        o.into_inner()
+    };
+    let then = s.then();
+    std::fs::write(s.pics.join("aaa.png"), png(10)).unwrap();
+    look_again(&s.lib);
+    let a = id(&s.lib, "aaa.png");
+    crate::edit::put(&s.lib, a, png(200), "png", false).unwrap();
+    assert_eq!(crate::edit::older(&s.lib, a).unwrap().len(), 1, "its own is there");
+    let secret = make(&s.lib, None, "Secret").unwrap();
+    hide(&s.lib, secret, true).unwrap();
+    put_in(&s.lib, &[a], Some(secret), &Originals::Delete, &QUIET).unwrap();
+    std::fs::rename(s.vault(), s.base.join("off")).unwrap();
+    let s = s.back(&then);
+    s.lib.unlocked.store(false, Ordering::Relaxed);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    std::fs::write(s.pics.join("zzz.png"), png(99)).unwrap();
+    look_again(&s.lib);
+    let z = id(&s.lib, "zzz.png");
+    assert_eq!(a, z, "the same number");
+    let kept = crate::edit::kept(&s.lib);
+    assert_eq!((kept.len(), crate::edit::older(&s.lib, z).unwrap().len()), (1, 0));
+    assert!(crate::edit::older_bytes(&s.lib, z, &format!("k:{}", kept[0].0)).is_err());
+    assert!(crate::trash::list(&s.lib).unwrap().0.iter().all(|e| e.file != z));
+    done(s);
+}
+
+/// The PC's library brings a PIN, while a list of the phone's still has to be read.
+#[test]
+fn a_pin_from_the_pc_covers_the_phones_too() {
+    let s = Set::with_pin("pc-pin");
+    let copy = s.base.join("copy");
+    secure::back_up(&s.lib, &copy, &QUIET).unwrap();
+    s.lib.db().execute("delete from meta where key='pin'", []).unwrap();
+    let without = s.base.join("without");
+    secure::back_up(&s.lib, &without, &QUIET).unwrap();
+    let phone = Lib::open(&s.base.join("phone")).unwrap();
+    db::number_high(&phone.db()).unwrap();
+    crate::bring::bring(&phone, &without, PASSWORD).unwrap();
+    secure::use_dir(&phone, &s.base.join("own")).unwrap();
+    make(&phone, None, "Trips").unwrap();
+    behind(&phone.db()).unwrap();
+    let covered = "select private from roots where path='<Vault>'";
+    assert_eq!(n(&phone, covered), 0, "no PIN");
+    // (Its list can't be read now.)
+    std::fs::remove_file(phone.dir.join(BESIDE)).unwrap();
+    std::fs::rename(s.base.join("own"), s.base.join("card")).unwrap();
+    crate::bring::bring(&phone, &copy, PASSWORD).unwrap();
+    assert!(phone.has_pin.load(Ordering::Relaxed));
+    assert_eq!(n(&phone, covered), 1);
+    drop(phone);
+    done(s);
+}
+
+/* What the second review found. */
+
+impl Set {
+    /// Put there by hand: only the library itself, and then what a start does.
+    fn by_hand(self, then: &Then) -> Set {
+        let Set { base, lib, pics, _turn } = self;
+        let (data, keys) = (base.join("data"), lib.keys().unwrap());
+        drop(lib);
+        for e in ["library.vdb", "library.vdb-wal", "library.vdb-shm"] {
+            let _ = std::fs::remove_file(data.join(e));
+        }
+        std::fs::write(data.join("library.vdb"), &then.0).unwrap();
+        let lib = Lib::open(&data).unwrap();
+        lib.enter(keys, false).unwrap();
+        let s = Set { base, lib, pics, _turn };
+        secure::count_run(&s.lib).unwrap();
+        s
+    }
+    /// How many entries with this name there are in ordinary folders that show.
+    fn ordinary(&self, name: &str) -> i64 {
+        n(&self.lib, &format!("select count(*) from files f join folders d on d.id=f.folder_id join roots r on r.id=d.root_id where r.private=0 and d.name<>'deep' and f.name like '%{name}%'"))
+    }
+}
+
+/// In an ordinary folder that only Hizou keeps. No list says that it came back from the bin, so it waits there.
+#[test]
+fn what_was_in_the_bin_of_an_older_library_stays_there() {
+    for by_hand in [false, true] {
+        let s = Set::with_pin(&format!("old-bin-{by_hand}"));
+        s.lib.db().execute("update roots set guard=2", []).unwrap();
+        secure::encrypt(&s.lib, &QUIET).unwrap();
+        secure::remove_originals(&s.lib, 0, true, &QUIET).unwrap();
+        let (day, hill) = (id(&s.lib, "day.mp4"), id(&s.lib, "hill.png"));
+        assert!(!s.pics.join("day.mp4").exists());
+        let (b, h) = (blob_of(&s, day), blob_of(&s, hill));
+        secure::count_run(&s.lib).unwrap();
+        in_the_bin(&s, day);
+        let then = s.then();
+        assert_eq!(crate::trash::restore(&s.lib, &[format!("v:{b}")], &|_| Vec::new()).unwrap().done, 1);
+        let s = if by_hand { s.by_hand(&then) } else { s.back(&then) };
+        in_the_bin(&s, id(&s.lib, "hill.png"));
+        for _ in 0..3 {
+            s.days_go_by();
+        }
+        assert!(on_disk(&s, &b) && !on_disk(&s, &h), "what's deleted after that goes as always");
+        s.lib.unlocked.store(true, Ordering::Relaxed);
+        let all = crate::trash::list(&s.lib).unwrap().0;
+        assert!(all.len() == 1 && all[0].stays && all[0].name == "day.mp4", "{all:?}");
+        // It came back, and is deleted again: 30 days like any other.
+        assert_eq!(crate::trash::restore(&s.lib, &[format!("v:{b}")], &|_| Vec::new()).unwrap().done, 1);
+        assert_eq!(s.lib.meta(secure::STAYS), None);
+        in_the_bin(&s, id(&s.lib, "day.mp4"));
+        s.days_go_by();
+        assert!(!on_disk(&s, &b));
+        done(s);
+    }
+}
+
+#[test]
+fn what_stays_in_the_bin_goes_when_somebody_says_so() {
+    let s = Set::with_pin("old-bin-go");
+    let day = id(&s.lib, "day.mp4");
+    put_in(&s.lib, &[day], None, &Originals::Delete, &QUIET).unwrap();
+    let b = blob_of(&s, day);
+    in_the_bin(&s, day);
+    let then = s.then();
+    let s = s.back(&then);
+    s.days_go_by();
+    assert!(on_disk(&s, &b));
+    s.lib.unlocked.store(true, Ordering::Relaxed);
+    assert_eq!(crate::trash::delete_now(&s.lib, &[format!("v:{b}")]).unwrap().done, 1);
+    assert!(!on_disk(&s, &b));
+    assert!(secure::staying(&s.lib.db()).unwrap().is_empty());
+    done(s);
+}
+
+/// Another program has the list beside the library open, so it can't be replaced. Then it isn't taken for the newest.
+#[cfg(windows)]
+#[test]
+fn a_list_that_cant_be_replaced_isnt_the_newest() {
+    use std::os::windows::fs::OpenOptionsExt;
+    for share in [0u32, 1, 3] {
+        let s = Set::with_pin(&format!("held-{share}"));
+        let trips = make(&s.lib, None, "Trips").unwrap();
+        put_in(&s.lib, &[id(&s.lib, "day.mp4")], Some(trips), &Originals::Delete, &QUIET).unwrap();
+        let then = s.then();
+        let held = std::fs::File::options().read(true).share_mode(share).open(s.lib.dir.join(BESIDE)).unwrap();
+        hide(&s.lib, trips, true).unwrap();
+        drop(held);
+        assert!(Beside::read(&s.lib, &s.lib.keys().unwrap()).is_none());
+        std::fs::rename(s.vault(), s.base.join("off")).unwrap();
+        let s = s.back(&then);
+        assert_eq!((s.shows("Trips"), s.shows("day"), waiting(&s)), (0, 0, true), "share {share}");
+        std::fs::rename(s.base.join("off"), s.vault()).unwrap();
+        s.days_go_by();
+        assert_eq!((s.shows("Trips"), s.shows("day"), waiting(&s)), (0, 0, false), "share {share}");
+        // And it's written again.
+        keep(&s.lib);
+        assert!(Beside::newest(&s.lib, &s.lib.keys().unwrap()).is_some_and(|b| b.places.hidden == ["Trips"]));
+        assert!(!s.lib.dir.join(BESIDE_OLD).exists());
+        done(s);
+    }
+}
+
+/// An older Hizou was used in between. It counts, but it doesn't write this list.
+#[test]
+fn a_list_from_before_an_older_hizou_isnt_the_newest() {
+    let s = Set::with_pin("downgrade");
+    let trips = make(&s.lib, None, "Trips").unwrap();
+    put_in(&s.lib, &[id(&s.lib, "day.mp4")], Some(trips), &Originals::Delete, &QUIET).unwrap();
+    secure::count_run(&s.lib).unwrap();
+    keep(&s.lib);
+    let list = std::fs::read(s.lib.dir.join(BESIDE)).unwrap();
+    secure::count_run(&s.lib).unwrap();
+    let then = s.then();
+    hide(&s.lib, trips, true).unwrap();
+    std::fs::write(s.lib.dir.join(BESIDE), list).unwrap();
+    std::fs::rename(s.vault(), s.base.join("off")).unwrap();
+    let s = s.back(&then);
+    assert_eq!((s.shows("Trips"), s.shows("day"), waiting(&s)), (0, 0, true));
+    done(s);
+}
+
+/// The file was an ordinary one when the backup was made. Its drive, and the phone's card, are away.
+#[test]
+fn hidden_since_and_its_drive_away() {
+    for (guard, how) in [(0, "in"), (1, "in"), (0, "bin"), (0, "gone"), (0, "moved")] {
+        let what = format!("since-{guard}-{how}");
+        let s = Set::with_pin(&what);
+        s.lib.unlocked.store(true, Ordering::Relaxed);
+        if guard == 1 {
+            s.lib.db().execute("update roots set guard=1", []).unwrap();
+            secure::encrypt(&s.lib, &QUIET).unwrap();
+        }
+        let then = s.then();
+        let secret = make(&s.lib, None, "Secret").unwrap();
+        hide(&s.lib, secret, true).unwrap();
+        let sea = id(&s.lib, "pics/sea.png");
+        {
+            let lib = &s.lib;
+            let put = |p: &[PathBuf], w: &[(u64, i64)]| p.iter().zip(w).filter(|(p, w)| crate::trash::hide(lib, p, **w).is_some()).map(|(p, _)| p.clone()).collect::<Vec<_>>();
+            fine(&put_in(lib, &[sea], Some(secret), &Originals::Bin(&put), &QUIET).unwrap(), 1);
+        }
+        let b = blob_of(&s, sea);
+        match how {
+            "bin" => in_the_bin(&s, sea),
+            "gone" => deleted_for_good(&s, sea),
+            "moved" => rename(&s.lib, sea, "lake.png").unwrap(),
+            _ => {}
+        }
+        keep(&s.lib);
+        let locked = |s: &Set| {
+            s.lib.unlocked.store(false, Ordering::SeqCst);
+            (s.ordinary("sea"), crate::trash::list(&s.lib).unwrap().0.len(), s.shows("Secret"), waiting(s))
+        };
+        assert_eq!(locked(&s), (0, 0, 0, false), "{what} before");
+        std::fs::rename(s.vault(), s.base.join("off")).unwrap();
+        let s = s.back(&then);
+        assert_eq!(locked(&s), (0, 0, 0, false), "{what} right after");
+        s.days_go_by();
+        look_again(&s.lib);
+        assert_eq!(locked(&s), (0, 0, 0, false), "{what} later");
+        std::fs::rename(s.base.join("off"), s.vault()).unwrap();
+        for _ in 0..2 {
+            look_again(&s.lib);
+            assert_eq!(locked(&s), (0, 0, 0, false), "{what} back");
+        }
+        s.lib.unlocked.store(true, Ordering::SeqCst);
+        match how {
+            "in" | "moved" => {
+                let name = if how == "in" { "Secret/sea.png" } else { "Secret/lake.png" };
+                assert_eq!((s.has(), on_disk(&s, &b)), (vec![name.to_string()], true));
+                assert_eq!((id(&s.lib, name), read(&s.lib, sea)), (sea, b"the sea".to_vec()), "the same entry");
+            }
+            "bin" => {
+                assert!(s.has().is_empty() && on_disk(&s, &b));
+                assert_eq!(crate::trash::restore(&s.lib, &[format!("v:{b}")], &|_| Vec::new()).unwrap().done, 1);
+                assert_eq!(s.has(), ["Secret/sea.png"]);
+            }
+            _ => assert!(s.has().is_empty() && !on_disk(&s, &b)),
+        }
+        done(s);
+    }
+}
+
+/// Saved again to where it came from: that's an ordinary file now, and it shows.
+#[test]
+fn an_ordinary_file_thats_there_isnt_hidden() {
+    let s = Set::with_pin("there-again");
+    let then = s.then();
+    let secret = make(&s.lib, None, "Secret").unwrap();
+    hide(&s.lib, secret, true).unwrap();
+    let (sea, at) = (id(&s.lib, "pics/sea.png"), s.pics.join("sea.png"));
+    let time = std::fs::metadata(&at).unwrap().modified().unwrap();
+    put_in(&s.lib, &[sea], Some(secret), &Originals::Delete, &QUIET).unwrap();
+    std::fs::write(&at, b"the sea").unwrap();
+    std::fs::File::options().write(true).open(&at).unwrap().set_modified(time).unwrap();
+    std::fs::rename(s.vault(), s.base.join("off")).unwrap();
+    let s = s.back(&then);
+    look_again(&s.lib);
+    assert_eq!(s.ordinary("sea"), 1);
+    std::fs::rename(s.base.join("off"), s.vault()).unwrap();
+    look_again(&s.lib);
+    assert_eq!((s.ordinary("sea"), s.has()), (1, vec!["Secret/sea.png".to_string()]));
+    done(s);
+}
+
+/// Put there by hand on the day of the backup: it was open as often as it says beside it.
+#[test]
+fn by_hand_on_the_same_day() {
+    for vault in [false, true] {
+        let s = set(&format!("same-day-{vault}"));
+        s.lib.unlocked.store(true, Ordering::Relaxed);
+        secure::count_run(&s.lib).unwrap();
+        let trips = make(&s.lib, None, "Trips").unwrap();
+        let then = s.then();
+        s.lib.set_meta("pin", Some("x")).unwrap();
+        s.lib.has_pin.store(true, Ordering::Relaxed);
+        s.lib.db().execute("update roots set private=1 where path=?1", [s.pics.to_string_lossy()]).unwrap();
+        keep(&s.lib);
+        if vault {
+            hide(&s.lib, trips, true).unwrap();
+        }
+        let s = s.by_hand(&then);
+        for _ in 0..2 {
+            assert_eq!((library::open(&s.lib), s.ordinary("day"), s.shows("Trips")), (false, 0, i64::from(!vault)));
+            s.days_go_by();
+        }
+        done(s);
+    }
+    // A PIN that was taken away, or changed, isn't brought back by the next start.
+    let s = Set::with_pin("pin-gone");
+    secure::count_run(&s.lib).unwrap();
+    keep(&s.lib);
+    for pin in [Some("another"), None] {
+        s.lib.set_meta("pin", pin).unwrap();
+        keep(&s.lib);
+        secure::count_run(&s.lib).unwrap();
+        assert_eq!(s.lib.meta("pin").as_deref(), pin);
+        keep(&s.lib);
+    }
+    done(s);
+}
+
+/// The newest list of a vault folder is damaged, and the one before it says that nothing was hidden.
+#[test]
+fn the_one_before_a_damaged_list_shows_nothing() {
+    let s = Set::with_pin("one-before");
+    let trips = make(&s.lib, None, "Trips").unwrap();
+    put_in(&s.lib, &[id(&s.lib, "day.mp4")], Some(trips), &Originals::Delete, &QUIET).unwrap();
+    hide(&s.lib, trips, true).unwrap();
+    let v1 = s.vault();
+    std::fs::write(v1.join(vault::PLACES[0]), b"rubbish").unwrap();
+    // A phone that gets the PC's folder without its library.
+    let phone = Lib::open(&s.base.join("phone")).unwrap();
+    db::number_high(&phone.db()).unwrap();
+    assert!(crate::bring::bring(&phone, &v1, PASSWORD).unwrap_err().contains("damaged"));
+    assert_eq!(n(&phone, "select count(*) from files where blob is not null"), 0);
+    drop(phone);
+    // Another library with a PIN.
+    let file = KeyFile::read(&s.base.join("data").join(vault::KEY_FILE)).unwrap();
+    let keys = s.lib.keys().unwrap();
+    let Set { base, lib, pics, _turn } = s;
+    drop(lib);
+    let new = Lib::open(&base.join("data2")).unwrap();
+    secure::encrypt_library(&new, &file, keys).unwrap();
+    new.set_meta("pin", Some("x")).unwrap();
+    new.has_pin.store(true, Ordering::Relaxed);
+    new.unlocked.store(false, Ordering::Relaxed);
+    secure::use_dir(&new, &base.join("v9")).unwrap();
+    let s = Set { base, lib: new, pics, _turn };
+    secure::use_dir(&s.lib, &v1).unwrap();
+    let vid = n(&s.lib, "select max(id) from vaults");
+    for _ in 0..2 {
+        s.days_go_by();
+        assert_eq!((s.shows("day"), told(&s.lib.db()).unwrap()), (0, (vec![], vec![vid])));
+    }
+    s.lib.unlocked.store(true, Ordering::Relaxed);
+    go_on(&s.lib, vid).unwrap();
+    s.days_go_by();
+    assert_eq!((s.has(), told(&s.lib.db()).unwrap()), (vec!["Trips/day.mp4".to_string()], (vec![], vec![])));
+    done(s);
+}
+
+/// The import gives files the date that Stash has. The number it got was another file's once.
+#[test]
+fn a_number_thats_given_again_has_no_older_versions() {
+    let s = Set::with_pin("again");
+    let png = |c: u8| {
+        let mut o = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(8, 8, image::Rgb([c, c, c])).write_to(&mut o, image::ImageFormat::Png).unwrap();
+        o.into_inner()
+    };
+    let then = s.then();
+    std::fs::write(s.pics.join("aaa.png"), png(10)).unwrap();
+    look_again(&s.lib);
+    let a = id(&s.lib, "aaa.png");
+    crate::edit::put(&s.lib, a, png(200), "png", false).unwrap();
+    let s = s.back(&then);
+    std::fs::write(s.pics.join("zzz.png"), png(99)).unwrap();
+    std::fs::remove_file(s.pics.join("aaa.png")).unwrap();
+    look_again(&s.lib);
+    let z = id(&s.lib, "zzz.png");
+    assert_eq!(a, z);
+    s.lib.db().execute("update files set added=added-86400000 where id=?1", [z]).unwrap();
+    assert!(crate::edit::older(&s.lib, z).unwrap().is_empty());
+    // Its own are there.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    crate::edit::put(&s.lib, z, png(50), "png", false).unwrap();
+    assert_eq!(crate::edit::older(&s.lib, z).unwrap().len(), 1);
+    done(s);
+}
+
+/// No list can be written anywhere. Then the originals stay.
+#[cfg(windows)]
+#[test]
+fn without_any_list_the_originals_stay() {
+    use std::os::windows::fs::OpenOptionsExt;
+    for guard in [0, 1] {
+        let s = Set::with_pin(&format!("no-list-no-move-{guard}"));
+        s.lib.db().execute("update roots set guard=?1", [guard]).unwrap();
+        if guard == 1 {
+            secure::encrypt(&s.lib, &QUIET).unwrap();
+        }
+        let secret = make(&s.lib, None, "Secret").unwrap();
+        hide(&s.lib, secret, true).unwrap();
+        let (day, before) = (id(&s.lib, "day.mp4"), blobs(&s.vault()));
+        let hold = |p: PathBuf| std::fs::File::options().read(true).share_mode(3).open(p).unwrap();
+        let held = (hold(s.lib.dir.join(BESIDE)), hold(s.vault().join(vault::PLACES[0])));
+        let d = put_in(&s.lib, &[day], Some(secret), &Originals::Delete, &QUIET).unwrap();
+        assert_eq!((d.done, d.failed, s.pics.join("day.mp4").exists(), s.has().len(), blobs(&s.vault())), (0, 1, true, 0, before), "{d:?}");
+        // One of the two is enough.
+        drop(held.0);
+        fine(&put_in(&s.lib, &[day], Some(secret), &Originals::Delete, &QUIET).unwrap(), 1);
+        drop(held.1);
+        assert!(!s.pics.join("day.mp4").exists());
+        assert_eq!(s.has(), ["Secret/day.mp4"]);
+        done(s);
+    }
+}
+
+/// Going through Hizou's own folder leaves what's just being written there alone.
+#[test]
+fn tidying_leaves_the_list_thats_being_written() {
+    let s = Set::with_pin("tidy-list");
+    let p = s.lib.dir.join("vault.list.partial");
+    std::fs::write(&p, b"half").unwrap();
+    secure::tidy(&s.lib, &|_, _, _| {}, &|| false).unwrap();
+    assert!(p.exists());
+    keep(&s.lib);
+    done(s);
+}
+
+/// The PC's folder comes without its library, and the phone has a vault folder with a list of its own.
+#[test]
+fn the_pcs_files_without_a_library_beside_the_phones_list() {
+    let s = Set::with_pin("pc-files");
+    // (Nothing in the vault's own folders: here both are Windows, so they'd be the same ones.)
+    s.lib.db().execute("update roots set guard=1", []).unwrap();
+    secure::encrypt(&s.lib, &QUIET).unwrap();
+    let copy = s.base.join("copy");
+    secure::back_up(&s.lib, &copy, &QUIET).unwrap();
+    let phone = Lib::open(&s.base.join("phone")).unwrap();
+    db::number_high(&phone.db()).unwrap();
+    crate::bring::bring(&phone, &copy, PASSWORD).unwrap();
+    secure::use_dir(&phone, &s.base.join("own")).unwrap();
+    make(&phone, None, "Mine").unwrap();
+    let turn = phone.meta(super::TURN);
+    assert!(turn.is_some());
+    std::fs::remove_dir_all(copy.join("library")).unwrap();
+    crate::bring::bring(&phone, &copy, PASSWORD).unwrap();
+    assert!(phone.meta(super::TURN) >= turn);
+    assert_eq!(n(&phone, "select count(*) from folders where name='Mine'"), 1);
+    assert_eq!(n(&phone, "select count(*) from files where name='day.mp4' and missing=0"), 1);
+    drop(phone);
+    done(s);
+}
+
+/// Without folders in the vault there never was a list in it, and none is waited for.
+#[test]
+fn without_vault_folders_no_list_is_waited_for() {
+    let s = Set::with_pin("never-any");
+    s.lib.db().execute("update roots set guard=2", []).unwrap();
+    secure::encrypt(&s.lib, &QUIET).unwrap();
+    keep(&s.lib);
+    assert!(s.lib.meta(super::TURN).is_some());
+    let then = s.then();
+    std::fs::remove_file(s.lib.dir.join(BESIDE)).unwrap();
+    let s = s.back(&then);
+    assert!(!waiting(&s));
+    done(s);
+}
+
+/* What the third look found. */
+
+impl Set {
+    /// What secure::wake does, in its order.
+    fn wake(&self) {
+        if secure::count_run(&self.lib).is_ok() {
+            let _ = secure::empty_trash(&self.lib, false);
+        }
+        keep(&self.lib);
+        let _ = recover(&self.lib);
+        keep(&self.lib);
+    }
+    /// Closed and opened again.
+    fn again(self) -> Set {
+        let Set { base, lib, pics, _turn } = self;
+        let (data, keys) = (base.join("data"), lib.keys().unwrap());
+        drop(lib);
+        let lib = Lib::open(&data).unwrap();
+        lib.enter(keys, false).unwrap();
+        let s = Set { base, lib, pics, _turn };
+        s.wake();
+        s
+    }
+    fn place(&self, f: i64) -> (String, bool, bool) {
+        self.lib.db().query_row("select d.path||'/'||f.name,f.blob is not null,f.missing from files f join folders d on d.id=f.folder_id where f.id=?1", [f], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap()
+    }
+}
+fn picture(c: u8, n: u32) -> Vec<u8> {
+    let mut o = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(n, n, image::Rgb([c, c, c])).write_to(&mut o, image::ImageFormat::Png).unwrap();
+    o.into_inner()
+}
+
+/// The vault folder has another address than in the backup. What was in the bin then stays all the same.
+#[test]
+fn what_stays_in_the_bin_stays_at_another_address() {
+    for (i, how) in ["the list beside knows", "chosen by hand", "two become one"].into_iter().enumerate() {
+        let s = Set::with_pin(&format!("stays-moved-{i}"));
+        s.lib.db().execute("update roots set guard=2", []).unwrap();
+        secure::encrypt(&s.lib, &QUIET).unwrap();
+        secure::remove_originals(&s.lib, 0, true, &QUIET).unwrap();
+        secure::count_run(&s.lib).unwrap();
+        keep(&s.lib);
+        let day = id(&s.lib, "day.mp4");
+        let b = blob_of(&s, day);
+        in_the_bin(&s, day);
+        let then = s.then();
+        assert_eq!(crate::trash::restore(&s.lib, &[format!("v:{b}")], &|_| Vec::new()).unwrap().done, 1);
+        let moved = s.base.join("vault-f");
+        std::fs::rename(s.vault(), &moved).unwrap();
+        if i == 0 {
+            secure::repoint(&s.lib, 1, &moved).unwrap();
+            keep(&s.lib);
+        }
+        let s = s.back(&then);
+        s.wake();
+        if i == 1 {
+            secure::use_dir(&s.lib, &moved).unwrap();
+            keep(&s.lib);
+        }
+        if i == 2 {
+            s.lib.db().execute("insert into vaults(path) values(?1)", [moved.to_string_lossy()]).unwrap();
+            secure::repoint(&s.lib, 1, &moved).unwrap();
+            keep(&s.lib);
+        }
+        for _ in 0..3 {
+            s.days_go_by();
+        }
+        let mut all = Vec::new();
+        vault::find_sealed(&moved.join("files"), &mut all);
+        assert!(all.iter().any(|p| p.ends_with(bare(&b))), "{how}: it's the only one");
+        assert!(secure::staying(&s.lib.db()).unwrap().contains(bare(&b)), "{how}");
+        done(s);
+    }
+}
+
+/// Turning encryption on isn't putting a library back.
+#[test]
+fn the_first_start_after_turning_it_on_is_an_ordinary_one() {
+    for restores in [false, true] {
+        let s = Set::with_pin(&format!("first-start-{restores}"));
+        let (day, hill) = (id(&s.lib, "day.mp4"), id(&s.lib, "pics/deep/hill.png"));
+        put_in(&s.lib, &[day, hill], None, &Originals::Delete, &QUIET).unwrap();
+        let (b, h) = (blob_of(&s, day), blob_of(&s, hill));
+        in_the_bin(&s, day);
+        in_the_bin(&s, hill);
+        let s = if restores {
+            assert_eq!(crate::trash::restore(&s.lib, &[format!("v:{h}")], &|_| Vec::new()).unwrap().done, 1);
+            s
+        } else {
+            s.again()
+        };
+        s.lib.unlocked.store(true, Ordering::Relaxed);
+        assert!(crate::trash::list(&s.lib).unwrap().0.iter().all(|e| !e.stays));
+        s.days_go_by();
+        assert!(!on_disk(&s, &b) && on_disk(&s, &h) == restores);
+        done(s);
+    }
+}
+
+/// Another program looks at the counter for a moment while Hizou starts.
+#[cfg(windows)]
+#[test]
+fn a_counter_thats_held_isnt_a_backup() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let s = Set::with_pin("counter-held");
+    let day = id(&s.lib, "day.mp4");
+    put_in(&s.lib, &[day], None, &Originals::Delete, &QUIET).unwrap();
+    in_the_bin(&s, day);
+    let held = std::fs::File::options().read(true).share_mode(0).open(s.lib.dir.join("vault.run")).unwrap();
+    std::thread::scope(|x| {
+        x.spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            drop(held);
+        });
+        secure::count_run(&s.lib).unwrap();
+    });
+    assert!(secure::staying(&s.lib.db()).unwrap().is_empty());
+    done(s);
+}
+
+/// Cut off before the lists were written, and the drive it went to is away at the next start.
+#[test]
+fn what_was_taken_out_isnt_hidden_again() {
+    let s = Set::with_pin("out-cut");
+    s.wake();
+    let secret = make(&s.lib, None, "Secret").unwrap();
+    hide(&s.lib, secret, true).unwrap();
+    let day = id(&s.lib, "day.mp4");
+    put_in(&s.lib, &[day], Some(secret), &Originals::Delete, &QUIET).unwrap();
+    let lists = [s.lib.dir.join(BESIDE), s.vault().join(vault::PLACES[0])].map(|p| (std::fs::read(&p).unwrap(), p));
+    fine(&put_out(&s.lib, &[day], None, &QUIET).unwrap(), 1);
+    lists.iter().for_each(|l| std::fs::write(&l.1, &l.0).unwrap());
+    s.lib.db().execute("update meta set value=?1 where key='places_turn'", [Beside::read(&s.lib, &s.lib.keys().unwrap()).unwrap().places.turn.to_string()]).unwrap();
+    std::fs::rename(&s.pics, s.base.join("pics-off")).unwrap();
+    let s = s.again();
+    assert!(!mine(&s.place(day).0), "{:?}", s.place(day));
+    std::fs::rename(s.base.join("pics-off"), &s.pics).unwrap();
+    look_again(&s.lib);
+    let s = s.again();
+    look_again(&s.lib);
+    let p = s.place(day);
+    assert!(p.0.ends_with("day.mp4") && !mine(&p.0) && !p.1 && !p.2, "{p:?}");
+    assert_eq!(n(&s.lib, "select count(*) from files where name like 'day%'"), 1);
+    done(s);
+}
+
+/// Another picture has the name that the hidden one had.
+#[test]
+fn another_picture_with_its_old_name_shows_nothing_of_it() {
+    let s = Set::with_pin("old-name");
+    let at = s.pics.join("one.png");
+    std::fs::write(&at, picture(10, 8)).unwrap();
+    look_again(&s.lib);
+    let one = id(&s.lib, "one.png");
+    let item = n(&s.lib, &format!("select item_id from files where id={one}"));
+    let then = s.then();
+    let secret = make(&s.lib, None, "Secret").unwrap();
+    hide(&s.lib, secret, true).unwrap();
+    put_in(&s.lib, &[one], Some(secret), &Originals::Delete, &QUIET).unwrap();
+    std::fs::write(&at, picture(250, 30)).unwrap();
+    look_again(&s.lib);
+    std::fs::rename(s.vault(), s.base.join("off")).unwrap();
+    let s = s.back(&then);
+    s.wake();
+    let shown = |s: &Set| n(&s.lib, &format!("select count(*) from files f join folders d on d.id=f.folder_id join roots r on r.id=d.root_id where r.private=0 and f.item_id={item}"));
+    assert_eq!(shown(&s), 0);
+    look_again(&s.lib);
+    assert_eq!((shown(&s), s.ordinary("one")), (0, 1), "the other one is an ordinary picture");
+    std::fs::rename(s.base.join("off"), s.vault()).unwrap();
+    s.days_go_by();
+    assert_eq!((shown(&s), s.ordinary("one"), s.has()), (0, 1, vec!["Secret/one.png".to_string()]));
+    done(s);
+}
+
+/// An entry with the same number that was another size or had another time isn't the hidden file.
+#[test]
+fn only_the_same_file_goes_out_of_sight() {
+    for what in ["size", "mtime"] {
+        let s = Set::with_pin(&format!("same-only-{what}"));
+        let then = s.then();
+        let secret = make(&s.lib, None, "Secret").unwrap();
+        hide(&s.lib, secret, true).unwrap();
+        let sea = id(&s.lib, "pics/sea.png");
+        put_in(&s.lib, &[sea], Some(secret), &Originals::Delete, &QUIET).unwrap();
+        std::fs::rename(s.vault(), s.base.join("off")).unwrap();
+        let keys = s.lib.keys().unwrap();
+        let mut b = Beside::newest(&s.lib, &keys).unwrap();
+        assert_eq!(b.came.len(), 1);
+        if what == "size" { b.came[0].size += 1 } else { b.came[0].mtime -= 5000 }
+        b.write(&s.lib, &keys).unwrap();
+        let s = s.back(&then);
+        assert_eq!(s.ordinary("sea"), 1, "{what}");
+        done(s);
+    }
+}
+
+/// Cut off while the originals go, the library damaged, and the drive away.
+#[test]
+fn hidden_while_it_was_moving_in() {
+    let s = Set::with_pin("moving-hidden");
+    s.wake();
+    let then = s.then();
+    let secret = make(&s.lib, None, "Secret").unwrap();
+    hide(&s.lib, secret, true).unwrap();
+    let held = std::cell::RefCell::new(Vec::new());
+    let beside = s.lib.dir.join(BESIDE);
+    let put = |p: &[PathBuf], _: &[(u64, i64)]| {
+        *held.borrow_mut() = std::fs::read(&beside).unwrap();
+        p.iter().for_each(|p| std::fs::remove_file(p).unwrap());
+        p.to_vec()
+    };
+    fine(&put_in(&s.lib, &[id(&s.lib, "day.mp4")], Some(secret), &Originals::Bin(&put), &QUIET).unwrap(), 1);
+    std::fs::write(&beside, &*held.borrow()).unwrap();
+    std::fs::rename(s.vault(), s.base.join("off")).unwrap();
+    let s = s.back(&then);
+    s.wake();
+    assert_eq!(s.ordinary("day"), 0);
+    std::fs::rename(s.base.join("off"), s.vault()).unwrap();
+    for _ in 0..2 {
+        s.days_go_by();
+    }
+    assert_eq!((s.ordinary("day"), s.has()), (0, vec!["Secret/day.mp4".to_string()]));
+    done(s);
+}
+
+/// Two vault folders. The newest list is damaged, and the other folder has an older one.
+#[test]
+fn another_folders_older_list_shows_nothing() {
+    let s = Set::with_pin("older-list");
+    let trips = make(&s.lib, None, "Trips").unwrap();
+    let v2 = s.base.join("v2");
+    secure::use_dir(&s.lib, &v2).unwrap();
+    put_in(&s.lib, &[id(&s.lib, "day.mp4")], Some(trips), &Originals::Delete, &QUIET).unwrap();
+    keep(&s.lib);
+    std::fs::rename(s.vault(), s.base.join("off")).unwrap();
+    hide(&s.lib, trips, true).unwrap();
+    std::fs::rename(s.base.join("off"), s.vault()).unwrap();
+    let v1 = s.vault();
+    let file = KeyFile::read(&s.base.join("data").join(vault::KEY_FILE)).unwrap();
+    let keys = s.lib.keys().unwrap();
+    let Set { base, lib, pics, _turn } = s;
+    drop(lib);
+    std::fs::write(v2.join(vault::PLACES[0]), b"rubbish").unwrap();
+    let new = Lib::open(&base.join("data2")).unwrap();
+    secure::encrypt_library(&new, &file, keys).unwrap();
+    new.set_meta("pin", Some("x")).unwrap();
+    new.has_pin.store(true, Ordering::Relaxed);
+    new.unlocked.store(false, Ordering::Relaxed);
+    secure::use_dir(&new, &v2).unwrap();
+    secure::use_dir(&new, &v1).unwrap();
+    let s = Set { base, lib: new, pics, _turn };
+    s.days_go_by();
+    assert_eq!(s.shows("day"), 0);
+    let told = told(&s.lib.db()).unwrap();
+    assert_eq!(told.1.len(), 1, "{told:?}");
+    s.lib.unlocked.store(true, Ordering::Relaxed);
+    go_on(&s.lib, told.1[0]).unwrap();
+    s.days_go_by();
+    assert_eq!(s.has(), ["Trips/day.mp4"]);
+    done(s);
+}
+
+/// An address that leads nowhere is forgotten, and stays so.
+#[test]
+fn a_dead_address_doesnt_come_back() {
+    let s = Set::with_pin("dead-address");
+    put_in(&s.lib, &[id(&s.lib, "day.mp4")], None, &Originals::Delete, &QUIET).unwrap();
+    s.lib.db().execute("insert into vaults(path) values('Z:/gone')", []).unwrap();
+    keep(&s.lib);
+    let s = s.again();
+    secure::adopt(&s.lib).unwrap();
+    assert_eq!(n(&s.lib, "select count(*) from vaults"), 1);
+    let s = s.again();
+    assert_eq!(n(&s.lib, "select count(*) from vaults"), 1);
+    done(s);
+}
+
+/// A phone that brings the PC's library again keeps its own PIN in the list beside it.
+#[test]
+fn the_list_is_written_after_bringing() {
+    let s = Set::with_pin("after-bringing");
+    put_in(&s.lib, &[id(&s.lib, "day.mp4")], None, &Originals::Delete, &QUIET).unwrap();
+    let copy = s.base.join("copy");
+    secure::back_up(&s.lib, &copy, &QUIET).unwrap();
+    let phone = Lib::open(&s.base.join("phone")).unwrap();
+    db::number_high(&phone.db()).unwrap();
+    crate::bring::bring(&phone, &copy, PASSWORD).unwrap();
+    secure::use_dir(&phone, &s.base.join("own")).unwrap();
+    make(&phone, None, "Mine").unwrap();
+    crate::bring::bring(&phone, &copy, PASSWORD).unwrap();
+    let b = Beside::read(&phone, &phone.keys().unwrap()).expect("a list beside it");
+    assert_eq!(b.pin, phone.meta("pin"));
+    drop(phone);
+    done(s);
+}
+
+/// The damaged list is in another vault folder than the files it's about. It isn't written over then.
+#[test]
+fn a_damaged_list_stays_while_it_may_say_whats_hidden() {
+    for looked in [false, true] {
+        let s = Set::with_pin(&format!("damaged-stays-{looked}"));
+        let v1 = s.vault();
+        let trips = make(&s.lib, None, "Trips").unwrap();
+        put_in(&s.lib, &[id(&s.lib, "day.mp4")], Some(trips), &Originals::Delete, &QUIET).unwrap();
+        let v2 = s.base.join("v2");
+        secure::use_dir(&s.lib, &v2).unwrap();
+        keep(&s.lib);
+        std::fs::rename(&v1, s.base.join("off")).unwrap();
+        hide(&s.lib, trips, true).unwrap();
+        std::fs::rename(s.base.join("off"), &v1).unwrap();
+        let file = KeyFile::read(&s.base.join("data").join(vault::KEY_FILE)).unwrap();
+        let keys = s.lib.keys().unwrap();
+        let Set { base, lib, pics, _turn } = s;
+        drop(lib);
+        std::fs::write(v2.join(vault::PLACES[0]), b"rubbish").unwrap();
+        let new = Lib::open(&base.join("data2")).unwrap();
+        secure::encrypt_library(&new, &file, keys).unwrap();
+        new.set_meta("pin", Some("x")).unwrap();
+        new.has_pin.store(true, Ordering::Relaxed);
+        new.unlocked.store(false, Ordering::Relaxed);
+        secure::use_dir(&new, &v2).unwrap();
+        secure::use_dir(&new, &v1).unwrap();
+        let s = Set { base, lib: new, pics, _turn };
+        if looked {
+            secure::adopt(&s.lib).unwrap();
+        }
+        for _ in 0..3 {
+            s.days_go_by();
+            assert_eq!(s.shows("day"), 0);
+            assert_eq!(told(&s.lib.db()).unwrap().1.len(), 1);
+        }
+        s.lib.unlocked.store(true, Ordering::Relaxed);
+        let unread = told(&s.lib.db()).unwrap().1[0];
+        go_on(&s.lib, unread).unwrap();
+        s.days_go_by();
+        assert_eq!((s.has(), told(&s.lib.db()).unwrap().1.len()), (vec!["Trips/day.mp4".to_string()], 0), "somebody decided");
+        done(s);
+    }
+}
+
+/// A phone that opened the PC's library: its next start is an ordinary one, and what it's about goes along.
+#[test]
+fn the_first_start_after_bringing_is_an_ordinary_one() {
+    let s = Set::with_pin("first-after-bringing");
+    put_in(&s.lib, &[id(&s.lib, "day.mp4")], None, &Originals::Delete, &QUIET).unwrap();
+    let copy = s.base.join("copy");
+    secure::back_up(&s.lib, &copy, &QUIET).unwrap();
+    let phone = Lib::open(&s.base.join("phone")).unwrap();
+    db::number_high(&phone.db()).unwrap();
+    phone.set_meta(library::SHOTS, Some("1")).unwrap();
+    crate::bring::bring(&phone, &copy, PASSWORD).unwrap();
+    assert_eq!(phone.meta(library::SHOTS).as_deref(), Some("1"));
+    secure::use_dir(&phone, &s.base.join("own")).unwrap();
+    phone.db().execute("insert into vault_trash values('1/ab.hzv',7,?1,0)", [now()]).unwrap();
+    secure::count_run(&phone).unwrap();
+    assert!(secure::staying(&phone.db()).unwrap().is_empty());
+    phone.set_meta(secure::STAYS, Some("ab.hzv")).unwrap();
+    crate::bring::bring(&phone, &copy, PASSWORD).unwrap();
+    assert!(secure::staying(&phone.db()).unwrap().contains("ab.hzv"));
+    drop(phone);
     done(s);
 }

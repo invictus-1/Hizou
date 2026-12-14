@@ -74,6 +74,15 @@ await p.invoke('safe_hide', { id: day, on: true }); await p.invoke('lock'); l = 
 ok('a hidden folder and its file are out of sight', l.locked && !l.folders.some((f) => f[4].includes('Day one')) && !l.rows.some((x) => x[0] === (ids[0])), name(ids[0]));
 await p.invoke('unlock', { pin: '2468' }); l = await lib(); ok('with the PIN they show', l.folders.some((f) => f[4].includes('Day one')) && l.rows.some((x) => x[5] === name(ids[0])));
 await again(); l = await lib(); ok('after a restart they are hidden again', l.locked && !l.folders.some((f) => f[4].includes('Day one')));
+// Moved in with the original in Android's bin, and then deleted in there
+await p.invoke('unlock', { pin: '2468' });
+{ const x = (await outside())[0], bin = async () => (await p.invoke('bin_list')).all;
+  await job(p, 'safe_in', { files: [x[0]], to: day, keep: false, forGood: false, password: null }, 200000); await p.invoke('phone_delete', { files: [x[0]] }); await sleep(500);
+  const open = (await bin()).length; await p.invoke('lock'); const shut = await bin();
+  ok('deleted in a hidden folder: neither it nor its original shows in the Bin', open > 0 && !shut.some((b) => b.name === x[5]), `${open} with the PIN, ${shut.length} without`);
+  await p.invoke('unlock', { pin: '2468' }); const b = await bin(); await p.invoke('bin_restore', { keys: b.filter((y) => y.key.startsWith('v:')).map((y) => y.key) });
+  const rest = await bin(); if (rest.length) await p.invoke('bin_delete', { keys: rest.map((y) => y.key) });
+  ok('and it comes back', (await inside()).some((y) => y[5] === x[5])); }
 await p.invoke('unlock', { pin: '2468' }); await p.invoke('safe_hide', { id: await at('/<Vault>/Trips/Day one'), on: false }); if (!had) await p.invoke('set_pin', { old: '2468', new: '' });
 await job(p, 'safe_out', { files: (await inside()).map((x) => x[0]), to: null }, 200000); await look(p);
 ok('everything is as it was', same(plain(), before) && (await outside()).length === n);

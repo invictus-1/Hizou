@@ -52,6 +52,8 @@ pub struct Entry {
     pub cover: bool,
     /// Android's bin has it, where other apps can see it too.
     pub android: bool,
+    /// It doesn't go by itself (secure::STAYS).
+    pub stays: bool,
 }
 
 #[derive(Serialize, Debug, PartialEq, Default)]
@@ -108,6 +110,7 @@ fn vault_ones(lib: &Lib, only: Option<&str>) -> Res<(Vec<Entry>, usize)> {
         rows.collect::<Result<_, _>>().map_err(err)?
     };
     let (mut out, mut away) = (Vec::new(), 0);
+    let stays = secure::staying(&lib.db())?;
     for (blob, file, at, replaced) in rows.into_iter().filter(|r| !db::from_pc(&r.0)) {
         let a = match about(lib, file) {
             Some(a) => a,
@@ -122,7 +125,7 @@ fn vault_ones(lib: &Lib, only: Option<&str>) -> Res<(Vec<Entry>, usize)> {
             away += 1;
             continue;
         };
-        out.push(Entry { key: format!("v:{blob}"), file: a.file, item: a.item, name: a.name, place: a.place, video: a.video, older: replaced, here: !a.missing, at, until: at + KEPT, size: m.len() as i64, cover: a.cover && a.missing && !replaced, ..Default::default() });
+        out.push(Entry { key: format!("v:{blob}"), file: a.file, item: a.item, name: a.name, place: a.place, video: a.video, older: replaced, here: !a.missing, at, until: at + KEPT, size: m.len() as i64, cover: a.cover && a.missing && !replaced, stays: stays.contains(crate::safe::bare(&blob)), ..Default::default() });
     }
     Ok((out, away))
 }
@@ -136,7 +139,7 @@ fn sealed(lib: &Lib, blob: &str) -> Res<vault::Sealed> {
 fn kept_ones(lib: &Lib, only: Option<&str>) -> Vec<Entry> {
     let mut out = Vec::new();
     for (name, at, ext) in edit::kept(lib).into_iter().filter(|k| only.is_none_or(|o| o == k.0)) {
-        let Some(a) = name.split('.').next().and_then(|i| i.parse().ok()).and_then(|id| about(lib, id)) else { continue };
+        let Some(a) = name.split('.').next().and_then(|i| i.parse().ok()).filter(|id| edit::is_of(lib, *id, at)).and_then(|id| about(lib, id)) else { continue };
         let size = kept_files(lib, &name).iter().filter_map(|p| p.metadata().ok()).map(|m| m.len() as i64).max().unwrap_or(0);
         let stem = a.name.rsplit_once('.').map_or(a.name.as_str(), |x| x.0);
         out.push(Entry { key: format!("k:{name}"), file: a.file, item: a.item, name: format!("{stem}.{ext}"), place: a.place, older: true, here: !a.missing, at, until: at + KEPT, size, video: crate::scan::kind_of(&name) == Some(VIDEO), ..Default::default() });
@@ -199,9 +202,7 @@ pub fn unhide(path: &Path, home: &Path) -> Option<PathBuf> {
     if path.is_file() {
         std::fs::create_dir_all(home).ok()?;
     }
-    let (stem, ext) = name.rsplit_once('.').map_or((name, String::new()), |(s, e)| (s, format!(".{e}")));
-    for n in 1..10_000 {
-        let to = home.join(if n == 1 { name.to_string() } else { format!("{stem} ({n}){ext}") });
+    for to in its_names(home, name) {
         match vault::move_new(path, &to) {
             Ok(()) => return Some(to),
             // It's there all the same: only telling the disk to hurry didn't work.
@@ -211,6 +212,77 @@ pub fn unhide(path: &Path, home: &Path) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// "sea (1).jpg", "sea (1) (2).jpg" and so on, for a file that comes back where its name may be taken.
+fn its_names<'a>(home: &'a Path, name: &'a str) -> impl Iterator<Item = PathBuf> + 'a {
+    let (stem, ext) = name.rsplit_once('.').map_or((name, String::new()), |(s, e)| (s, format!(".{e}")));
+    (1..10_000).map(move |n| home.join(if n == 1 { name.to_string() } else { format!("{stem} ({n}){ext}") }))
+}
+
+/// The last way out of the phone's bin. Samsung's phones don't give back a file with a name like "sea (1).jpg", and
+/// nothing can move it either. So it's copied and compared, and only then is the one in the bin deleted. Cut off in
+/// between, it's in both places, and the next time only the one in the bin goes.
+#[cfg_attr(desktop, allow(dead_code))]
+pub fn copy_out(lib: &Lib, path: &Path, home: &Path) -> Res<PathBuf> {
+    let name = path.file_name().and_then(|n| n.to_str()).and_then(hidden).ok_or_else(gone)?.1;
+    let was = secure::stamp(path).filter(|_| path.is_file()).ok_or_else(gone)?;
+    // Nothing readable comes back into a folder that only Hizou keeps.
+    let open = || if shut_folder(lib, &home.to_string_lossy()).is_none() { Ok(()) } else { Err(format!("{name} couldn't be put back, so it stays in the bin.")) };
+    open()?;
+    std::fs::create_dir_all(home).map_err(|e| format!("The folder {} can't be made: {e}", home.display()))?;
+    let hash = |p: &Path| vault::open_held(p).ok().and_then(|mut f| vault::sha256(&mut f, &mut |_| true).ok());
+    let drop_old = || secure::stamp(path) == Some(was) && std::fs::remove_file(path).is_ok();
+    for there in its_names(home, name).take_while(|p| p.symlink_metadata().is_ok()).filter(|p| secure::stamp(p) == Some(was)) {
+        if hash(&there).is_some_and(|h| hash(path) == Some(h)) {
+            return if drop_old() { Ok(there) } else { Err(format!("{name} is back, but your phone also keeps it in the bin.")) };
+        }
+    }
+    if secure::free(home).is_some_and(|n| n < was.0 + (64 << 20)) {
+        return Err(no_room(name));
+    }
+    let when = path.metadata().and_then(|m| m.modified()).map_err(|e| e.to_string())?;
+    let _writing = crate::clip::Writing::to(lib, home)?;
+    let tmp = vault::unfinished(&home.join(name))?;
+    let made = crate::clip::copy_proven(path, &tmp, &mut |_| true).and_then(|_| {
+        open()?;
+        // (With its own time the library knows it again.)
+        let _ = std::fs::OpenOptions::new().write(true).open(&tmp).and_then(|f| f.set_modified(when));
+        for to in its_names(home, name) {
+            match vault::move_new(&tmp, &to) {
+                Ok(()) => return Ok(to),
+                // Somebody else took the copy away, or moving it worked and only telling the disk to hurry didn't.
+                // What has the name now may be another file, so it has to be the same one to the last byte.
+                Err(_) if tmp.symlink_metadata().is_err() => {
+                    if hash(&to).is_some_and(|h| hash(path) == Some(h)) {
+                        return Ok(to);
+                    }
+                    break;
+                }
+                Err(_) if to.symlink_metadata().is_ok() => {}
+                Err(_) => break,
+            }
+        }
+        Err(format!("{name} couldn't be put back, so it stays in the bin."))
+    });
+    let _ = std::fs::remove_file(&tmp);
+    let to = made?;
+    let ours = secure::stamp(&to);
+    if ours.is_none_or(|o| o.0 != was.0) {
+        return Err(format!("{name} couldn't be put back, so it stays in the bin."));
+    }
+    if !drop_old() && path.exists() {
+        // It's still whole in the bin, so it isn't left in both. Unless somebody changed the new one already.
+        if hash(&to).is_some_and(|h| hash(path) == Some(h)) {
+            let _ = std::fs::remove_file(&to);
+        }
+        return Err(format!("{name} couldn't be taken out of the bin, so it stays there."));
+    }
+    Ok(to)
+}
+
+fn no_room(name: &str) -> String {
+    format!("There isn't enough room for {name}, so it stays in the bin.")
 }
 
 /// Ordinary files in the phone's bin, in the folders that are in the library. `open`: the private ones too.
@@ -299,7 +371,7 @@ fn phone_ones(lib: &Lib, only: Option<&str>, open: bool) -> Res<Vec<Entry>> {
 fn went_in(db: &rusqlite::Connection, dir: &str, size: i64, mtime: i64, open: bool) -> Res<bool> {
     db.query_row(
         "select exists(select 1 from came c join files f on f.id=c.file_id join folders d on d.id=f.folder_id join roots r on r.id=d.root_id
-            where c.dir=?1 and coalesce(c.size,f.size)=?2 and abs(coalesce(c.mtime,f.mtime)-?3)<1000 and f.original=0 and (f.missing=0 or (r.private and not ?4)))",
+            where c.dir=?1 and coalesce(c.size,f.size)=?2 and abs(coalesce(c.mtime,f.mtime)-?3)<1000 and ((f.missing=0 and f.original=0) or (f.missing=1 and r.private and not ?4)))",
         rusqlite::params![dir, size, mtime, open],
         |r| r.get(0),
     )
@@ -343,6 +415,7 @@ pub fn list(lib: &Lib) -> Res<(Vec<Entry>, usize)> {
         match twin {
             Some(i) => {
                 (all[i].at, all[i].until) = (all[i].at.max(v.at), all[i].until.max(v.until));
+                all[i].stays |= v.stays;
                 all[i].with = Some(v.key);
             }
             None => all.push(v),
@@ -450,7 +523,8 @@ pub fn restore(lib: &Lib, keys: &[String], back: &dyn Fn(&[(PathBuf, PathBuf)]) 
             } else if !e.path.exists() {
                 sum.sorry(format!("{} is out of the bin, but your phone didn't put it in its folder. Look for it in your phone's gallery.", e.name));
             } else {
-                sum.sorry(format!("{} couldn't be put back, so it stays in the bin.", e.name));
+                let full = secure::free(Path::new(&e.place)).zip(secure::stamp(&e.path)).is_some_and(|(room, s)| room < s.0 + (64 << 20));
+                sum.sorry(if full { no_room(&e.name) } else { format!("{} couldn't be put back, so it stays in the bin.", e.name) });
             }
         }
     }
@@ -479,6 +553,7 @@ pub fn restore(lib: &Lib, keys: &[String], back: &dyn Fn(&[(PathBuf, PathBuf)]) 
     }
     let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
     out_of_vault(lib, &beside, &all, &mut sum)?;
+    crate::safe::keep(lib);
     Ok(sum)
 }
 
@@ -748,6 +823,7 @@ pub fn delete(lib: &Lib, files: &[i64], to_bin: &dyn Fn(&[PathBuf], &[(u64, i64)
         tx.commit().map_err(err)?;
         sum.done += away.len();
     }
+    crate::safe::keep(lib);
     Ok(sum)
 }
 
@@ -780,10 +856,17 @@ pub fn bin_picture(lib: State<Lib>, key: String, longest: u32) -> Res<tauri::ipc
 }
 
 #[tauri::command(async)]
-pub fn bin_restore(lib: State<Lib>, keys: Vec<String>) -> Res<Done> {
+pub fn bin_restore(app: tauri::AppHandle, lib: State<Lib>, keys: Vec<String>) -> Res<Done> {
     idle()?;
+    // A big video may have to be copied. No other job begins meanwhile, and Android lets this one finish.
     #[cfg(mobile)]
-    let back = |p: &[(PathBuf, PathBuf)]| crate::phone::own::from_bin(p);
+    let back = |p: &[(PathBuf, PathBuf)]| {
+        let Ok(_quiet) = secure::Quiet::take() else { return Vec::new() };
+        crate::phone::own::hold(&app);
+        crate::phone::own::from_bin(&lib, p)
+    };
+    #[cfg(not(mobile))]
+    let _ = app;
     #[cfg(not(mobile))]
     let back = |_: &[(PathBuf, PathBuf)]| Vec::new();
     restore(&lib, &keys, &back)
@@ -996,6 +1079,140 @@ mod tests {
             assert!(std::fs::read_dir(&s.pics).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with("-sea.png")));
             done(s);
         }
+    }
+
+    /// Samsung's bin doesn't give "sea (1).png" back, and doesn't let it be moved. Then it's copied.
+    #[test]
+    fn what_the_phone_doesnt_give_back_is_copied() {
+        let s = set("copied-out");
+        let one = s.pics.join("sea (1).png");
+        std::fs::write(&one, png(7, 90)).unwrap();
+        std::fs::File::options().write(true).open(&one).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_700_000_123_000)).unwrap();
+        scan(&s.lib);
+        let (num, before, was) = (id(&s.lib, "sea (1).png"), std::fs::read(&one).unwrap(), secure::stamp(&one).unwrap());
+        let copied = |p: &[(PathBuf, PathBuf)]| p.iter().filter(|p| copy_out(&s.lib, &p.0, &p.1).is_ok()).map(|p| p.0.clone()).collect::<Vec<_>>();
+        assert_eq!(del(&s, &[num]).done, 1);
+        assert!(!one.exists());
+        assert_eq!(restore(&s.lib, &keys(&all(&s)), &copied).unwrap(), fine(1));
+        scan(&s.lib);
+        assert_eq!((std::fs::read(&one).unwrap(), secure::stamp(&one).unwrap(), all(&s).len()), (before.clone(), was, 0));
+        assert_eq!(n(&s.lib, &format!("select count(*) from files where id={num} and missing=0")), 1, "the same entry");
+        // Cut off before the one in the bin went: both are there, and no second one is made.
+        del(&s, &[num]);
+        let hid = all(&s)[0].path.clone();
+        std::fs::write(&one, &before).unwrap();
+        std::fs::File::options().write(true).open(&one).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_700_000_123_000)).unwrap();
+        assert_eq!(copy_out(&s.lib, &hid, &s.pics).unwrap(), one);
+        assert!(!hid.exists() && std::fs::read(&one).unwrap() == before);
+        // Something else has its name by now: that stays.
+        scan(&s.lib);
+        del(&s, &[num]);
+        let hid = all(&s)[0].path.clone();
+        std::fs::write(&one, b"another one").unwrap();
+        let to = copy_out(&s.lib, &hid, &s.pics).unwrap();
+        assert!(to != one && std::fs::read(&one).unwrap() == b"another one" && std::fs::read(&to).unwrap() == before && !hid.exists());
+        // Nothing unfinished is left, and what isn't in the bin isn't touched.
+        assert!(copy_out(&s.lib, &to, &s.pics).is_err() && to.exists());
+        assert!(!std::fs::read_dir(&s.pics).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains(".partial")));
+        done(s);
+    }
+
+    /// Another program takes the copy away just before it gets its name, and another file has that name.
+    #[test]
+    fn another_file_is_never_taken_for_the_copy() {
+        let s = set("copy-vanishes");
+        let when = std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_700_000_123_000);
+        let (hid, taken) = (s.pics.join(".trashed-1900000000-sea (1).png"), s.pics.join("sea (1).png"));
+        let end = std::sync::atomic::AtomicBool::new(false);
+        let failed = std::thread::scope(|x| {
+            for _ in 0..3 {
+                x.spawn(|| while !end.load(Ordering::Relaxed) {
+                    for e in std::fs::read_dir(&s.pics).into_iter().flatten().flatten() {
+                        if e.file_name().to_string_lossy().starts_with(".hizou-") && secure::stamp(&e.path()).is_some_and(|s| s.1 == 1_700_000_123_000) {
+                            let _ = std::fs::remove_file(e.path());
+                        }
+                    }
+                });
+            }
+            let mut failed = 0;
+            let mut lost = Vec::new();
+            for i in 0..150 {
+                std::fs::write(&hid, b"the only one of this picture").unwrap();
+                std::fs::File::options().write(true).open(&hid).unwrap().set_modified(when).unwrap();
+                std::fs::write(&taken, b"another one").unwrap();
+                let r = copy_out(&s.lib, &hid, &s.pics);
+                failed += r.is_err() as usize;
+                let there = std::fs::read_dir(&s.pics).unwrap().flatten().any(|e| std::fs::read(e.path()).is_ok_and(|b| b == b"the only one of this picture"));
+                if !there || std::fs::read(&taken).ok().as_deref() != Some(b"another one") {
+                    lost.push((i, format!("{r:?}")));
+                }
+                for n in 2..5 {
+                    let _ = std::fs::remove_file(s.pics.join(format!("sea (1) ({n}).png")));
+                }
+            }
+            end.store(true, Ordering::Relaxed);
+            assert!(lost.is_empty(), "{lost:?}");
+            failed
+        });
+        assert!(failed > 0, "it never happened, so this showed nothing");
+        done(s);
+    }
+
+    /// Cut off before the one in the bin went, where its name was taken: the next try makes no second copy. And a
+    /// file that only has the same size and time isn't the same one.
+    #[test]
+    fn copied_out_twice_there_is_one() {
+        let s = set("copied-twice");
+        let (sea, at) = (id(&s.lib, "sea.png"), s.pics.join("sea.png"));
+        let before = std::fs::read(&at).unwrap();
+        del(&s, &[sea]);
+        let hid = all(&s)[0].path.clone();
+        let when = hid.metadata().unwrap().modified().unwrap();
+        let put = |p: &Path, b: &[u8]| {
+            std::fs::write(p, b).unwrap();
+            std::fs::File::options().write(true).open(p).unwrap().set_modified(when).unwrap();
+        };
+        let other: Vec<u8> = before.iter().map(|b| !b).collect();
+        put(&at, &other);
+        for _ in 0..3 {
+            assert_eq!(copy_out(&s.lib, &hid, &s.pics).unwrap(), s.pics.join("sea (2).png"));
+            assert!(!hid.exists());
+            put(&hid, &before);
+        }
+        assert!(std::fs::read(&at).unwrap() == other && std::fs::read(s.pics.join("sea (2).png")).unwrap() == before);
+        assert!(!s.pics.join("sea (3).png").exists());
+        done(s);
+    }
+
+    /// Only Hizou keeps what's in that folder by now.
+    #[test]
+    fn nothing_is_copied_into_a_folder_only_hizou_keeps() {
+        let s = set("copied-shut");
+        let sea = id(&s.lib, "sea.png");
+        del(&s, &[sea]);
+        let hid = all(&s)[0].path.clone();
+        s.lib.db().execute("update roots set guard=?1", [ONLY]).unwrap();
+        assert!(copy_out(&s.lib, &hid, &s.pics).is_err());
+        assert!(hid.exists() && !s.pics.join("sea.png").exists());
+        done(s);
+    }
+
+    /// The one in the bin can't be deleted: then it's still there, and not in two places.
+    #[cfg(windows)]
+    #[test]
+    fn what_cant_leave_the_bin_stays_there_whole() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let s = set("copied-held");
+        let (sea, at) = (id(&s.lib, "sea.png"), s.pics.join("sea.png"));
+        let before = std::fs::read(&at).unwrap();
+        del(&s, &[sea]);
+        let hid = all(&s)[0].path.clone();
+        let held = std::fs::File::options().read(true).share_mode(3).open(&hid).unwrap();
+        assert!(copy_out(&s.lib, &hid, &s.pics).is_err());
+        assert!(!at.exists() && std::fs::read(&hid).unwrap() == before);
+        drop(held);
+        assert_eq!(copy_out(&s.lib, &hid, &s.pics).unwrap(), at);
+        done(s);
     }
 
     #[test]
@@ -1260,6 +1477,37 @@ mod tests {
             })
             .cloned()
             .collect()
+    }
+
+    /// Moved into a hidden folder and deleted there. Its original in the phone's bin shows only with the PIN.
+    #[test]
+    fn deleted_in_a_hidden_folder_its_original_doesnt_show() {
+        let _turn = crate::safe::tests::TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let s = set("hidden-bin");
+        let sea = id(&s.lib, "sea.png");
+        let (file, keys) = KeyFile::create("a good password", "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01").unwrap();
+        secure::encrypt_library(&s.lib, &file, Arc::new(keys)).unwrap();
+        secure::use_dir(&s.lib, &s.base.join("vault")).unwrap();
+        s.lib.set_meta("pin", Some("x")).unwrap();
+        s.lib.has_pin.store(true, Ordering::SeqCst);
+        s.lib.unlocked.store(true, Ordering::SeqCst);
+        let secret = crate::safe::make(&s.lib, None, "Secret").unwrap();
+        crate::safe::hide(&s.lib, secret, true).unwrap();
+        let bin = |p: &[PathBuf], w: &[(u64, i64)]| to_bin(&s.lib, p, w);
+        assert_eq!(crate::safe::put_in(&s.lib, &[sea], Some(secret), &crate::safe::Originals::Bin(&bin), &QUIET).unwrap().done, 1);
+        let locked = || {
+            s.lib.unlocked.store(false, Ordering::SeqCst);
+            let n = all(&s).len();
+            s.lib.unlocked.store(true, Ordering::SeqCst);
+            n
+        };
+        assert_eq!(locked(), 0);
+        assert_eq!(del(&s, &[sea]).done, 1);
+        assert_eq!(locked(), 0, "deleted there");
+        assert!(!all(&s).is_empty(), "with the PIN it's there");
+        secure::empty_trash(&s.lib, true).unwrap();
+        assert_eq!(locked(), 0, "and for good");
+        done(s);
     }
 
     #[test]

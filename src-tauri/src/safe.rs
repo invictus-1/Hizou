@@ -336,9 +336,11 @@ fn places(db: &Connection) -> Res<Option<Places>> {
     }
     let mut p = Places { folders: all.iter().filter(|d| *d != SAFE).map(|d| short(d)).collect(), ..Default::default() };
     p.hidden = text("select path from roots where private=1 order by path")?.iter().filter(|r| mine(r) && *r != SAFE).map(|r| short(r)).collect();
-    // Also what's in the bin: it comes back to where it was.
+    // Also what's in the bin: it comes back to where it was. And what's on its way: by the time its original goes, the
+    // list has to know.
     let sql = "select f.blob,d.path,f.name,0 from files f join folders d on d.id=f.folder_id where f.blob is not null
-        union all select t.blob,d.path,f.name,1 from vault_trash t join files f on f.id=t.file_id join folders d on d.id=f.folder_id where t.at>0";
+        union all select t.blob,d.path,f.name,1 from vault_trash t join files f on f.id=t.file_id join folders d on d.id=f.folder_id where t.at>0
+        union all select m.blob,d.path,m.name,0 from moving m join folders d on d.id=m.folder_id";
     let mut st = db.prepare(sql).map_err(err)?;
     let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?))).map_err(err)?;
     for r in rows {
@@ -355,7 +357,7 @@ fn places(db: &Connection) -> Res<Option<Places>> {
 }
 
 /// An encrypted file's own name, without its vault folder's number.
-fn bare(blob: &str) -> &str {
+pub fn bare(blob: &str) -> &str {
     blob.split_once('/').map_or(blob, |b| b.1)
 }
 
@@ -367,50 +369,79 @@ pub fn keep(lib: &Lib) {
     let _ = keep_in(lib, None);
 }
 
+/// The same. Is the newest list in at least one place now, beside the library or in a vault folder?
+fn kept(lib: &Lib) -> bool {
+    let mut wrote = false;
+    let _ = write_lists(lib, None, &mut wrote);
+    wrote
+}
+
 /// The same for a backup of the vault.
 pub fn keep_in(lib: &Lib, backup: Option<&Path>) -> Res<()> {
+    write_lists(lib, backup, &mut false)
+}
+
+fn write_lists(lib: &Lib, backup: Option<&Path>, wrote: &mut bool) -> Res<()> {
     let Some(keys) = lib.keys() else { return Ok(()) };
+    if backup.is_some() {
+        keep(lib);
+    }
     let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     // First what the list knows and the library doesn't.
     catch_up(lib, &keys)?;
-    let (want, dirs) = {
+    let (want, beside, dirs) = {
         let db = lib.db();
-        (places(&db)?, secure::vault_dirs(&db))
+        (places(&db)?, outside(lib, &db)?, own_dirs(&db))
     };
-    let Some(want) = want else { return Ok(()) };
-    // (One that still has to be read isn't written over.)
-    let wait = pending(lib).map_or(Vec::new(), |p| p.1);
-    let dirs: Vec<PathBuf> = match backup {
-        Some(b) => vec![b.to_path_buf()],
-        None => dirs.into_iter().filter(|d| d.0 != db::FROM_PC && !wait.contains(&d.0) && d.1.join("files").is_dir()).map(|d| d.1).collect(),
-    };
+    let wait = pending(lib);
+    let waits = |id: i64| wait.as_ref().is_some_and(|p| p.1.contains(&id));
+    // (While one still has to be read, nothing is written beside the library: that would pass for everything.)
+    let last = Beside::read(lib, &keys).filter(|_| wait.is_none());
     let mut out = Ok(());
-    // The time, so that lists in several places can be told apart, but never less than what was written before.
-    let next = (now().max(0) as u64).max(turn(lib).map_or(0, |t| t + 1));
-    for dir in dirs {
-        let mut new = want.clone();
-        let old = match Places::look(&keys, &dir) {
-            Ok(o) => o,
-            Err(e) => {
-                out = Err(e);
-                continue;
-            }
-        };
-        if backup.is_none() && !dir.join("files").is_dir() {
-            continue;
+    // What each of them says now, and whether that can be read. (One that still has to be read isn't written over.)
+    let mut lists: Vec<(PathBuf, Option<Places>, bool)> = Vec::new();
+    let to = match backup {
+        Some(b) => vec![b.to_path_buf()],
+        None => dirs.iter().filter(|d| !waits(d.0) && d.1.join("files").is_dir()).map(|d| d.1.clone()).collect(),
+    };
+    for dir in to {
+        match (Places::sure(&keys, &dir), Places::look(&keys, &dir)) {
+            (Ok(l), _) => lists.push((dir, l, true)),
+            // It's damaged. A new one takes its place, unless that's all there ever was about some of the files.
+            (_, Ok(l)) if backup.is_some() || !strangers(lib, &keys, &dir)? => lists.push((dir, l, false)),
+            (Err(e), _) => out = Err(e),
         }
-        if let Some(old) = old {
-            // What it says about files that are there and that the library doesn't know (it came from an older
-            // backup) isn't lost: they're taken in next.
+    }
+    // A backup that may know more than this library does now: it's needed as it is.
+    if let (Some(_), Some((base, _)), Some((_, Some(old), _))) = (backup, &wait, lists.first()) {
+        if base.is_none_or(|b| old.turn > b) {
+            return Ok(());
+        }
+    }
+    let mut new = want.clone().unwrap_or_default();
+    let top = lists.iter().filter_map(|l| l.1.as_ref()).chain(last.as_ref().map(|b| &b.places)).map(|l| l.turn).chain(turn(lib)).max().unwrap_or(0);
+    {
+        // What they say about files that the library doesn't know (it came from an older backup) isn't lost: they're
+        // taken in next, or when their drive is back.
+        let mut all: Vec<&Places> = lists.iter().filter_map(|l| l.1.as_ref()).chain(last.as_ref().map(|b| &b.places)).collect();
+        all.sort_by_key(|l| std::cmp::Reverse(l.turn));
+        let db = lib.db();
+        let known: HashSet<String> = names(&db, "select blob from files where blob is not null")?;
+        let gone: HashSet<String> = value(&db, WENT)?.map_or(HashSet::new(), |t| t.split(',').map(str::to_string).collect());
+        let away = wait.is_some() || dirs.iter().any(|d| !d.1.join("files").is_dir());
+        let there = |name: &str| dirs.iter().map(|d| d.1.as_path()).chain(backup).any(|d| vault::place(d, name).is_file());
+        for l in all {
             let mut came = Vec::new();
-            for (name, path) in &old.files {
-                let there = !new.files.contains_key(name) && vault::place(&dir, name).is_file();
-                if there && !lib.db().query_row("select exists(select 1 from files where substr(blob,instr(blob,'/')+1)=?1 collate nocase)", [name], |r| r.get(0)).map_err(err)? {
+            for (name, path) in l.files.iter().filter(|f| !known.contains(f.0)) {
+                if !new.files.contains_key(name) && (there(name) || (away && !gone.contains(name))) {
                     new.files.insert(name.clone(), path.clone());
+                    if l.bin.contains(name) {
+                        new.bin.insert(name.clone());
+                    }
                     came.push(path);
                 }
             }
-            for h in old.hidden.iter().filter(|h| came.iter().any(|p| inside_of(p, h))) {
+            for h in l.hidden.iter().filter(|h| came.iter().any(|p| inside_of(p, h))) {
                 for l in [&mut new.hidden, &mut new.folders] {
                     if !l.contains(h) {
                         l.push(h.clone());
@@ -418,23 +449,279 @@ pub fn keep_in(lib: &Lib, backup: Option<&Path>) -> Res<()> {
                     }
                 }
             }
-            // A backup that may know more than this library does now: it's needed as it is.
-            if backup.is_some() && pending(lib).is_some_and(|p| p.0.is_none_or(|b| old.turn > b)) {
-                continue;
-            }
-            new.turn = old.turn;
-            if new == old {
-                continue;
-            }
         }
-        new.turn = next.max(new.turn + 1);
-        // Known first, then written: what's known is never older than a list this library made itself.
-        lib.set_meta(TURN, Some(&new.turn.max(turn(lib).unwrap_or(0)).to_string()))?;
-        if let Err(e) = new.write(&keys, &dir) {
-            out = Err(e);
+        if !away {
+            db.execute("delete from meta where key=?1", [WENT]).map_err(err)?;
+        }
+    }
+    // The time, so that lists in several places can be told apart, but never less than what was written before.
+    let mut newest = lists.iter().filter(|l| l.2).filter_map(|l| l.1.as_ref()).chain(last.as_ref().map(|b| &b.places)).filter(|l| l.turn == top).peekable();
+    let still = newest.peek().is_some() && newest.all(|l| l.same(&new));
+    new.turn = if still { top } else { (now().max(0) as u64).max(top + 1) };
+    // Known first, then written: what's known is never older than a list this library made itself.
+    if turn(lib) != Some(new.turn) {
+        lib.set_meta(TURN, Some(&new.turn.to_string()))?;
+    }
+    if backup.is_none() && wait.is_none() {
+        // Made from the others, while one couldn't be read that may know more.
+        let lacks = last.as_ref().is_none_or(|b| b.lacks) && (out.is_err() || dirs.iter().any(|d| !d.1.join("files").is_dir()));
+        let beside = Beside { places: new.clone(), lacks, ..beside };
+        let done = if last.as_ref() == Some(&beside) { Ok(()) } else { beside.write(lib, &keys) };
+        *wrote = done.is_ok();
+        out = done.and(out);
+    }
+    if want.is_none() {
+        return out;
+    }
+    for (dir, old, good) in lists {
+        if backup.is_none() && !dir.join("files").is_dir() {
+            continue;
+        }
+        if good && old.as_ref() == Some(&new) {
+            *wrote = true;
+            continue;
+        }
+        match new.write(&keys, &dir) {
+            Ok(()) => *wrote = true,
+            Err(e) => out = Err(e),
         }
     }
     out
+}
+
+/// The vault's folders on this device, and not the one from the PC.
+fn own_dirs(db: &Connection) -> Vec<(i64, PathBuf)> {
+    secure::vault_dirs(db).into_iter().filter(|d| d.0 != db::FROM_PC).collect()
+}
+
+/// The encrypted files' own names.
+fn names(db: &Connection, sql: &str) -> Res<HashSet<String>> {
+    let mut st = db.prepare(sql).map_err(err)?;
+    let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(err)?;
+    rows.map(|b| b.map(|b| bare(&b).to_lowercase()).map_err(err)).collect()
+}
+
+/// Everything the library knows of in the vault.
+const ALL: &str = "select blob from files where blob is not null union all select blob from vault_trash union all select blob from moving";
+
+/// Are there files in this vault folder that neither the library nor the list beside it knows? With a PIN, and no list
+/// beside it that knows everything, in any of them: this one's list may say what's hidden in another one.
+fn strangers(lib: &Lib, keys: &Keys, dir: &Path) -> Res<bool> {
+    let mut known = names(&lib.db(), ALL)?;
+    let beside = Beside::read(lib, keys).filter(|b| !b.lacks);
+    let mut all = Vec::new();
+    vault::find_sealed(&dir.join("files"), &mut all);
+    if beside.is_none() && lib.meta("pin").is_some() {
+        own_dirs(&lib.db()).iter().filter(|d| d.1 != dir).for_each(|d| vault::find_sealed(&d.1.join("files"), &mut all));
+    }
+    known.extend(beside.into_iter().flat_map(|b| b.places.files.into_keys()));
+    Ok(all.iter().any(|p| !known.contains(&p.file_name().unwrap_or_default().to_string_lossy().to_lowercase())))
+}
+
+/* ---------- and beside the library ---------- */
+
+/// What a backup of the library can't know: the newest list, and what else says who sees what. It's beside the
+/// library, encrypted, and not in the backups. Hizou writes it before any other list, so after an older library
+/// was put back, nothing has to wait for a drive that's away.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Debug)]
+pub struct Beside {
+    pub places: Places,
+    /// It was made without one of the vault folders' lists, so that one may know better who sees what.
+    #[serde(default)]
+    pub lacks: bool,
+    /// Every vault folder, and the one for new files.
+    dirs: Vec<String>,
+    now: Option<String>,
+    /// The PIN as the library has it, never as it's typed. And the ordinary folders that only show with it.
+    pin: Option<String>,
+    private: Vec<String>,
+    /// Which time the library was open when this was written (secure::count_run). Hizou writes it every time, so one
+    /// from before that comes from an older Hizou's time, or couldn't be written since.
+    run: Option<u64>,
+    /// Files in hidden folders that were in an ordinary one first, and the folders they were in.
+    came: Vec<Came>,
+    from: Vec<String>,
+}
+
+/// An older library still has this one where it was.
+#[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq, Debug)]
+struct Came {
+    /// Its number in the library, which it keeps.
+    id: i64,
+    /// Which one of `from` it was in, and what it was like there.
+    from: usize,
+    size: i64,
+    mtime: i64,
+    /// Which one of `dirs` its encrypted file is in, and what that's called. None if it was deleted for good.
+    now: Option<(usize, String)>,
+}
+
+pub const BESIDE: &str = "vault.list";
+/// This is there while the list is being written. If it stays, the list is an old one that couldn't be replaced.
+pub const BESIDE_OLD: &str = "vault.list.old";
+
+/// Somebody may just be looking at a file: a virus scanner, or a backup.
+pub fn patiently<T, E>(go: impl Fn() -> Result<T, E>) -> Result<T, E> {
+    for _ in 0..8 {
+        if let Ok(t) = go() {
+            return Ok(t);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    go()
+}
+
+impl Beside {
+    pub fn read(lib: &Lib, keys: &Keys) -> Option<Beside> {
+        if lib.dir.join(BESIDE_OLD).symlink_metadata().is_ok() {
+            return None;
+        }
+        serde_json::from_slice(&vault::open_picture(keys, "beside", &std::fs::read(lib.dir.join(BESIDE)).ok()?)?).ok()
+    }
+
+    /// The same, if it's certainly from the last time the library was open.
+    pub fn newest(lib: &Lib, keys: &Keys) -> Option<Beside> {
+        Beside::read(lib, keys).filter(|b| b.run == secure::run_beside(lib))
+    }
+
+    fn write(&self, lib: &Lib, keys: &Keys) -> Res<()> {
+        let (at, old) = (lib.dir.join(BESIDE), lib.dir.join(BESIDE_OLD));
+        let sealed = serde_json::to_vec(self).map_err(|e| e.to_string()).and_then(|b| vault::seal_picture(keys, "beside", &b))?;
+        let marked = vault::write_whole(&old, b"").is_ok();
+        let done = patiently(|| vault::write_whole(&at, &sealed));
+        // (Without the mark nobody could tell an old one from a new one, so it goes.)
+        if done.is_err() && std::fs::remove_file(&at).is_err() && at.symlink_metadata().is_ok() {
+            return done.and(if marked { Ok(()) } else { Err(format!("{} can't be replaced.", at.display())) });
+        }
+        patiently(|| match std::fs::remove_file(&old) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Couldn't delete {}: {e}", old.display())),
+            _ => Ok(()),
+        })?;
+        done?;
+        if Beside::read(lib, keys).as_ref() == Some(self) {
+            return Ok(());
+        }
+        let _ = std::fs::remove_file(&at);
+        Err(format!("{} wasn't written properly.", at.display()))
+    }
+}
+
+fn outside(lib: &Lib, db: &Connection) -> Res<Beside> {
+    let dirs = own_dirs(db);
+    let now = value(db, "vault_dir")?.and_then(|v| v.parse::<i64>().ok());
+    let text = |d: &(i64, PathBuf)| d.1.to_string_lossy().into_owned();
+    let sql = format!("select path from roots where private=1 and not {} and not {} order by path", db::safe_root("roots"), db::pc_root("roots"));
+    let mut st = db.prepare(&sql).map_err(err)?;
+    let private = st.query_map([], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+    let (mut came, mut from) = (Vec::new(), Vec::<String>::new());
+    let sql = "select c.file_id,c.dir,coalesce(c.size,f.size),coalesce(c.mtime,f.mtime),coalesce(f.blob,(select t.blob from vault_trash t where t.file_id=f.id and t.replaced=0 limit 1)),d.path
+        from came c join files f on f.id=c.file_id join folders d on d.id=f.folder_id join roots r on r.id=d.root_id where r.private=1 and r.path<>?1
+        union all select m.file_id,o.path,m.size,m.mtime,m.blob,d.path from moving m join files f on f.id=m.file_id join folders o on o.id=f.folder_id
+        join folders d on d.id=m.folder_id join roots r on r.id=d.root_id where r.private=1 and r.path<>?1 and not exists(select 1 from came where file_id=m.file_id) order by 2,1";
+    let mut st = db.prepare(sql).map_err(err)?;
+    let mut rows = st.query([SAFE]).map_err(err)?;
+    while let Some(r) = rows.next().map_err(err)? {
+        let (dir, blob): (String, Option<String>) = (r.get(1).map_err(err)?, r.get(4).map_err(err)?);
+        if !mine(&r.get::<_, String>(5).map_err(err)?) || blob.as_deref().is_some_and(db::from_pc) {
+            continue;
+        }
+        if from.last() != Some(&dir) {
+            from.push(dir);
+        }
+        let now = blob.and_then(|b| {
+            let (id, name) = b.split_once('/')?;
+            Some((dirs.iter().position(|d| d.0.to_string() == id)?, name.to_lowercase()))
+        });
+        came.push(Came { id: r.get(0).map_err(err)?, from: from.len() - 1, size: r.get(2).map_err(err)?, mtime: r.get(3).map_err(err)?, now });
+    }
+    let now = dirs.iter().find(|d| Some(d.0) == now).map(text);
+    Ok(Beside { places: Places::default(), now, dirs: dirs.iter().map(text).collect(), pin: value(db, "pin")?, private, run: secure::run_beside(lib), came, from, lacks: false })
+}
+
+/// Files that went into a hidden folder since: an older library has them where they were, with their covers. They go
+/// where they are now, also while the drive with the encrypted files is away.
+fn came_since(lib: &Lib, b: &Beside) -> Res<()> {
+    let mut db = lib.db();
+    let tx = db.transaction().map_err(err)?;
+    let known = names(&tx, "select blob from files where blob is not null union all select blob from vault_trash")?;
+    let vaults = own_dirs(&tx);
+    for c in &b.came {
+        let Some(f) = look_in(&tx, c.id, "1")?.filter(|f| !f.pc && !mine(&f.dir)) else { continue };
+        let was = b.from.get(c.from).is_some_and(|d| d.to_lowercase() == f.dir.to_lowercase()) && f.size == c.size && (f.mtime - c.mtime).abs() < 1000;
+        // (One that's there now was saved there again, and is an ordinary file. Another one that only has its name isn't it.)
+        if !was || stamp(&f.path()).is_some_and(|(size, time)| size as i64 == c.size && (time - c.mtime).abs() < 1000) {
+            continue;
+        }
+        let at = c.now.as_ref().and_then(|(dir, name)| {
+            let (path, dir) = (b.places.files.get(name)?, b.dirs.get(*dir)?);
+            let id = vaults.iter().find(|v| v.1.to_string_lossy() == dir.as_str())?.0;
+            let (to, new) = db::halves(&long(SAFE, path)).filter(|h| mine(&h.0))?;
+            Some((to, new, format!("{id}/{name}"), b.places.bin.contains(name)))
+        });
+        // Its encrypted file is gone, though its folder is there: it was just taken out, and the list hadn't heard yet.
+        if at.as_ref().is_some_and(|a| secure::gone(&tx, &a.2)) {
+            continue;
+        }
+        // One that has an encrypted copy already is in the list like the others (fill_in).
+        if f.blob.is_some() || at.as_ref().is_some_and(|a| known.contains(bare(&a.2))) {
+            continue;
+        }
+        let gone = "update files set missing=1,original=1,blob=null where id=?1";
+        if let Some((to, new, blob, bin)) = at {
+            let base = root(&tx)?;
+            let to = db::ensure_folder(&tx, base, SAFE, &to).map_err(err)?;
+            entry_in(&tx, &One { name: new, ..f }, to, Some(&blob))?;
+            if bin {
+                secure::retire(&tx, c.id, false)?;
+                tx.execute(gone, [c.id]).map_err(err)?;
+            }
+        } else if let Some(to) = out_of_sight(&tx, 0)?.filter(|_| c.now.is_none()) {
+            // Deleted for good. Only its name and its cover are left.
+            entry_in(&tx, &f, to, None)?;
+            tx.execute(gone, [c.id]).map_err(err)?;
+        }
+    }
+    settle(&tx)?;
+    tx.commit().map_err(err)
+}
+
+/// Every time the library is opened: is what's beside it newer, though it was open as often? Then it was put there by
+/// hand, from a backup of the same day. A PIN that it has stays.
+pub fn begin(lib: &Lib) -> Res<()> {
+    restored(lib)?;
+    let Some(keys) = lib.keys() else { return Ok(()) };
+    let Some(mut b) = Beside::newest(lib, &keys).filter(|b| b.places.turn >= turn(lib).unwrap_or(0)) else { return Ok(()) };
+    if waits(&lib.db())? {
+        return Ok(());
+    }
+    b.pin = lib.meta("pin").or(b.pin);
+    hear(lib, &b)?;
+    came_since(lib, &b)
+}
+
+/// An older library hears of the vault folders, the PIN and the private folders there are by now. It only ever hides.
+fn hear(lib: &Lib, b: &Beside) -> Res<()> {
+    {
+        let mut db = lib.db();
+        let tx = db.transaction().map_err(err)?;
+        for d in &b.dirs {
+            tx.execute("insert into vaults(path) select ?1 where not exists(select 1 from vaults where path=?1)", [d]).map_err(err)?;
+        }
+        if let Some(n) = &b.now {
+            tx.execute("insert or replace into meta select 'vault_dir',id||'' from vaults where path=?1", [n]).map_err(err)?;
+        }
+        if let Some(p) = &b.pin {
+            tx.execute("insert or replace into meta values('pin',?1)", [p]).map_err(err)?;
+            for r in &b.private {
+                tx.execute("update roots set private=1 where path=?1", [r]).map_err(err)?;
+            }
+        }
+        tx.commit().map_err(err)?;
+    }
+    if b.pin.is_some() && !lib.has_pin.swap(true, Ordering::SeqCst) {
+        lib.unlocked.store(false, Ordering::SeqCst);
+    }
+    Ok(())
 }
 
 /// When the newest list was written that the library knows of. One from later is ahead of the library, which
@@ -443,6 +730,12 @@ const TURN: &str = "places_turn";
 /// The library was put back, and the lists of these vault folders weren't read since: "turn|1,2". The turn is
 /// the one the library knew then. (What's written meanwhile says nothing about what they know.)
 const UNSURE: &str = "places_unsure";
+/// Vault folders with files that nobody knows, and a list that can't be read: "1,2". They aren't taken in until it can.
+const UNREAD: &str = "places_unread";
+/// Entries of files on a drive that's away, which the newest list doesn't have: "12,15". They're looked at again.
+const UNSEEN: &str = "places_unseen";
+/// Encrypted files that were deleted while a drive was away. The lists can forget those.
+const WENT: &str = "places_went";
 
 fn turn(lib: &Lib) -> Option<u64> {
     lib.meta(TURN).and_then(|t| t.parse().ok())
@@ -451,42 +744,175 @@ fn turn(lib: &Lib) -> Option<u64> {
 fn pending(lib: &Lib) -> Option<(Option<u64>, Vec<i64>)> {
     let t = lib.meta(UNSURE)?;
     let (turn, ids) = t.split_once('|')?;
-    Some((turn.parse().ok(), ids.split(',').filter_map(|i| i.parse().ok()).collect()))
+    Some((turn.parse().ok(), numbers(ids)))
+}
+
+fn numbers(t: &str) -> Vec<i64> {
+    t.split(',').filter_map(|i| i.parse().ok()).collect()
+}
+
+/// These encrypted files were just deleted. While every drive is there, the lists see that for themselves.
+pub fn went(db: &Connection, blobs: &[String]) -> Res<()> {
+    if blobs.is_empty() || (!waits(db)? && own_dirs(db).iter().all(|d| d.1.join("files").is_dir())) {
+        return Ok(());
+    }
+    let t = blobs.iter().map(|b| bare(b).to_lowercase()).collect::<Vec<_>>().join(",");
+    db.execute("insert into meta values(?1,?2) on conflict(key) do update set value=value||','||excluded.value", [WENT, &t]).map(|_| ()).map_err(err)
+}
+
+/// Is the vault folder really there? (Without its drive, an empty folder can be in its place.)
+fn there(dir: &Path) -> bool {
+    dir.join("files").is_dir() || dir.join(vault::KEY_FILE).is_file()
 }
 
 /// After an older library was put back: the folders that were made since, the files that went into other ones,
 /// and above all which folders are hidden. Nothing that's hidden here shows because of it.
 fn catch_up(lib: &Lib, keys: &Keys) -> Res<()> {
-    let dirs: Vec<(i64, PathBuf)> = secure::vault_dirs(&lib.db()).into_iter().filter(|d| d.0 != db::FROM_PC).collect();
     let known = |list: &Places| lib.set_meta(TURN, Some(&list.turn.max(turn(lib).unwrap_or(0)).to_string()));
-    let mut away = Vec::new();
+    let mut beside = Beside::newest(lib, keys);
     if let Some((mut base, ids)) = pending(lib) {
+        // It's written before any other list, so it knows everything. Unless it's an older one itself.
+        beside = beside.filter(|b| base.is_none_or(|t| b.places.turn >= t));
+        let mut away = Vec::new();
         let mut newest: Option<Places> = None;
-        for (id, dir) in dirs.iter().filter(|d| ids.contains(&d.0)) {
+        let had = places(&lib.db())?.is_some();
+        for (id, dir) in own_dirs(&lib.db()).iter().filter(|d| ids.contains(&d.0)) {
             // (Looked for afterwards: the drive may go away meanwhile.)
-            match Places::look(keys, dir) {
-                Ok(list) if dir.join("files").is_dir() => newest = newest.into_iter().chain(list).max_by_key(|l| l.turn),
+            match Places::sure(keys, dir) {
+                // (There was one once, and it would be here. Without folders in the vault there was none.)
+                Ok(None) if base.is_some() && had => away.push(*id),
+                Ok(list) if there(dir) => newest = newest.into_iter().chain(list).max_by_key(|l| l.turn),
                 _ => away.push(*id),
             }
+        }
+        if let Some(b) = &beside {
+            hear(lib, b)?;
+            away.clear();
+            newest = newest.into_iter().chain([b.places.clone()]).max_by_key(|l| l.turn);
         }
         if let Some(list) = newest.filter(|l| base.is_none_or(|b| l.turn > b)) {
             fill_in(lib, &list, false)?;
             known(&list)?;
             base = Some(list.turn);
         }
+        beside.as_ref().map_or(Ok(()), |b| came_since(lib, b))?;
         if away.is_empty() {
-            lib.db().execute("update roots set private=0 where path=?1", [SAFE]).map_err(err)?;
-            lib.set_meta(UNSURE, None)?;
+            nothing_waits(lib)?;
         } else {
             lib.set_meta(UNSURE, Some(&unsure(base, &away)))?;
         }
     }
-    let newest = dirs.iter().filter(|d| !away.contains(&d.0) && d.1.join("files").is_dir()).filter_map(|d| Places::look(keys, &d.1).ok()?).max_by_key(|l| l.turn);
+    let wait = pending(lib).map_or(Vec::new(), |p| p.1);
+    let ahead = beside.clone().filter(|b| wait.is_empty() && turn(lib).is_none_or(|k| b.places.turn > k));
+    ahead.as_ref().map_or(Ok(()), |b| hear(lib, b))?;
+    let dirs = own_dirs(&lib.db());
+    let pin = lib.meta("pin").is_some();
+    let lists = dirs.iter().filter(|d| !wait.contains(&d.0) && d.1.join("files").is_dir()).filter_map(|d| if pin { Places::sure(keys, &d.1).ok()? } else { Places::look(keys, &d.1).ok()? });
+    let newest = lists.chain(beside.filter(|_| wait.is_empty()).map(|b| b.places)).max_by_key(|l| l.turn);
     if let Some(list) = newest.filter(|l| turn(lib).is_none_or(|k| l.turn > k)) {
         fill_in(lib, &list, false)?;
         known(&list)?;
     }
-    Ok(())
+    ahead.as_ref().map_or(Ok(()), |b| came_since(lib, b))?;
+    look_for_unseen(lib)
+}
+
+/// Every list was read that there is.
+fn nothing_waits(lib: &Lib) -> Res<()> {
+    lib.db().execute("update roots set private=0 where path=?1", [SAFE]).map_err(err)?;
+    lib.set_meta(UNSURE, None)
+}
+
+/// Their drive is back. Is there anything behind these entries?
+fn look_for_unseen(lib: &Lib) -> Res<()> {
+    let Some(ids) = lib.meta(UNSEEN) else { return Ok(()) };
+    let mut db = lib.db();
+    let tx = db.transaction().map_err(err)?;
+    let mut left = Vec::new();
+    for id in numbers(&ids) {
+        let Some(f) = look_in(&tx, id, "1")? else { continue };
+        let Some(blob) = f.blob.filter(|_| mine(&f.dir)) else { continue };
+        if secure::gone(&tx, &blob) {
+            tx.execute("update files set blob=null,original=1,missing=1 where id=?1", [id]).map_err(err)?;
+        } else if blob_path(&tx, &blob).is_some_and(|p| !p.is_file()) {
+            left.push(id.to_string());
+        }
+    }
+    if left.is_empty() {
+        tx.execute("delete from meta where key=?1", [UNSEEN]).map_err(err)?;
+    } else {
+        tx.execute("insert or replace into meta values(?1,?2)", [UNSEEN, &left.join(",")]).map_err(err)?;
+    }
+    tx.commit().map_err(err)
+}
+
+/// Everything that says where files are in the vault's folders, the newest first. If there's a PIN, the one before a
+/// damaged one doesn't count: what was hidden last, it doesn't know.
+pub fn lists(lib: &Lib, keys: &Keys) -> Vec<Places> {
+    let dirs = own_dirs(&lib.db());
+    let pin = lib.meta("pin").is_some();
+    let mut all: Vec<Places> = dirs.iter().filter_map(|d| if pin { Places::sure(keys, &d.1).ok()? } else { Places::look(keys, &d.1).ok()? }).chain(Beside::read(lib, keys).map(|b| b.places)).collect();
+    all.sort_by_key(|l| std::cmp::Reverse(l.turn));
+    all
+}
+
+/// Vault folders with files that couldn't be taken in, because nobody knows whether they're hidden ones.
+pub fn unread(lib: &Lib, ids: &[i64]) -> Res<()> {
+    let t = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+    lib.set_meta(UNREAD, Some(t.as_str()).filter(|t| !t.is_empty()))
+}
+
+/// What the page says about vault folders: the ones whose list has to be read before anything else, and the ones
+/// with files that aren't shown.
+pub fn told(db: &Connection) -> Res<(Vec<i64>, Vec<i64>)> {
+    Ok((value(db, UNSURE)?.and_then(|t| Some(numbers(t.split_once('|')?.1))).unwrap_or_default(), value(db, UNREAD)?.map_or(Vec::new(), |t| numbers(&t))))
+}
+
+/// Vault folders that are away and that the library needs, though no file it knows is in them: their list wasn't read,
+/// something was on its way there, or there are files somewhere that it doesn't know yet.
+pub fn needed(lib: &Lib, keys: &Keys) -> Res<HashSet<i64>> {
+    let beside = Beside::read(lib, keys);
+    let db = lib.db();
+    let dirs = own_dirs(&db);
+    let mut ids: HashSet<i64> = told(&db)?.0.into_iter().collect();
+    ids.extend(on_the_way(&db)?.iter().filter_map(|b| b.split_once('/')?.0.parse::<i64>().ok()));
+    let known = names(&db, ALL)?;
+    let gone: HashSet<String> = value(&db, WENT)?.map_or(HashSet::new(), |t| t.split(',').map(str::to_string).collect());
+    if beside.is_some_and(|b| b.places.files.keys().any(|n| !known.contains(n) && !gone.contains(n) && !dirs.iter().any(|d| vault::place(&d.1, n).is_file()))) {
+        ids.extend(dirs.iter().map(|d| d.0));
+    }
+    Ok(ids)
+}
+
+/// Somebody decided that this vault folder isn't waited for any longer, or that its list can't be read any more.
+pub fn go_on(lib: &Lib, id: i64) -> Res<()> {
+    if !library::open(lib) {
+        return Err("Unlock your private folders first.".into());
+    }
+    let keys = lib.keys().ok_or("The vault is shut.")?;
+    let dir = own_dirs(&lib.db()).into_iter().find(|d| d.0 == id).ok_or("That folder isn't one of the vault's any more.")?.1;
+    let mut done = Ok(());
+    {
+        let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        if there(&dir) {
+            // What can still be read of it counts: the one before, or that there's none.
+            if !matches!(Places::sure(&keys, &dir), Ok(Some(_))) {
+                done = Places::look(&keys, &dir).ok().flatten().unwrap_or_default().write(&keys, &dir);
+            }
+            catch_up(lib, &keys)?;
+        }
+        if let Some((turn, mut ids)) = pending(lib) {
+            ids.retain(|i| *i != id);
+            if ids.is_empty() { nothing_waits(lib)? } else { lib.set_meta(UNSURE, Some(&unsure(turn, &ids)))? }
+        }
+        if !there(&dir) {
+            let db = lib.db();
+            db.execute("delete from moving where blob like ?1||'/%'", [id]).map_err(err)?;
+            db.execute(secure::UNUSED, [id]).map_err(err)?;
+        }
+    }
+    keep(lib);
+    done
 }
 
 fn unsure(turn: Option<u64>, ids: &[i64]) -> String {
@@ -504,15 +930,14 @@ pub fn restored(lib: &Lib) -> Res<()> {
 /// read, nobody can say which folders were hidden since. So all of them are, if there's a PIN.
 pub fn behind(db: &Connection) -> Res<()> {
     let ids: Vec<i64> = secure::vault_dirs(db).into_iter().map(|d| d.0).filter(|i| *i != db::FROM_PC).collect();
-    if ids.is_empty() {
-        return Ok(());
-    }
+    // (Also without any: there may be some by now, which the list beside the library knows.)
     let meta = |key: &str| value(db, key);
     let base = match meta(UNSURE)? {
         Some(t) => t.split('|').next().and_then(|t| t.parse().ok()),
         None => meta(TURN)?.and_then(|t| t.parse().ok()),
     };
     db.execute("insert or replace into meta values(?1,?2)", [UNSURE, &unsure(base, &ids)]).map_err(err)?;
+    crate::edit::begin_anew(db)?;
     cover(db)
 }
 
@@ -681,17 +1106,25 @@ pub fn fill_in(lib: &Lib, list: &Places, pc: bool) -> Res<()> {
     for blob in moving.iter().filter(|b| !db::from_pc(b) && list.files.contains_key(&bare(b).to_lowercase())) {
         tx.execute("delete from moving where blob=?1", [blob]).map_err(err)?;
     }
+    let mut unseen = value(&tx, UNSEEN)?.map_or(Vec::new(), |t| numbers(&t));
     for (file, blob, dir, name, deleted) in here.into_iter().filter(|f| !db::from_pc(&f.1)) {
         let own = bare(&blob).to_lowercase();
         let Some((to, new)) = list.files.get(&own).and_then(|p| db::halves(&long(top, p))) else {
             // Deleted for good since then, maybe out of a hidden folder. (If something else is in its place, it was
             // edited, and that's still it.)
             let place = short(&at(&dir, &name));
-            if mine(&dir) && !deleted && secure::gone(&tx, &blob) && !list.files.values().any(|p| p.eq_ignore_ascii_case(&place)) {
+            let gone = secure::gone(&tx, &blob);
+            if mine(&dir) && !deleted && !list.files.values().any(|p| p.eq_ignore_ascii_case(&place)) && (gone || blob_path(&tx, &blob).is_none_or(|p| !p.is_file())) {
                 let Some(f) = look_in(&tx, file, "1")? else { continue };
                 let to = if hidden(&dir) { f.folder } else { out_of_sight(&tx, 0)?.unwrap_or(f.folder) };
                 let name = free_name(&tx, to, &name, Some(file))?;
-                tx.execute("update files set blob=null,original=1,missing=1,folder_id=?2,name=?3 where id=?1", params![file, to, name]).map_err(err)?;
+                tx.execute("update files set folder_id=?2,name=?3 where id=?1", params![file, to, name]).map_err(err)?;
+                if gone {
+                    tx.execute("update files set blob=null,original=1,missing=1 where id=?1", [file]).map_err(err)?;
+                } else {
+                    // Its drive is away, so that can't be seen yet.
+                    unseen.push(file);
+                }
             }
             continue;
         };
@@ -710,14 +1143,18 @@ pub fn fill_in(lib: &Lib, list: &Places, pc: bool) -> Res<()> {
             tx.execute("delete from vault_trash where blob=?1", [&blob]).map_err(err)?;
         }
     }
-    // Something else has taken the place of these, and they're waiting to go. But they're in the vault: they're taken in
-    // again as files of their own (secure::adopt).
+    if !unseen.is_empty() {
+        let t = unseen.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        tx.execute("insert or replace into meta values(?1,?2)", [UNSEEN, &t]).map_err(err)?;
+    }
+    // Something else has taken the place of these, and they're waiting to go. But they're in the vault, and not in its
+    // bin: they're taken in again as files of their own (secure::adopt).
     let older: Vec<(String, String)> = {
         let mut st = tx.prepare("select t.blob,coalesce(d.path,'') from vault_trash t left join files f on f.id=t.file_id left join folders d on d.id=f.folder_id where t.replaced=1 or coalesce(f.missing,0)=0").map_err(err)?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
         rows.collect::<Result<_, _>>().map_err(err)?
     };
-    for (blob, _) in older.iter().filter(|o| !db::from_pc(&o.0) && !mine(&o.1) && list.files.contains_key(&bare(&o.0).to_lowercase())) {
+    for (blob, _) in older.iter().filter(|o| !db::from_pc(&o.0) && list.files.contains_key(&bare(&o.0).to_lowercase()) && (!mine(&o.1) || !list.bin.contains(&bare(&o.0).to_lowercase()))) {
         tx.execute("delete from vault_trash where blob=?1", [blob]).map_err(err)?;
     }
     // What had another name then: nothing is in it, and the name may be one that nobody should see.
@@ -975,6 +1412,15 @@ fn finish(lib: &Lib, keys: &Keys, ready: &mut Vec<Ready>, to: &Folder, originals
     if ready.is_empty() {
         return Ok(());
     }
+    // If an older library is ever put back, that's how it knows where they went, and that they're hidden.
+    if !kept(lib) {
+        let why = if waits(&lib.db())? { "It still waits for the list of a vault folder: Hizou's settings say which." } else { "Is another program using the vault folder?" };
+        for r in ready.drain(..) {
+            undo(lib, &r)?;
+            sum.sorry(format!("Hizou can't write down where {} goes, so it stays where it is. {why}", r.f.name));
+        }
+        return Ok(());
+    }
     // Nothing else touches the folders from the last look to the end.
     let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
     // Android takes its time to look at files it doesn't know yet. That comes before the last check.
@@ -1114,7 +1560,6 @@ fn drop_made(lib: &Lib, blob: &str) -> Res<()> {
     forget(lib, blob)
 }
 
-/// The encrypted files that are on their way. They're no news to the library.
 /// Files that are on their way into the vault can't be deleted or moved meanwhile.
 #[cfg_attr(mobile, allow(dead_code))]
 pub fn at_rest(lib: &Lib, files: &[i64]) -> Res<()> {
@@ -1135,6 +1580,7 @@ pub fn came_from(db: &Connection, blob: &str, was: &vault::Meta) -> Res<()> {
     db.execute(&(sql.to_string() + &db::safe_root("r")), params![blob, dir, was.size as i64, was.mtime]).map(|_| ()).map_err(err)
 }
 
+/// The encrypted files that are on their way. They're no news to the library.
 pub fn on_the_way(db: &Connection) -> Res<Vec<String>> {
     let mut st = db.prepare("select blob from moving").map_err(err)?;
     let rows = st.query_map([], |r| r.get(0)).map_err(err)?;
@@ -1148,6 +1594,12 @@ pub fn recover(lib: &Lib) -> Res<()> {
         return Ok(());
     }
     let Some(keys) = lib.keys() else { return Ok(()) };
+    // Since the library was backed up, what was on its way may have arrived. The list says so, and until it was
+    // read, nobody knows.
+    restored(lib)?;
+    if waits(&lib.db())? {
+        return Ok(());
+    }
     type Left = (String, i64, i64, String, bool);
     let left: Vec<Left> = {
         let db = lib.db();
@@ -1215,6 +1667,7 @@ pub fn put_out(lib: &Lib, ids: &[i64], to: Option<&str>, go: &Go) -> Res<Sum> {
     }
     let all = todo.iter().map(|f| f.size.max(0) as u64).sum();
     let mut bytes = 0u64;
+    let mut told = std::time::Instant::now();
     for (n, f) in todo.iter().enumerate() {
         if (go.stop)() {
             sum.stopped = true;
@@ -1235,7 +1688,14 @@ pub fn put_out(lib: &Lib, ids: &[i64], to: Option<&str>, go: &Go) -> Res<Sum> {
             continue;
         };
         match out(lib, &keys, f, &dir, &mut tell) {
-            Ok(true) => sum.add(f.size),
+            Ok(true) => {
+                sum.add(f.size);
+                // Cut off later, the lists already know of these.
+                if told.elapsed().as_secs() >= 5 {
+                    keep(lib);
+                    told = std::time::Instant::now();
+                }
+            }
             Ok(false) => {
                 sum.full = true;
                 break;
@@ -1373,6 +1833,7 @@ fn out(lib: &Lib, keys: &Keys, f: &One, dir: &str, go: &mut dyn FnMut(u64) -> bo
     let mut db = lib.db();
     came_out(&mut db, &note, &target)?;
     if !secure::in_use(&db, &blob)? && std::fs::remove_file(sealed).is_ok() {
+        went(&db, std::slice::from_ref(&blob))?;
         db.execute("delete from vault_trash where blob=?1", [&blob]).map_err(err)?;
     }
     #[cfg(mobile)]
@@ -1410,6 +1871,17 @@ pub fn safe_in(app: AppHandle, window: tauri::WebviewWindow, lib: State<Lib>, fi
 #[tauri::command(async)]
 pub fn safe_out(app: AppHandle, files: Vec<i64>, to: Option<String>) -> Res<()> {
     secure::start(&app, "out", move |lib, go| put_out(lib, &files, to.as_deref(), go))
+}
+
+/// The vault folder isn't waited for any longer, and what's left of its list counts.
+#[tauri::command(async)]
+pub fn safe_go_on(lib: State<Lib>, id: i64) -> Res<()> {
+    if secure::running() {
+        return Err(secure::BUSY.into());
+    }
+    let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
+    go_on(&lib, id)?;
+    secure::adopt(&lib).map(|_| ())
 }
 
 #[tauri::command(async)]

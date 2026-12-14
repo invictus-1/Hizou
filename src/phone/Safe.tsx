@@ -1,10 +1,10 @@
 // How the phone's own folders are kept: as they are, with an encrypted copy, or only in Hizou.
 // src-tauri/src/secure.rs does the work, the same as on the PC.
 import { invoke } from '@tauri-apps/api/core';
-import React, { useEffect, useState } from 'react';
+import React, { Fragment, useEffect, useState } from 'react';
 import { bytes, many } from '../model';
 import { Button, cx, Icon, IconButton } from '../ui';
-import { vaultPart, vaultText, type VaultJob, type VaultStatus } from '../vaultText';
+import { vaultPart, vaultStuck, vaultText, type VaultDir, type VaultJob, type VaultStatus } from '../vaultText';
 import { useBack } from './back';
 import type { OwnFolder } from './Own';
 import { last, type Start } from './Setup';
@@ -186,13 +186,17 @@ export const Progress = ({ job }: { job: NonNullable<VaultJob> }) => (
 );
 
 /** The folder with the encrypted files, and looking after it. */
-export function Looking({ s, from, busy, run, openBin }: { s: VaultStatus; from: string | null; busy: boolean; run: (cmd: string, args?: object) => void; openBin: () => void }) {
-  const [off, setOff] = useState(false), [password, setPassword] = useState(''), [wrong, setWrong] = useState('');
+export function Looking({ s, from, busy, run, openBin, again }: { s: VaultStatus; from: string | null; busy: boolean; run: (cmd: string, args?: object) => void; openBin: () => void; again: () => void }) {
+  const [off, setOff] = useState(false), [stuck, setStuck] = useState<VaultDir | null>(null), [password, setPassword] = useState(''), [wrong, setWrong] = useState('');
   const own = s.dirs.filter((d) => d.path !== from), single = s.roots.filter((r) => r.safe && r.id > 2 ** 40).reduce((n, r) => n + r.sealed, 0), inside = s.roots.filter((r) => r.id > 2 ** 40).reduce((n, r) => n + r.sealed, 0), old = s.deleted + s.replaced;
   if (!s.on || (!own.length && from)) return null;
   return (
     <section><h2>Encrypted files</h2>
       {own.map((d) => <p key={d.id} className={d.here ? 'hz-path' : 'hz-wrong'}>{d.here ? d.path : `The folder with your encrypted files can't be reached: ${d.path}. Is the SD card in?`}</p>)}
+      {own.map((d) => { const w = vaultStuck(d); return w && <Fragment key={d.id}>{w.text && <p className="hz-wrong" role="alert">{w.text}</p>}<Button disabled={busy} onClick={() => { setWrong(''); setStuck(d); }}>{w.button}</Button></Fragment>; })}
+      {stuck && <Sheet title={vaultStuck(stuck)!.title} onClose={() => setStuck(null)}>{(close) => <div className="ph-ask">
+        <p>{vaultStuck(stuck)!.more}</p>{wrong && <p role="alert" className="hz-wrong">{wrong}</p>}
+        <Button variant="primary" onClick={() => invoke('safe_go_on', { id: stuck.id }).then(() => { close(); again(); }, (x) => setWrong(String(x)))}>{vaultStuck(stuck)!.button.replace('…', '')}</Button><Button onClick={close}>Cancel</Button></div>}</Sheet>}
       {own.length > 0 && <p>Don't change anything in this folder. If Hizou is ever uninstalled, the folder stays, and Hizou opens it again with your password. Favorites, tags and counts don't come back then.</p>}
       {!s.keysSure && <p className="hz-wrong" role="alert">The file vault.key was damaged or changed, so your recovery key may not work any more. Your password does. Put everything back, turn encryption off and on again, and you get new keys.</p>}
       {single > 0 && <p>{many(single, 'file')} {single === 1 ? 'is' : 'are'} in the vault's own folders, under Folders.</p>}

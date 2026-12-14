@@ -276,7 +276,7 @@ fn has_bin() -> Res<bool> {
 }
 
 /// Out of the bin again, each into the folder it's from. Gives the ones that are out.
-pub fn from_bin(all: &[(PathBuf, PathBuf)]) -> Vec<PathBuf> {
+pub fn from_bin(lib: &Lib, all: &[(PathBuf, PathBuf)]) -> Vec<PathBuf> {
     let mut out = some_from_bin(all);
     // Android can be busy with a file it only just got. A moment later it works.
     for wait in [400, 1200] {
@@ -286,6 +286,16 @@ pub fn from_bin(all: &[(PathBuf, PathBuf)]) -> Vec<PathBuf> {
         }
         std::thread::sleep(Duration::from_millis(wait));
         out.extend(some_from_bin(&left));
+    }
+    let mut new = Vec::new();
+    for (p, home) in all.iter().filter(|a| !out.contains(&a.0)).filter(|a| a.0.is_file()).collect::<Vec<_>>() {
+        if let Ok(to) = trash::copy_out(lib, p, home) {
+            new.extend([to, p.clone()]);
+            out.push(p.clone());
+        }
+    }
+    if !new.is_empty() {
+        known(&new);
     }
     out
 }

@@ -3,7 +3,7 @@
 // folders, takes files out again, and stops Hizou in the middle of both. Needs ffmpeg to make the pictures.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, existsSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { launch, sleep } from './drive.mjs';
 
@@ -120,6 +120,31 @@ try {
     await h.invoke('safe_out', { files: (await rows()).filter((x) => /^many/.test(x[5]) && x[23] === 2).map((x) => x[0]), to: null }).catch(() => {}); await idle();
     check('and all of it back, the same', whole() === 40 && readdirSync(join(pics, 'Sub')).length === 40, readdirSync(join(pics, 'Sub')).length);
   }
+  // An older library, put back by hand, from before Trips was hidden again
+  const lib = join(data, 'library.vdb'), beside = join(data, 'vault.list'), away = join(work, 'vault away'), old = join(work, 'older.vdb');
+  const trip = async () => (await library()).folders.some((f) => /Trips/.test(f[4])), vaults = async () => (await h.invoke('vault_status')).dirs[0];
+  const locked = async () => { await h.until(`document.querySelector('#wl-field')`); await type('#wl-field', WORD); await h.run(`document.querySelector('#wl-field').form.requestSubmit()`); await h.until(`document.querySelector('.hz-side')`, 30000); await sleep(1500); };
+  // (Something else may just be looking at the folder, like a virus scanner.)
+  const move = async (from, to) => { for (let i = 0; ; i++) try { return renameSync(from, to); } catch (e) { if (i > 24) throw e; await sleep(200); } };
+  const putBack = () => { for (const x of ['-wal', '-shm']) rmSync(lib + x, { force: true }); copyFileSync(old, lib); };
+  await h.invoke('safe_hide', { id: trips, on: false }); await h.invoke('lock'); check('it shows before the backup', await trip());
+  await h.close(); h = await launch(data); await enter(); await h.close(); await sleep(400); for (const x of ['-wal', '-shm']) if (existsSync(lib + x)) copyFileSync(lib + x, old + x); copyFileSync(lib, old);
+  h = await launch(data); await enter(); await h.invoke('safe_hide', { id: trips, on: true }); await h.close(); await sleep(400);
+  check('there is a list beside the library', existsSync(beside));
+  await move(vault, away); putBack(); for (const x of ['-wal', '-shm']) if (existsSync(old + x)) copyFileSync(old + x, lib + x);
+  h = await launch(data); await locked(); await idle();
+  check('an older library, the drive away: it stays hidden, and nothing has to wait', !(await trip()) && !(await vaults()).waits, JSON.stringify(await vaults()));
+  await h.close(); await sleep(400); rmSync(beside, { force: true }); putBack(); for (const x of ['-wal', '-shm']) if (existsSync(old + x)) copyFileSync(old + x, lib + x);
+  h = await launch(data); await locked(); await idle();
+  check('without that list it waits, behind the PIN', !(await trip()) && !(await library()).folders.some((f) => f[4].startsWith('<Vault>')) && (await vaults()).waits && !(await vaults()).here, JSON.stringify(await vaults()));
+  check('going on takes the PIN', await h.run(`return window.__TAURI_INTERNALS__.invoke('safe_go_on',{id:${(await vaults()).id}}).then(()=>'no',e=>String(e))`).then((e) => e !== 'no' && e));
+  await h.invoke('unlock', { pin: '2468' });
+  const settings = async () => { await h.run(`localStorage.setItem('hizou.view','{"t":"settings"}'); setTimeout(()=>location.reload(),50)`); await sleep(1500); await h.until(`document.querySelector('#vault .hz-wrong')`, 30000); await sleep(500); await h.run(`document.querySelector('#vault').scrollIntoView()`); };
+  await settings(); await shot('6-waits'); await button('Go on without it', '#vault'); await h.until(`document.querySelector('.hz-dialog')`); await sleep(300); await shot('7-go-on');
+  await button('Go on without it', '.hz-dialog'); await h.until(`!document.querySelector('.hz-dialog')`); await sleep(800);
+  check('and then it goes on', !(await vaults()).waits && (await trip()), await h.run(`return document.querySelector('#vault .hz-wrong')?.textContent`));
+  await h.close(); await sleep(400); await move(away, vault); h = await launch(data); await enter(); await idle();
+  check('with the drive back every file is there', (await rows()).filter((x) => x[4] === trips && x[23] === 2 && !x[11]).length >= 3, JSON.stringify(await vaults()));
   check('nothing went wrong on the page', !h.errors.length, h.errors.slice(0, 3).join(' | '));
 } catch (e) { fails++; console.log('FAIL', e.message); await shot('failed').catch(() => {}); }
 await h.close(); console.log(fails ? `${fails} failed` : 'all good'); process.exit(fails ? 1 : 0);

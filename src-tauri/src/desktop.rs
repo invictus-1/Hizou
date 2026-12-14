@@ -441,6 +441,7 @@ pub fn run() {
             secure::vault_off,
             safe::safe_in,
             safe::safe_out,
+            safe::safe_go_on,
             safe::safe_make,
             safe::safe_change,
             safe::safe_remove,

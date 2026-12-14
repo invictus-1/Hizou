@@ -246,6 +246,8 @@ pub fn delete(lib: &Lib, owner: isize, files: &[i64]) -> Res<Done> {
     }
     crate::scan::use_copies(&tx, &[])?;
     tx.commit().map_err(err)?;
+    drop(db);
+    crate::safe::keep(lib);
     Ok(Done { done: gone.len(), failed: all - gone.len() })
 }
 

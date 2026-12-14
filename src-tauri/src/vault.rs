@@ -491,6 +491,23 @@ impl Places {
         Ok(Places::read(keys, dir))
     }
 
+    /// The same, but only the one that was written last. An error too if that one is damaged, or if only the one
+    /// before it is there: what changed in between, nobody knows then.
+    pub fn sure(keys: &Keys, dir: &Path) -> Res<Option<Places>> {
+        let [now, old] = PLACES.map(|n| dir.join(n));
+        match std::fs::read(&now) {
+            Ok(b) => open_picture(keys, "places", &b).and_then(|b| serde_json::from_slice(&b).ok()).map(Some).ok_or_else(|| format!("{} is damaged.", now.display())),
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(format!("Couldn't read {}: {e}", now.display())),
+            Err(_) if old.symlink_metadata().is_ok() => Err(format!("{} is missing.", now.display())),
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// Do they say the same, whenever they were written?
+    pub fn same(&self, other: &Places) -> bool {
+        (&self.folders, &self.hidden, &self.files, &self.bin) == (&other.folders, &other.hidden, &other.files, &other.bin)
+    }
+
     /// Written whole, with the one before kept, and read back.
     pub fn write(&self, keys: &Keys, dir: &Path) -> Res<()> {
         let [now, old] = PLACES.map(|n| dir.join(n));
