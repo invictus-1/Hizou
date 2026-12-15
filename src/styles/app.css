@@ -79,6 +79,13 @@ button.hz-job:hover { color: var(--ink); }
 .hz-input:focus { outline: 0; border-color: var(--accent); }
 .hz-check { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; padding-left: 8px; cursor: pointer; }
 .hz-size { width: 110px; accent-color: var(--ink-muted); }
+.hz-layout { display: contents; }
+@media (max-width: 980px) {
+  .hz-search { max-width: 46%; }
+  .hz-tools:not(.hz-filters) { flex-wrap: wrap; }
+  .hz-layout { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+  .hz-tools .hz-pick { white-space: nowrap; }
+}
 .hz-body { flex: 1; min-height: 0; display: flex; border-top: 1px solid var(--line); }
 .hz-none { flex: 1; display: grid; place-items: center; color: var(--ink-muted); }
 

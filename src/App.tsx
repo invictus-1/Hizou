@@ -528,8 +528,10 @@ export default function App() {
           <IconButton icon="dice" label="Surprise me (R)" onClick={surprise} />
           {list.some((e) => e.row && !e.row.video) && <IconButton icon="play" label="Slideshow" onClick={slideshow} />}
           <Button variant="ghost" icon="filter" aria-expanded={filters} className={cx(filtering && 'hz-hot')} onClick={() => setFilters(!filters)}>{filtering ? 'Filtered' : 'Filter'}</Button>
-          {mode !== 'list' && <input type="range" className="hz-size" min={140} max={460} step={10} value={size} aria-label="Thumbnail size" title="Thumbnail size" onChange={(e) => setSize(+e.target.value)} />}
-          <IconButton icon="grid" label="Grid: all the same size" active={mode === 'grid'} onClick={() => setMode('grid')} /><IconButton icon="flow" label="Flow: everything keeps its own shape" active={mode === 'flow'} onClick={() => setMode('flow')} /><IconButton icon="list" label="List" active={mode === 'list'} onClick={() => setMode('list')} />
+          <div className="hz-layout">
+            {mode !== 'list' && <input type="range" className="hz-size" min={140} max={460} step={10} value={size} aria-label="Thumbnail size" title="Thumbnail size" onChange={(e) => setSize(+e.target.value)} />}
+            <IconButton icon="grid" label="Grid: all the same size" active={mode === 'grid'} onClick={() => setMode('grid')} /><IconButton icon="flow" label="Flow: everything keeps its own shape" active={mode === 'flow'} onClick={() => setMode('flow')} /><IconButton icon="list" label="List" active={mode === 'list'} onClick={() => setMode('list')} />
+          </div>
         </div>}
         {browsing && filters && <div className="hz-tools hz-filters">
           <Pick label="Type" value={filter.kind} options={{ all: 'Any', video: 'Videos', image: 'Images' }} onChange={(kind) => setFilter({ ...filter, kind })} />
