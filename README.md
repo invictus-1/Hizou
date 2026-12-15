@@ -1,3 +1,5 @@
+![Hizou](docs/banner.svg)
+
 <div align="center">
 
 <img src="assets/icon.svg" width="144" alt="">
@@ -10,6 +12,8 @@ A free, open-source alternative to Eagle and Stash for Windows and Android.
 ### [⬇ Download for Windows or Android](https://github.com/invictus-1/Hizou/releases/latest)
 
 Free · No account · Nothing leaves your device
+
+[Install](#install) · [Build from source](docs/building.md)
 
 **Want the whole suite?** [Get Seikatsu](https://github.com/invictus-1/Seikatsu/releases/latest): one installer for every app, and it keeps them up to date.
 
@@ -75,6 +79,8 @@ Made for Windows 11. It should also run on 64-bit Windows 10. Automatic tagging 
 
 ## On your phone
 
+<img src="docs/shrine-phone.png" width="240" alt="Shrine at night on a phone with a sample library">
+
 Hizou for Android keeps your phone's photos and videos private, the same way as on your PC.
 
 - **Your phone's own folders.** For each one, choose: leave it as it is, add an encrypted copy, or keep it only in Hizou and remove the originals. Originals go to Android's bin first if you like, where they stay for 30 days.
@@ -98,6 +104,7 @@ Still to come: your PC's library over your home Wi-Fi.
 - **What does Maximum security do?** It encrypts your library. Then you choose for each folder: leave it as it is, add an encrypted copy, or keep it only in Hizou and remove the originals. An original only goes after its encrypted copy was read back and matched to the last byte. You can put everything back any time.
 - **What if I forget the password?** The recovery key you got when you set it opens Hizou too. If you encrypted your files and lose both, nobody can open them, and neither can we.
 - **What if Hizou breaks or an update goes wrong?** Every vault folder has a small program in it, Hizou Rescue, that gets your files out with your password or recovery key, without Hizou. How the files are stored is [written down](docs/vault-format.md) too. A vault is still only one copy, so back it up to another drive. There's a button for that.
+- **What happens when I press F9 on Windows?** The same as Shut the gates: your library goes out of sight at once, a quick hide. If you opened an encrypted library, its keys stay in memory until you close Hizou. Close Hizou before your laptop sleeps or hibernates.
 - **What doesn't it protect from?** A virus that watches your PC while Hizou is open. Files you deleted before can sometimes be recovered for a while, and Windows keeps small previews of pictures it has shown.
 - **Why don't videos play when the mouse is over them?** Those short clips need ffmpeg, a free program. To add it, type `winget install Gyan.FFmpeg` in Windows Terminal and restart Hizou. Automatic tags for videos and covers for a few rare picture formats, such as AVIF, need it too.
 - **Does it run in the background?** No. When you close it, it's closed. On Android, a long job like encrypting goes on with a notice until it's done.
