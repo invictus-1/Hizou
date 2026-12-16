@@ -1209,6 +1209,29 @@ mod tests {
         std::fs::remove_dir_all(d).unwrap();
     }
 
+    // A recovery drill without creating a key file or changing a real password.
+    #[test]
+    fn password_rotation_keeps_the_recovery_route_and_rejects_wrong_keys() {
+        let code = new_recovery_key().unwrap();
+        let (old, keys) = KeyFile::create("First example", &code).unwrap();
+        let next = old.with_password(&keys, "Second example").unwrap();
+        let data = seal_picture(&keys, "places", b"Sample").unwrap();
+        assert_ne!(data, seal_picture(&keys, "places", b"Sample").unwrap());
+        assert!(next.unlock("First example").unwrap().is_none());
+        assert!(old.unlock("Second example").unwrap().is_none());
+        for secret in ["Second example", &code] {
+            let reopened = next.unlock(secret).unwrap().unwrap();
+            assert_eq!(open_picture(&reopened, "places", &data).unwrap(), b"Sample");
+        }
+        let (_, other) = KeyFile::create("Second example", &new_recovery_key().unwrap()).unwrap();
+        assert!(open_picture(&other, "places", &data).is_none());
+        assert!(open_picture(&keys, "beside", &data).is_none());
+        for cut in [0, 1, 11, data.len() - 1] {
+            assert!(open_picture(&keys, "places", &data[..cut]).is_none());
+        }
+        assert!(stretch(b"x", &[0; 16], [u32::MAX, 1, 1]).is_err());
+    }
+
     #[test]
     fn pictures_come_back_under_their_own_name_only() {
         let (_, keys) = KeyFile::create("a good password", "AAAA").unwrap();
