@@ -1648,7 +1648,7 @@ pub fn adopt_from(lib: &Lib, pc: bool) -> Res<usize> {
     let waits = safe::waits(&lib.db())?;
     // With a PIN, and a list that can't be read: another one may be older, and not know what was hidden since.
     let damaged = safe::unresolved(lib,&keys)?;
-    let mut unread: Vec<i64> = Vec::new();
+    let mut unread = if waits { Vec::new() } else { damaged.clone() };
     // By the file's own name, which is never used twice: one vault folder can have several addresses.
     let mut known: HashMap<String, String> = {
         let db = lib.db();
@@ -1687,9 +1687,6 @@ pub fn adopt_from(lib: &Lib, pc: bool) -> Res<usize> {
                 continue;
             }
             if own && !waits && !damaged.is_empty() {
-                unread.extend(&damaged);
-                unread.sort_unstable();
-                unread.dedup();
                 continue;
             }
             let list = if own { lists.iter().find(|l| l.files.contains_key(&name.to_lowercase())) } else { pcs.as_ref() };

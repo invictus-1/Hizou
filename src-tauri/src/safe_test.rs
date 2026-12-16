@@ -59,6 +59,39 @@ fn missing_drive_holds_unknown_files() {
     assert!(accepted(&lib.db()).unwrap().is_empty());
 }
 
+#[test]
+fn older_list_cannot_publish_folder_names() {
+    use std::io::Write;
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    for state in ["disconnected", "damaged", "returned", "approved"] {
+        let lib = rebuilt_library();
+        let keys = lib.keys().unwrap();
+        let dir = lib.dir.join("missing");
+        if state == "damaged" {
+            std::fs::create_dir_all(dir.join("files")).unwrap();
+            std::fs::File::create_new(dir.join(vault::PLACES[0])).unwrap();
+        }
+        catch_up(&lib, &keys).unwrap();
+        assert_eq!(n(&lib, "select count(*) from folders where path like '%Garden'"), 0, "{state}");
+        assert_eq!(turn(&lib), None);
+        assert_eq!(told(&lib.db()).unwrap().1, vec![2]);
+        if state == "returned" {
+            std::fs::create_dir_all(dir.join("files")).unwrap();
+            let list = Places { turn: 2, folders: vec!["Garden".into()], hidden: vec!["Garden".into()], ..Places::default() };
+            let packed = vault::seal_picture(&keys, "places", &serde_json::to_vec(&list).unwrap()).unwrap();
+            std::fs::File::create_new(dir.join(vault::PLACES[0])).unwrap().write_all(&packed).unwrap();
+            catch_up(&lib, &keys).unwrap();
+            assert_eq!(turn(&lib), Some(2));
+            assert_eq!(n(&lib, "select count(*) from roots where private=1 and path like '%Garden'"), 1);
+        } else if state == "approved" {
+            remember(&lib.db(), &[(2,dir)].into()).unwrap();
+            catch_up(&lib, &keys).unwrap();
+            assert_eq!(turn(&lib), Some(1));
+            assert_eq!(n(&lib, "select count(*) from folders where path like '%Garden'"), 1);
+        }
+    }
+}
+
 struct Set {
     base: PathBuf,
     lib: Lib,

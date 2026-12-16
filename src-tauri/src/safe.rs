@@ -388,7 +388,10 @@ fn write_lists(lib: &Lib, backup: Option<&Path>, wrote: &mut bool) -> Res<()> {
     }
     let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     // First what the list knows and the library doesn't.
-    catch_up(lib, &keys)?;
+    // Never replace the evidence with an incomplete index and a higher turn.
+    if !catch_up(lib, &keys)? {
+        return Err("Reconnect the vault drive or review its unread list before saving a new list.".into());
+    }
     let (want, beside, dirs) = {
         let db = lib.db();
         (places(&db)?, outside(lib, &db)?, own_dirs(&db))
@@ -691,7 +694,7 @@ pub fn begin(lib: &Lib) -> Res<()> {
     restored(lib)?;
     let Some(keys) = lib.keys() else { return Ok(()) };
     let Some(mut b) = Beside::newest(lib, &keys).filter(|b| b.places.turn >= turn(lib).unwrap_or(0)) else { return Ok(()) };
-    if waits(&lib.db())? {
+    if (b.lacks && !unresolved(lib, &keys)?.is_empty()) || waits(&lib.db())? {
         return Ok(());
     }
     b.pin = lib.meta("pin").or(b.pin);
@@ -803,12 +806,22 @@ fn there(dir: &Path) -> bool {
 
 /// After an older library was put back: the folders that were made since, the files that went into other ones,
 /// and above all which folders are hidden. Nothing that's hidden here shows because of it.
-fn catch_up(lib: &Lib, keys: &Keys) -> Res<()> {
+/// False means a new list must not be published yet.
+fn catch_up(lib: &Lib, keys: &Keys) -> Res<bool> {
     let known = |list: &Places| lib.set_meta(TURN, Some(&list.turn.max(turn(lib).unwrap_or(0)).to_string()));
     let mut beside = Beside::newest(lib, keys);
+    // A rebuilt library has no previous turn. Even the names from an older
+    // list can be private. Restored libraries have their own cover below.
+    if pending(lib).is_none() {
+        let blocked = unresolved(lib, keys)?;
+        if !blocked.is_empty() {
+            unread(lib, &blocked)?;
+            return Ok(false);
+        }
+    }
     if let Some((mut base, ids)) = pending(lib) {
         // It's written before any other list, so it knows everything. Unless it's an older one itself.
-        beside = beside.filter(|b| base.is_none_or(|t| b.places.turn >= t));
+        beside = beside.filter(|b| !b.lacks && base.is_none_or(|t| b.places.turn >= t));
         let mut away = Vec::new();
         let mut newest: Option<Places> = None;
         let had = places(&lib.db())?.is_some();
@@ -850,7 +863,8 @@ fn catch_up(lib: &Lib, keys: &Keys) -> Res<()> {
         known(&list)?;
     }
     ahead.as_ref().map_or(Ok(()), |b| came_since(lib, b))?;
-    look_for_unseen(lib)
+    look_for_unseen(lib)?;
+    Ok(true)
 }
 
 /// Every list was read that there is.
@@ -928,13 +942,12 @@ pub fn go_on(lib: &Lib, id: i64) -> Res<()> {
     }
     let keys = lib.keys().ok_or("The vault is shut.")?;
     let dir = own_dirs(&lib.db()).into_iter().find(|d| d.0 == id).ok_or("That folder isn't one of the vault's any more.")?.1;
-    let mut done = Ok(());
     {
         let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
         if there(&dir) {
             // What can still be read of it counts: the one before, or that there's none.
             if !matches!(Places::sure(&keys, &dir), Ok(Some(_))) {
-                done = Places::look(&keys, &dir).ok().flatten().unwrap_or_default().write(&keys, &dir);
+                Places::look(&keys, &dir).ok().flatten().unwrap_or_default().write(&keys, &dir)?;
             }
             catch_up(lib, &keys)?;
         }
@@ -955,7 +968,7 @@ pub fn go_on(lib: &Lib, id: i64) -> Res<()> {
         }
     }
     keep(lib);
-    done
+    Ok(())
 }
 
 fn unsure(turn: Option<u64>, ids: &[i64]) -> String {
@@ -966,7 +979,7 @@ fn unsure(turn: Option<u64>, ids: &[i64]) -> String {
 pub fn restored(lib: &Lib) -> Res<()> {
     let Some(keys) = lib.keys() else { return Ok(()) };
     let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    catch_up(lib, &keys)
+    catch_up(lib, &keys).map(|_| ())
 }
 
 /// For an older library that was put back, before anybody sees anything of it. Until every vault folder's list was
