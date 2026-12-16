@@ -1717,6 +1717,12 @@ pub fn recover(lib: &Lib) -> Res<()> {
 
 /* ---------- taking out ---------- */
 
+fn checkpoint(elapsed: std::time::Duration, write: impl FnOnce()) -> bool {
+    if elapsed.as_secs() < 5 { return false; }
+    write();
+    true
+}
+
 /// Takes files out of the vault's folders again: into `to`, a folder that's in the library, or each into the
 /// one it came from. The encrypted copy goes once the ordinary file is written and was read back.
 pub fn put_out(lib: &Lib, ids: &[i64], to: Option<&str>, go: &Go) -> Res<Sum> {
@@ -1758,8 +1764,7 @@ pub fn put_out(lib: &Lib, ids: &[i64], to: Option<&str>, go: &Go) -> Res<Sum> {
             Ok(true) => {
                 sum.add(f.size);
                 // Cut off later, the lists already know of these.
-                if told.elapsed().as_secs() >= 5 {
-                    keep(lib);
+                if checkpoint(told.elapsed(), || keep(lib)) {
                     told = std::time::Instant::now();
                 }
             }

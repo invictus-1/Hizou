@@ -137,6 +137,24 @@ fn binned_file_does_not_show_in_a_restored_ordinary_folder() {
     }
 }
 
+#[test]
+fn outgoing_list_checkpoint_waits_then_preserves_the_unread_list() {
+    use std::time::Duration;
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let lib = rebuilt_library();
+    let at = lib.dir.join("one").join(vault::PLACES[0]);
+    let before = std::fs::read(&at).unwrap();
+    assert!(!checkpoint(Duration::from_millis(4999), || panic!("too early")));
+    for time in [5000, 7000] {
+        assert!(checkpoint(Duration::from_millis(time), || {
+            assert!(!kept(&lib));
+        }));
+        assert_eq!(std::fs::read(&at).unwrap(), before);
+        assert!(!lib.dir.join(BESIDE).exists());
+        assert_eq!(turn(&lib), None);
+    }
+}
+
 struct Set {
     base: PathBuf,
     lib: Lib,
