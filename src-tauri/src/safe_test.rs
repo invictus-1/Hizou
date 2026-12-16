@@ -2690,8 +2690,18 @@ fn a_dead_address_doesnt_come_back() {
     s.lib.db().execute("insert into vaults(path) values('Z:/gone')", []).unwrap();
     keep(&s.lib);
     let s = s.again();
+    let gone = n(&s.lib, "select id from vaults where path='Z:/gone'");
+    // With a PIN, a drive that's away may hold the only list of what was hidden since: it's waited for
+    // until somebody who unlocked says to go on without it (Astra's round 2, 0001).
     secure::adopt(&s.lib).unwrap();
+    assert_eq!(n(&s.lib, "select count(*) from vaults"), 2, "waited for, not forgotten by itself");
+    assert_eq!(told(&s.lib.db()).unwrap().1, [gone]);
+    s.lib.unlocked.store(true, Ordering::Relaxed);
+    go_on(&s.lib, gone).unwrap();
     assert_eq!(n(&s.lib, "select count(*) from vaults"), 1);
+    let s = s.again();
+    secure::adopt(&s.lib).unwrap();
+    assert_eq!(n(&s.lib, "select count(*) from vaults"), 1, "and it doesn't come back");
     let s = s.again();
     assert_eq!(n(&s.lib, "select count(*) from vaults"), 1);
     done(s);
