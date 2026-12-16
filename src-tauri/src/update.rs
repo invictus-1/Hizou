@@ -48,6 +48,7 @@ fn current() -> String {
 
 /// "v1.2.3" as numbers. Only plain versions count, so a tag can also be used safely in a file name.
 fn parse(v: &str) -> Option<[u32; 3]> {
+    if v.len() > 34 || !v.strip_prefix('v').unwrap_or(v).bytes().all(|b| b.is_ascii_digit() || b == b'.') { return None; }
     let parts: Vec<u32> = v.strip_prefix('v').unwrap_or(v).split('.').map(|p| p.parse().ok()).collect::<Option<_>>()?;
     parts.try_into().ok()
 }
@@ -69,8 +70,69 @@ fn verify(data: &[u8], sig: &str, name: &str) -> Result<(), String> {
     ok().ok_or_else(|| "The update's signature doesn't match, so it won't be installed.".to_string())
 }
 
+fn slot(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 20 && s.bytes().all(|c| c.is_ascii_digit())
+}
+
 fn setup_file(lib: &Lib, version: &str) -> PathBuf {
-    lib.dir.join("update").join(format!("Hizou-Setup-{version}.exe"))
+    let mut dir = lib.dir.join("update");
+    if let Some(id) = lib.meta("update_slot").filter(|s| slot(s)) {
+        dir.push(id);
+    }
+    dir.join(format!("Hizou-Setup-{version}.exe"))
+}
+
+// Hold every component from the volume to the signed bytes. A new download
+// gets its own folder. Old versions and unrelated contents are left alone.
+fn hold(path: &Path, directory: bool) -> std::io::Result<fs::File> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    let mut options = fs::File::options();
+    options.custom_flags(0x00200000 | 0x02000000);
+    if directory { options.access_mode(0x80).share_mode(3); } else { options.read(true).share_mode(1); }
+    let f = options.open(path)?;
+    let m = f.metadata()?;
+    if m.file_attributes() & 0x400 != 0 || m.is_dir() != directory {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    Ok(f)
+}
+
+fn folders(dir: &Path) -> std::io::Result<Vec<fs::File>> {
+    if !dir.is_absolute() || dir.components().any(|p| matches!(p, std::path::Component::ParentDir)) {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    dir.ancestors().collect::<Vec<_>>().into_iter().rev().map(|p| hold(p, true)).collect()
+}
+
+fn bounded(f: &fs::File, limit: u64) -> std::io::Result<Vec<u8>> {
+    let len = f.metadata()?.len();
+    if len == 0 || len > limit { return Err(std::io::ErrorKind::InvalidData.into()); }
+    let mut data = Vec::new();
+    f.take(len + 1).read_to_end(&mut data)?;
+    if data.len() as u64 != len { return Err(std::io::ErrorKind::UnexpectedEof.into()); }
+    Ok(data)
+}
+
+fn save_new(dir: &Path, v: &str, data: &[u8], sig: &str) -> std::io::Result<String> {
+    use std::io::Write;
+    let mut guards = folders(dir)?;
+    let root = dir.join("update");
+    match fs::create_dir(&root) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
+        _ => (),
+    }
+    guards.push(hold(&root, true)?);
+    let id = std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_nanos().to_string();
+    let to = root.join(&id);
+    fs::create_dir(&to)?;
+    guards.push(hold(&to, true)?);
+    let setup = to.join(format!("Hizou-Setup-{v}.exe"));
+    for (p, bytes) in [(sig_file(&setup), sig.as_bytes()), (setup, data)] {
+        let mut file = fs::File::create_new(p)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+    }
+    Ok(id)
 }
 fn sig_file(setup: &Path) -> PathBuf {
     setup.with_extension("exe.sig")
@@ -102,7 +164,8 @@ fn version_in(url: &str) -> Option<String> {
 fn get(url: &str) -> Result<Vec<u8>, String> {
     let resp = agent().get(url).call().inspect_err(|_| note(Problem::UpdateDownload, Detail::None)).map_err(|_| "Couldn't download the update. Hizou will try again later.".to_string())?;
     let mut out = Vec::new();
-    resp.into_reader().take(LARGEST).read_to_end(&mut out).inspect_err(|_| note(Problem::UpdateDownload, Detail::None)).map_err(|_| "The update download was cut off. Hizou will try again later.".to_string())?;
+    resp.into_reader().take(LARGEST + 1).read_to_end(&mut out).inspect_err(|_| note(Problem::UpdateDownload, Detail::None)).map_err(|_| "The update download was cut off. Hizou will try again later.".to_string())?;
+    if out.len() as u64 > LARGEST { return Err("That download exceeds the update size limit.".into()); }
     Ok(out)
 }
 
@@ -135,14 +198,8 @@ fn check(app: &AppHandle) -> Result<(), String> {
             note(Problem::UpdateSave, &e);
             format!("Couldn't save the update: {e}")
         };
-        let setup = setup_file(&lib, &v);
-        let dir = lib.dir.join("update");
-        if dir.is_dir() {
-            fs::remove_dir_all(&dir).map_err(save)?; // an older download
-        }
-        fs::create_dir_all(&dir).map_err(save)?;
-        fs::write(&setup, data).map_err(save)?;
-        fs::write(sig_file(&setup), sig).map_err(save)?;
+        let id = save_new(&lib.dir, &v, &data, &sig).map_err(save)?;
+        lib.set_meta("update_slot", Some(&id))?;
         lib.set_meta("update_ready", Some(&v))?;
     }
     lib.set_meta("update_checked", Some(&now().to_string()))
@@ -207,8 +264,15 @@ pub fn install_update(app: AppHandle) -> Result<(), String> {
     }
     let v = ready(&lib).ok_or_else(gone)?;
     let setup = setup_file(&lib, &v);
-    // Checked again just before it runs, in case the file changed since the download.
-    verify(&fs::read(&setup).map_err(|_| gone())?, &fs::read_to_string(sig_file(&setup)).map_err(|_| gone())?, &format!("Hizou-Setup-{v}.exe"))?;
+    let checked = || {
+        let parents = folders(setup.parent().ok_or_else(gone)?).map_err(|_| gone())?;
+        let file = hold(&setup, false).map_err(|_| gone())?;
+        let signature = hold(&sig_file(&setup), false).map_err(|_| gone())?;
+        let text = String::from_utf8(bounded(&signature, 16384).map_err(|_| gone())?).map_err(|_| gone())?;
+        verify(&bounded(&file, LARGEST).map_err(|_| gone())?, &text, &format!("Hizou-Setup-{v}.exe"))?;
+        Ok::<_, String>((parents, file))
+    };
+    let _held = checked().inspect_err(|_| { let _ = lib.set_meta("update_ready", None); })?;
     std::process::Command::new(&setup).arg("--update").spawn().inspect_err(|e| note(Problem::UpdateStart, e)).map_err(|e| format!("Couldn't start the update: {e}"))?;
     // Closing the window the normal way saves everything first.
     app.get_webview_window("main").ok_or("no window")?.close().map_err(|e| e.to_string())
@@ -217,6 +281,23 @@ pub fn install_update(app: AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn protected_download_survives_a_second_writer() {
+        let dir = std::env::temp_dir().join(format!("hold-{}-{}", std::process::id(), now()));
+        fs::create_dir(&dir).unwrap();
+        let id = save_new(&dir, "2.0.0", b"fixture", "offline").unwrap();
+        assert!(slot(&id) && !slot("../9") && !slot("A") && !slot(""));
+        let download = dir.join("update").join(id);
+        let p = download.join("Hizou-Setup-2.0.0.exe");
+        let _parents = folders(&download).unwrap();
+        let f = hold(&p, false).unwrap();
+        assert!(fs::File::options().write(true).open(&p).is_err());
+        assert_eq!(bounded(&f, 7).unwrap(), b"fixture");
+        assert!(bounded(&f, 6).is_err());
+        assert!(verify(b"fixture", "offline", "Hizou-Setup-2.0.0.exe").is_err());
+        assert!(folders(&download.join("..")).is_err());
+    }
 
     #[test]
     fn versions_compare() {
