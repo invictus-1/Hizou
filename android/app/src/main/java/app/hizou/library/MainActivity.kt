@@ -87,13 +87,22 @@ class MainActivity : TauriActivity(), SurfaceHolder.Callback {
     }
 
     private val hands = Handler(Looper.getMainLooper())
-    private val fresh = Runnable { page?.evaluateJavascript("window.hizouNew && window.hizouNew()", null) }
+    private var deadline = 0L
+    private val fresh = Runnable {
+        deadline = 0L
+        page?.evaluateJavascript("window.hizouNew && window.hizouNew()", null)
+    }
 
     /** A new photo, a recording that just ended, a download: the page has it looked for. */
     private val files = object : ContentObserver(hands) {
         override fun onChange(self: Boolean) {
+            // Group a short burst. A long recording must not keep moving
+            // the same callback into the future. Phone.tsx still gates scans.
+            val now = android.os.SystemClock.uptimeMillis()
+            if (deadline == 0L) deadline = now + 6000L
+            if (now >= deadline) return
             hands.removeCallbacks(fresh)
-            hands.postDelayed(fresh, 1500)
+            hands.postAtTime(fresh, minOf(deadline, now + 1500L))
         }
     }
 
@@ -188,6 +197,7 @@ class MainActivity : TauriActivity(), SurfaceHolder.Callback {
         media.foreground(false)
         contentResolver.unregisterContentObserver(files)
         hands.removeCallbacks(fresh)
+        deadline = 0L
         super.onStop()
     }
 
