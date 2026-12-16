@@ -14,6 +14,51 @@ pub static TURN: Mutex<()> = Mutex::new(());
 const QUIET: Go = Go { say: &|_, _| {}, stop: &|| false };
 const PASSWORD: &str = "a good password";
 
+/// A new library and an old readable list. No real user files or persistent database.
+fn rebuilt_library() -> Lib {
+    use std::io::Write;
+    let stamp = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+    let base = std::env::temp_dir().join(format!("hizou-check-{}-{stamp}", std::process::id()));
+    std::fs::create_dir(&base).unwrap();
+    std::fs::File::create_new(base.join("library.vdb")).unwrap();
+    let lib = Lib::open(&base).unwrap();
+    *lib.db() = db::blank().unwrap();
+    let (_, keys) = KeyFile::create("Synthetic sunset", "AAAA").unwrap();
+    lib.new_keys(keys);
+    lib.set_meta("pin",Some("sample")).unwrap();
+    lib.has_pin.store(true,Ordering::SeqCst);
+    lib.unlocked.store(false,Ordering::SeqCst);
+    let one = base.join("one");
+    std::fs::create_dir_all(one.join("files")).unwrap();
+    for (id,path) in [(1,one.clone()),(2,base.join("missing"))] {
+        lib.db().execute("insert into vaults(id,path) values(?1,?2)",params![id,path.to_string_lossy()]).unwrap();
+    }
+    lib.set_meta("vault_dir", Some("2")).unwrap();
+    let list = Places { turn: 1, folders: vec!["Garden".into()], ..Places::default() };
+    let packed = vault::seal_picture(&lib.keys().unwrap(),"places",&serde_json::to_vec(&list).unwrap()).unwrap();
+    std::fs::File::create_new(one.join(vault::PLACES[0])).unwrap().write_all(&packed).unwrap();
+    lib
+}
+
+#[test]
+fn missing_drive_holds_unknown_files() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let lib = rebuilt_library();
+    // Even a file whose header cannot be parsed must wait before adoption tries to open it.
+    std::fs::File::create_new(lib.dir.join("one/files/sample.hzv")).unwrap();
+    secure::adopt(&lib).unwrap();
+    assert_eq!(told(&lib.db()).unwrap().1,vec![2]);
+    assert!(needed(&lib,&lib.keys().unwrap()).unwrap().contains(&2));
+    assert!(go_on(&lib,2).is_err());
+    let path=lib.dir.join("missing");
+    remember(&lib.db(),&[(2,path.clone())].into()).unwrap();
+    assert!(unresolved(&lib,&lib.keys().unwrap()).unwrap().is_empty());
+    std::fs::create_dir_all(path.join("files")).unwrap();
+    std::fs::File::create_new(path.join(vault::PLACES[0])).unwrap();
+    assert_eq!(unresolved(&lib,&lib.keys().unwrap()).unwrap(),vec![2]);
+    assert!(accepted(&lib.db()).unwrap().is_empty());
+}
+
 struct Set {
     base: PathBuf,
     lib: Lib,

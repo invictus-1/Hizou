@@ -760,6 +760,42 @@ pub fn went(db: &Connection, blobs: &[String]) -> Res<()> {
     db.execute("insert into meta values(?1,?2) on conflict(key) do update set value=value||','||excluded.value", [WENT, &t]).map(|_| ()).map_err(err)
 }
 
+/// An absent drive can carry the only current list of PIN-hidden folders.
+/// Remember an explicit decision only for this address and only until it returns.
+const ACCEPTED: &str = "places_accepted";
+type Accepted = std::collections::BTreeMap<i64,PathBuf>;
+
+fn accepted(db: &Connection) -> Res<Accepted> {
+    Ok(value(db, ACCEPTED)?.and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default())
+}
+
+fn remember(db: &Connection, decisions: &Accepted) -> Res<()> {
+    db.execute("insert or replace into meta values(?1,?2)",
+        params![ACCEPTED,serde_json::to_string(decisions).map_err(|e|e.to_string())?]).map_err(err)?;
+    Ok(())
+}
+
+fn releases(db:&Connection, dirs:&[(i64,PathBuf)]) -> Res<Accepted> {
+    let mut chosen = accepted(db)?;
+    let n = chosen.len();
+    chosen.retain(|id,p| dirs.iter().any(|(i,d)| i==id && d==p && !there(d)));
+    if n != chosen.len() { remember(db,&chosen)?; }
+    Ok(chosen)
+}
+
+pub fn unresolved(lib:&Lib, keys:&Keys) -> Res<Vec<i64>> {
+    let (pin,dirs,chosen) = {
+        let db=lib.db();
+        let dirs=own_dirs(&db);
+        let chosen=releases(&db,&dirs)?;
+        (value(&db,"pin")?.is_some(),dirs,chosen)
+    };
+    if !pin || Beside::newest(lib,keys).is_some_and(|b| !b.lacks) { return Ok(Vec::new()); }
+    Ok(dirs.into_iter().filter(|(id,dir)| {
+        if there(dir) { Places::sure(keys,dir).is_err() } else { chosen.get(id)!=Some(dir) }
+    }).map(|d|d.0).collect())
+}
+
 /// Is the vault folder really there? (Without its drive, an empty folder can be in its place.)
 fn there(dir: &Path) -> bool {
     dir.join("files").is_dir() || dir.join(vault::KEY_FILE).is_file()
@@ -874,7 +910,8 @@ pub fn needed(lib: &Lib, keys: &Keys) -> Res<HashSet<i64>> {
     let beside = Beside::read(lib, keys);
     let db = lib.db();
     let dirs = own_dirs(&db);
-    let mut ids: HashSet<i64> = told(&db)?.0.into_iter().collect();
+    let (waiting,unread) = told(&db)?;
+    let mut ids: HashSet<i64> = waiting.into_iter().chain(unread).collect();
     ids.extend(on_the_way(&db)?.iter().filter_map(|b| b.split_once('/')?.0.parse::<i64>().ok()));
     let known = names(&db, ALL)?;
     let gone: HashSet<String> = value(&db, WENT)?.map_or(HashSet::new(), |t| t.split(',').map(str::to_string).collect());
@@ -908,7 +945,13 @@ pub fn go_on(lib: &Lib, id: i64) -> Res<()> {
         if !there(&dir) {
             let db = lib.db();
             db.execute("delete from moving where blob like ?1||'/%'", [id]).map_err(err)?;
-            db.execute(secure::UNUSED, [id]).map_err(err)?;
+            let mut decisions = accepted(&db)?;
+            if db.execute(secure::UNUSED, [id]).map_err(err)? == 0 {
+                decisions.insert(id,dir.clone());
+            } else {
+                decisions.remove(&id);
+            }
+            remember(&db,&decisions)?;
         }
     }
     keep(lib);

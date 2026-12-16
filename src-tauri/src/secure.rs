@@ -805,7 +805,7 @@ pub fn decrypt_library(lib: &Lib, say: &dyn Fn(&str, u64, u64)) -> Res<()> {
     let db = lib.db();
     // (The vault's own folders are there again, as they were, when there's a vault.)
     db.execute(&format!("update roots set videos=0,images=0 where {}", db::safe_root("roots")), []).map_err(err)?;
-    db.execute_batch("delete from vaults; update roots set guard=0; delete from meta where key in ('vault_dir','vault_backup','vault_backup_at','vault_checked','vault_newer','places_unsure','places_unread','places_unseen','places_went','bin_stays');").map_err(err)?;
+    db.execute_batch("delete from vaults; update roots set guard=0; delete from meta where key in ('vault_dir','vault_backup','vault_backup_at','vault_checked','vault_newer','places_unsure','places_unread','places_accepted','places_unseen','places_went','bin_stays');").map_err(err)?;
     for n in [safe::BESIDE, safe::BESIDE_OLD] {
         let _ = std::fs::remove_file(lib.dir.join(n));
     }
@@ -1647,9 +1647,7 @@ pub fn adopt_from(lib: &Lib, pc: bool) -> Res<usize> {
     let lists = safe::lists(lib, &keys);
     let waits = safe::waits(&lib.db())?;
     // With a PIN, and a list that can't be read: another one may be older, and not know what was hidden since.
-    let damaged: Vec<i64> = if lib.meta("pin").is_none() || safe::Beside::newest(lib, &keys).is_some_and(|b| !b.lacks) { Vec::new() } else {
-        dirs.iter().filter(|d| d.0 != db::FROM_PC && d.1.is_dir() && vault::Places::sure(&keys, &d.1).is_err()).map(|d| d.0).collect()
-    };
+    let damaged = safe::unresolved(lib,&keys)?;
     let mut unread: Vec<i64> = Vec::new();
     // By the file's own name, which is never used twice: one vault folder can have several addresses.
     let mut known: HashMap<String, String> = {

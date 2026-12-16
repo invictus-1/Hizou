@@ -17,6 +17,11 @@ export function vaultStuck(d: VaultDir): { text: string; button: string; title: 
     text: `Hizou put an older library back. The list in ${d.path} says which folders were hidden since, ${d.here ? "and it can't be read" : "but that folder can't be reached"}. Until then your PIN hides everything in the vault's folders, and nothing is deleted for good.`,
     button: 'Go on without it…', title: 'Go on without this list?', more: `Nothing is deleted. But folders you hid after that backup was made can show again until you hide them.${d.here ? '' : ' If you can still connect the drive, do that instead.'}`,
   };
+  if (d.unread && !d.here) return {
+    text: `Hizou is waiting for the list in ${d.path}. It may say which folders on another drive are hidden.`,
+    button: 'Go on without it…', title: 'Go on without this drive?',
+    more: 'Reconnect the drive if you can. Continuing without its list may show private files and folder names until you hide them again.',
+  };
   if (d.unread) return {
     text: `Some files in ${d.path} aren't shown, because the list that says where they belong can't be read. Some of them may be from a hidden folder.`,
     button: 'Show them…', title: 'Show these files?', more: 'They go where they were first. If some were in a hidden folder, they show until you hide them again.',
