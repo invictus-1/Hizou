@@ -1,13 +1,16 @@
 //! Remembers Hizou's window between runs: its size and place, and whether it was maximized or
 //! fullscreen. A window quit while minimized opens normally again. The first time, Hizou opens
-//! maximized. Settings can also make it always open maximized or always fullscreen.
+//! maximized. Settings can also make it always open maximized or always fullscreen. If the page
+//! never asks for the window, Hizou shows it anyway after a while.
 //!
 //! The state lives in `window.json` in Hizou's config folder. It is tracked as the window moves
 //! and written when Hizou closes.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewWindow, Window};
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -160,9 +163,38 @@ pub fn track<R: Runtime>(win: &Window<R>, for_video: bool) {
     }
 }
 
-/// Shows the main window the way it should open. Returns true if it opened fullscreen.
+/// Set once the window has been shown.
+static SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// Shows the main window the way it should open. The page asks for this once it's drawn. Returns
+/// true if it opened fullscreen.
 #[tauri::command]
 pub fn show_main<R: Runtime>(window: WebviewWindow<R>) -> bool {
+    // A test can play a page that never asks, to see the window come up anyway.
+    if std::env::var_os("HIZOU_DATA").is_some() && std::env::var_os("HIZOU_TEST_NO_SHOW").is_some() {
+        return false;
+    }
+    show(&window)
+}
+
+/// If the page never shows the window (it failed or got stuck), Hizou shows it itself after a
+/// while, rather than run on where nobody can see it. The showing is done on the main thread, as
+/// every window call is.
+pub fn show_anyway<R: Runtime>(win: &WebviewWindow<R>, closing: fn() -> bool) {
+    let win = win.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(10));
+        let app = win.app_handle().clone();
+        let _ = app.run_on_main_thread(move || {
+            if !SHOWN.load(Ordering::SeqCst) && !closing() {
+                show(&win);
+            }
+        });
+    });
+}
+
+fn show<R: Runtime>(window: &WebviewWindow<R>) -> bool {
+    SHOWN.store(true, Ordering::SeqCst);
     let (mode, maximized, fullscreen) = window
         .try_state::<Saved>()
         .and_then(|s| s.0.lock().ok().map(|s| (s.mode, s.maximized, s.fullscreen)))

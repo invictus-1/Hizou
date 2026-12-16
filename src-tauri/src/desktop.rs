@@ -133,6 +133,28 @@ fn close_now(window: WebviewWindow) {
 }
 static CLOSING: AtomicBool = AtomicBool::new(false);
 
+/// Hizou is on its way out. A start that reaches this copy now would go with it, so it's kept, and
+/// a new copy opens for it once this one is gone.
+static QUITTING: AtomicBool = AtomicBool::new(false);
+/// What that start asked for.
+static AGAIN: Mutex<Option<Vec<String>>> = Mutex::new(None);
+/// An update is replacing Hizou, and its setup opens the new one.
+pub static REPLACED: AtomicBool = AtomicBool::new(false);
+
+fn quitting() -> bool {
+    QUITTING.load(Ordering::SeqCst)
+}
+
+/// Opens the new copy for a start that came in while Hizou was closing.
+fn again(app: &AppHandle) {
+    let Some(args) = AGAIN.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    // First lets go of "Hizou is running", or the new copy would hand its start to this one again.
+    tauri_plugin_single_instance::destroy(app);
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe).arg("--after").arg(std::process::id().to_string()).args(args).spawn();
+    }
+}
+
 /// The title bar goes with the theme: the page sends the colour behind everything (red, green, blue).
 #[tauri::command]
 fn title_bar(window: WebviewWindow, color: [u8; 3]) {
@@ -284,7 +306,7 @@ fn open_library(dir: &Path) -> Lib {
 
 pub fn run() {
     // The tagger's own process (ai.rs).
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let mut args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() == 3 && args[0] == "--tagger" {
         if let Err(e) = ai::worker(Path::new(&args[1]), Path::new(&args[2])) {
             eprintln!("{e}");
@@ -292,11 +314,30 @@ pub fn run() {
         }
         return;
     }
+    // Started for someone who opened Hizou while it was closing (again): the old copy finishes first.
+    if args.len() >= 2 && args[0] == "--after" {
+        if let Some(pid) = args[1].to_str().and_then(|p| p.parse().ok()) {
+            win::wait_for(pid);
+        }
+        args.drain(..2);
+    }
     SETTINGS.store(args.iter().any(|a| a == "--settings"), Ordering::Relaxed);
     let mut builder = tauri::Builder::default();
-    // Opening Hizou again brings up the one already running. Test copies have their own library.
-    if std::env::var_os("HIZOU_DATA").is_none() {
+    // Opening Hizou again brings up the one already running. Test copies have their own library, and
+    // only keep to one copy when a test asks, under a name of their own, so they never reach the real Hizou.
+    let mut context = tauri::generate_context!();
+    let test = std::env::var_os("HIZOU_DATA").is_some();
+    if test {
+        context.config_mut().identifier.push_str(".test");
+    }
+    if !test || std::env::var_os("HIZOU_TEST_SINGLE").is_some() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if quitting() {
+                if !REPLACED.load(Ordering::SeqCst) {
+                    *AGAIN.lock().unwrap_or_else(|e| e.into_inner()) = Some(args.into_iter().skip(1).collect());
+                }
+                return;
+            }
             if args.iter().skip(1).any(|a| a == "--settings") {
                 SETTINGS.store(true, Ordering::Relaxed);
                 // A video would be in front of them.
@@ -353,6 +394,7 @@ pub fn run() {
             let _ = win.set_icon(tauri::include_image!("icons/window.png"));
             win::keep_title_bar(win.hwnd().map_or(0, |h| h.0 as isize));
             winstate::restore(&win);
+            winstate::show_anyway(&win, quitting);
             folderhost::start(&win);
             update::start(app.handle());
             Ok(())
@@ -376,6 +418,7 @@ pub fn run() {
                 let _ = win.emit("notice", files::WAIT);
             }
             tauri::WindowEvent::CloseRequested { api, .. } => {
+                QUITTING.store(true, Ordering::SeqCst);
                 media::STOP.store(true, Ordering::Relaxed);
                 let playing = player::get(win.app_handle()).is_some_and(|p| p.playing());
                 if let Some(p) = player::get(win.app_handle()) {
@@ -504,11 +547,12 @@ pub fn run() {
             library::open_doga,
             library::guess_stash
         ]))
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while running Hizou")
-        .run(|_, event| {
+        .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 problems::finish();
+                again(app);
             }
         });
 }

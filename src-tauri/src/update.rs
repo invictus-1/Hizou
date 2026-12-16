@@ -279,7 +279,9 @@ pub fn install_update(app: AppHandle) -> Result<(), String> {
     };
     let _held = checked().inspect_err(|_| { let _ = lib.set_meta("update_ready", None); })?;
     std::process::Command::new(&setup).arg("--update").spawn().inspect_err(|e| note(Problem::UpdateStart, e)).map_err(|e| format!("Couldn't start the update: {e}"))?;
-    // Closing the window the normal way saves everything first.
+    // Closing the window the normal way saves everything first. A start during it isn't reopened
+    // here: the setup opens the new Hizou.
+    crate::desktop::REPLACED.store(true, std::sync::atomic::Ordering::SeqCst);
     app.get_webview_window("main").ok_or("no window")?.close().map_err(|e| e.to_string())
 }
 
