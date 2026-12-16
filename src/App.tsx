@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { Browse, type Acts } from './Browse';
 import { coverUrl, entries, inPageOrder, same, type Entry, loadLibrary, newCovers, loadTags, label, many, NO_FILTER, patch, retag, tagsOf, SORTS, viewKey, type Filter, type Folder, type Library, type Row, type Sort, type Rule, type Smart, type SortKey, type View } from './model';
 import { Compare, Delete, MoveTo } from './Files';
@@ -31,6 +31,38 @@ const firstTaps: Taps = { image: /"image":"open"/.test(localStorage.getItem('hiz
 /** The Bin's questions are windows here. */
 const InDialog: Frame = ({ title, onClose, children }) => <Dialog title={title} onClose={onClose}>{children(onClose)}</Dialog>;
 const NAV: Array<[View['t'], IconName, string]> = [['videos', 'film', 'Videos'], ['images', 'image', 'Images'], ['continue', 'resume', 'Continue watching'], ['recent', 'history', 'Recently played'], ['favorites', 'heart', 'Favorites'], ['tags', 'tag', 'Tags']];
+
+/** Keep the last folder readable. Earlier steps fold into one keyboard menu only when they no longer fit. */
+function Trail({ trail, go }: { trail: Folder[]; go: (v: View) => void }) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null), parents = useRef<HTMLSpanElement>(null), last = useRef<HTMLButtonElement>(null);
+  const [short, shorten] = useState(false), [open, show] = useState<{ x: number; y: number } | null>(null);
+  const current = trail[trail.length - 1];
+  const steps: Exclude<MenuItem, '-'>[] = [
+    { icon: 'folder', label: 'Folders', run: () => go({ t: 'folders' }) },
+    ...trail.slice(0, -1).map(f => ({ icon: 'folder' as const, label: f.name, run: () => go({ t: 'folder', id: f.id }) })),
+  ];
+  useLayoutEffect(() => {
+    const host = box.current, path = parents.current, end = last.current;
+    if (!host || !path || !end) return;
+    const fit = () => shorten(path.scrollWidth + end.scrollWidth + 4 > host.clientWidth);
+    const observer = new ResizeObserver(fit);
+    observer.observe(host);
+    observer.observe(path);
+    fit();
+    return () => observer.disconnect();
+  }, [current?.id, current?.name]);
+  if (!current) return <button type="button" onClick={steps[0].run}>Folders</button>;
+  return <div ref={box} className="hz-crumbs" title={trail.map(f => f.name).join(' / ')}>
+    <span ref={parents} className={cx('hz-parents', short && 'folded')} aria-hidden={short}>
+      {steps.map((s, i) => <React.Fragment key={i}><button type="button" tabIndex={short ? -1 : 0} onClick={s.run}>{s.label}</button><Icon name="next" size={12} /></React.Fragment>)}
+    </span>
+    {short && <><button type="button" ref={trigger} className="hz-ancestors" aria-label="Parent folders" aria-haspopup="menu" aria-expanded={!!open}
+      onClick={e => { const r = e.currentTarget.getBoundingClientRect(); show({ x: r.left, y: r.bottom }); }}>…</button><Icon name="next" size={12} /></>}
+    <button ref={last} type="button" onClick={() => go({ t: 'folder', id: current.id })}>{current.name}</button>
+    {open && createPortal(<Menu {...open} items={steps} onDone={() => { show(null); trigger.current?.focus({ preventScroll: true }); }} />, document.body)}
+  </div>;
+}
 
 function Tree({ f, depth, view, go, openIds, toggle, menu }: { f: Folder; depth: number; view: View; go: (v: View) => void; openIds: Set<number>; toggle: (id: number) => void; /** One of the vault's own folders. */ menu: (f: Folder, x: number, y: number) => void }) {
   const on = view.t === 'folder' && view.id === f.id, isOpen = openIds.has(f.id);
@@ -513,7 +545,7 @@ export default function App() {
         </div>}
         <header className="hz-bar">
           <IconButton icon="back" label="Back" disabled={!past.length} onClick={back} />
-          <div className="hz-trail">{inFolders ? <><button type="button" onClick={() => go({ t: 'folders' })}>Folders</button>{trail.map((f) => <React.Fragment key={f.id}><Icon name="next" size={12} /><button type="button" onClick={() => go({ t: 'folder', id: f.id })}>{f.name}</button></React.Fragment>)}</> : <b>{title}</b>}
+          <div className="hz-trail">{inFolders ? <Trail trail={trail} go={go} /> : <b>{title}</b>}
             {browsing && <span className="hz-n">{[list.length > files && many(list.length - files, 'folder'), (files > 0 || list.length === 0) && many(files, 'file')].filter(Boolean).join(', ')}</span>}</div>
           {browsing && <Search {...{ lib, filter }} setFilter={(f) => { setFilter(f); setFocus(-1); }} text={search} setText={(t) => { setSearch(t); setFocus(-1); }} where={folder?.name} inputRef={find} />}
         </header>
