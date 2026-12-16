@@ -11,6 +11,7 @@
 //! `--silent` installs (or, with `--uninstall`, removes) without showing anything.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod guard;
 mod webview2;
 
 use serde::{Deserialize, Serialize};
@@ -83,13 +84,14 @@ impl Payload {
         exe.read_exact(&mut tail)?;
         let start = u64::from_le_bytes(tail[..8].try_into().unwrap());
         let list = u32::from_le_bytes(tail[8..12].try_into().unwrap()) as u64;
-        if &tail[12..] != MAGIC || start.checked_add(list).map_or(true, |n| n > end) {
+        if list > 65536 || &tail[12..] != MAGIC || start.checked_add(list).map_or(true, |n| n > end) {
             return Err(bad());
         }
         exe.seek(SeekFrom::Start(end - list))?;
         let mut json = vec![0; list as usize];
         exe.read_exact(&mut json)?;
-        let files = serde_json::from_slice(&json).map_err(|_| bad())?;
+        let files: Vec<Packed> = serde_json::from_slice(&json).map_err(|_| bad())?;
+        if !guard::manifest(&files) { return Err(bad()); }
         Ok(Payload { exe, start, len: end - list - start, files })
     }
 
@@ -110,9 +112,7 @@ impl Payload {
         let mut ready = Vec::new();
         for f in &self.files {
             let to = dir.join(&f.name);
-            fs::create_dir_all(to.parent().unwrap_or(dir))?;
-            let tmp = to.with_extension("partial");
-            let mut out = File::create(&tmp)?;
+            let (mut out, tmp) = guard::stage(&to)?;
             let mut hash = Sha256::new();
             let mut left = f.size;
             while left > 0 {
@@ -131,9 +131,10 @@ impl Payload {
             if hash.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>() != f.sha256 {
                 return Err(wrong(f.name.clone()));
             }
-            ready.push((tmp, to));
+            ready.push((tmp, to, out));
         }
-        for (tmp, to) in ready {
+        for (tmp, to, out) in ready {
+            drop(out);
             fs::rename(tmp, to)?;
         }
         progress(1.0);
@@ -144,8 +145,10 @@ impl Payload {
 /// The uninstaller: this exe without the packed files.
 fn write_uninstaller(dir: &Path, len: u64) -> std::io::Result<()> {
     let me = File::open(std::env::current_exe()?)?;
-    let tmp = dir.join("Uninstall.partial");
-    std::io::copy(&mut me.take(len), &mut File::create(&tmp)?)?;
+    let (mut out, tmp) = guard::stage(&dir.join(UNINSTALLER))?;
+    if std::io::copy(&mut me.take(len), &mut out)? != len { return Err(ErrorKind::UnexpectedEof.into()); }
+    out.sync_all()?;
+    drop(out);
     fs::rename(tmp, dir.join(UNINSTALLER))
 }
 
@@ -218,7 +221,15 @@ async fn install(app: AppHandle, state: State<'_, AppState>, desktop: bool, worl
     let update = state.mode == Mode::Update;
     tauri::async_runtime::spawn_blocking(move || {
         do_install(&app, if update { has_desktop_link() } else { desktop }, update)?;
-        let _ = fs::write(install_dir().join(WORLD), world);
+        let dir = install_dir();
+        let _held = guard::chain(&dir, false).map_err(err("Check the installation folder"))?;
+        let at = dir.join(WORLD);
+        if let Ok((mut out, tmp)) = guard::stage(&at) {
+            if out.write_all(world.as_bytes()).is_ok() {
+                drop(out);
+                let _ = fs::rename(tmp, at);
+            }
+        }
         Ok(())
     })
     .await
@@ -237,6 +248,7 @@ fn do_install(app: &AppHandle, desktop: bool, wait: bool) -> Result<(), String> 
     let dir = install_dir();
     let exe = dir.join(EXE);
     let payload = Payload::open().map_err(err("Couldn't read the setup file"))?;
+    let _held = guard::check(&dir, true)?;
     let mut tries = if wait { 60 } else { 0 };
     while in_use(&exe) {
         if tries == 0 {
@@ -245,7 +257,6 @@ fn do_install(app: &AppHandle, desktop: bool, wait: bool) -> Result<(), String> 
         tries -= 1;
         std::thread::sleep(Duration::from_millis(250));
     }
-    fs::create_dir_all(&dir).map_err(err("Couldn't create the install folder"))?;
     emit(0, 1.0);
 
     // 1: Hizou, the video engine and the uninstaller
@@ -288,13 +299,14 @@ fn refresh_icons() {
 }
 
 fn make_link(exe: &Path, at: &Path) -> Result<(), String> {
-    if let Some(p) = at.parent() {
-        let _ = fs::create_dir_all(p);
-    }
+    let _parents = guard::chain(at.parent().ok_or("Missing shortcut folder")?, true).map_err(err("Check the shortcut folder"))?;
+    let (reserved, tmp) = guard::stage(at).map_err(err("Could not reserve a shortcut"))?;
     let mut link = mslnk::ShellLink::new(exe).map_err(|e| format!("Couldn't create a shortcut: {e:?}"))?;
     link.set_working_dir(exe.parent().map(|p| p.display().to_string()));
     link.set_name(Some("Your video and image library".into()));
-    link.create_lnk(at).map_err(|e| format!("Couldn't create a shortcut: {e:?}"))
+    link.create_lnk(&tmp).map_err(|e| format!("Couldn't create a shortcut: {e:?}"))?;
+    drop(reserved);
+    fs::rename(tmp, at).map_err(err("Could not save the shortcut"))
 }
 
 fn register(dir: &Path, exe: &Path, size_kb: u64) -> std::io::Result<()> {
@@ -312,40 +324,22 @@ fn register(dir: &Path, exe: &Path, size_kb: u64) -> std::io::Result<()> {
     u.set_value("NoRepair", &1u32)
 }
 
-/// Whether every folder from `dir` down to the file is a real one. Anyone can put a link in Hizou's
-/// folder, so with an administrator's rights nothing behind one is removed.
-fn no_links(dir: &Path, file: &Path) -> bool {
-    file.ancestors().skip(1).take_while(|d| d.starts_with(dir)).all(|d| fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()))
-}
-
-fn is_admin() -> bool {
-    #[link(name = "shell32")]
-    extern "system" {
-        fn IsUserAnAdmin() -> i32;
-    }
-    unsafe { IsUserAnAdmin() != 0 }
-}
-
-/// Removes the list of problems from Hizou's data folder: its own three files and the folder, never
-/// whatever else is there. Run as administrator it doesn't go through a link, which anyone could have put
-/// there to lead it to a folder that isn't theirs. Without those rights a link is one the person made
-/// themself, to keep the folder on another drive. (With Maximum security on there is no such folder: the
-/// list is inside the encrypted library.)
-fn forget_problems(data: &Path, admin: bool) {
+/// Both modes refuse linked parents, including the data directory.
+fn forget_problems(data: &Path) {
     let dir = data.join("Problems");
-    if admin && !no_links(data, &dir.join("problems.txt")) {
-        return;
-    }
+    let Ok(held) = guard::chain(&dir, false) else { return };
     // Another program may be reading one of them, so this is tried for a moment.
     for wait in [0, 250, 250, 500] {
         std::thread::sleep(Duration::from_millis(wait));
         for f in ["problems.txt", "problems.tmp", "open.txt"] {
             let _ = fs::remove_file(dir.join(f));
         }
-        if fs::remove_dir(&dir).is_ok() || !dir.exists() {
-            return;
+        if !["problems.txt", "problems.tmp", "open.txt"].iter().any(|f| dir.join(f).exists()) {
+            break;
         }
     }
+    drop(held);
+    let _ = fs::remove_dir(&dir);
 }
 
 #[tauri::command]
@@ -359,27 +353,39 @@ fn do_uninstall(app: &AppHandle) -> Result<(), String> {
     };
     let dir = install_dir();
     let exe = dir.join(EXE);
+    let held = guard::check(&dir, false)?;
     if in_use(&exe) {
         return Err("in_use".into());
     }
     emit(0);
-    let _ = fs::remove_file(start_menu_link());
-    if let Some(d) = desktop_link() {
-        let _ = fs::remove_file(d);
+    if test_dir().is_none() {
+        let _ = fs::remove_file(start_menu_link());
+        if let Some(d) = desktop_link() {
+            let _ = fs::remove_file(d);
+        }
     }
     emit(1);
     fs::remove_file(&exe).or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(err("Couldn't remove Hizou"))?;
-    for f in [WORLD, "Hizou Rescue.exe", "libmpv-2.dll", "onnxruntime.dll", "DirectML.dll", "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll"] {
-        let _ = fs::remove_file(dir.join(f));
-    }
-    for d in ["player", "licenses"] {
-        let _ = fs::remove_dir_all(dir.join(d));
+    // Only the files named in the package. Never remove a whole tree.
+    for &f in guard::FILES.iter().skip(1).chain([&WORLD]) {
+        if !f.contains('/') || guard::unchanged(&dir, f) {
+            let _ = fs::remove_file(dir.join(f));
+        }
     }
     emit(2);
-    let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(UNINSTALL_KEY);
-    // The library stays. The list of problems is no use without Hizou, and nothing would empty it any more.
     if test_dir().is_none() {
-        forget_problems(&library_dir(), is_admin());
+        let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(UNINSTALL_KEY);
+        forget_problems(&library_dir());
+    }
+    drop(held);
+    let _root = guard::chain(&dir, false).map_err(err("Check the installation folder"))?;
+    for child in ["player", "licenses"] {
+        let _ = fs::remove_dir(dir.join(child));
+    }
+    if test_dir().is_none() {
+        if let Ok(_held) = guard::chain(&library_dir(), false) {
+            let _ = fs::remove_dir(library_dir().join("Problems"));
+        }
     }
     // This exe may be running from the install folder: it steps aside at the very end.
     if let Some(state) = app.try_state::<AppState>() {
@@ -391,6 +397,7 @@ fn do_uninstall(app: &AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn launch() -> Result<(), String> {
+    let _held = guard::check(&install_dir(), false)?;
     Command::new(install_dir().join(EXE))
         .current_dir(install_dir())
         .creation_flags(DETACHED_PROCESS)
@@ -409,7 +416,17 @@ fn step_aside(state: &AppState) {
     if let Some(dir) = state.cleanup.lock().unwrap().take() {
         // A running exe can't be deleted, but it can be moved. Then the install folder goes, if nothing
         // else is in it.
-        let _ = fs::rename(dir.join(UNINSTALLER), std::env::temp_dir().join(format!("hizou-uninstalled-{}.tmp", std::process::id())));
+        let Ok(held) = guard::chain(&dir, false) else { return };
+        let me = dir.join(UNINSTALLER);
+        if guard::plain(&me).is_err() { return; }
+        let temp = std::env::temp_dir();
+        let Ok(_temp) = guard::chain(&temp, false) else { return };
+        let Ok((reserved, to)) = guard::stage(&temp.join("hizou-uninstalled.tmp")) else { return };
+        drop(reserved);
+        let _ = fs::rename(me, to);
+        drop(held);
+        let Some(parent) = dir.parent() else { return };
+        let Ok(_parent) = guard::chain(parent, false) else { return };
         let _ = fs::remove_dir(&dir);
     }
 }
@@ -500,20 +517,20 @@ mod tests {
         // As it is on every PC: the list goes, the library stays.
         fill(&data);
         fs::write(data.join("library.db"), "x").unwrap();
-        forget_problems(&data, true);
+        forget_problems(&data);
         assert!(!data.join("Problems").exists() && data.join("library.db").exists());
-        assert!(no_links(&data, &data.join("library.db")));
+        assert!(guard::chain(&data, false).is_ok());
         fs::remove_dir_all(&data).unwrap();
         // The data folder is a link: an administrator's rights aren't used behind it.
         fill(&other);
         fs::write(other.join("Problems/theirs.txt"), "x").unwrap();
         link(&data, &other);
-        forget_problems(&data, true);
+        forget_problems(&data);
         assert!(other.join("Problems/problems.txt").exists());
-        assert!(!no_links(&data, &data.join("a.txt")) && !no_links(&root, &data.join("Problems/a.txt")));
-        // The person's own rights: the list goes, and nothing else.
-        forget_problems(&data, false);
-        assert!(!other.join("Problems/problems.txt").exists() && other.join("Problems/theirs.txt").exists());
+        assert!(guard::chain(&data, false).is_err());
+        // No privilege exception.
+        forget_problems(&data);
+        assert!(other.join("Problems/problems.txt").exists() && other.join("Problems/theirs.txt").exists());
         // Nothing else of what the link leads to is gone.
         fs::remove_dir_all(&data).unwrap();
         assert!(fs::symlink_metadata(&data).is_err() && other.join("Problems/theirs.txt").exists());
@@ -521,7 +538,7 @@ mod tests {
         fill(&other);
         fs::create_dir_all(&data).unwrap();
         link(&data.join("Problems"), &other.join("Problems"));
-        forget_problems(&data, true);
+        forget_problems(&data);
         assert!(other.join("Problems/problems.txt").exists());
         fs::remove_dir_all(&data).unwrap();
         assert!(other.join("Problems/theirs.txt").exists());
