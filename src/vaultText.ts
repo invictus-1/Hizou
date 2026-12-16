@@ -39,7 +39,8 @@ export function vaultNews({ what, sum, error }: VaultDone): string | null {
   if (!sum) return null;
   if (what === 'cut' || what === 'cut-over') return sum.stopped ? 'Stopped. Nothing was saved, and nothing changed.' : what === 'cut' ? 'The new video is saved.' : 'Saved. The video as it was is in the Bin for 30 days.';
   const n = `${many(sum.done, 'file')} (${bytes(sum.bytes)})`;
-  const said = {
+  // With zero completed files a full disk or cancellation is not success.
+  const said = !sum.done && (sum.full || sum.stopped) ? '' : {
     encrypt: sum.done ? `Encrypted ${n}. Every one was read back and checked.` : sum.failed ? '' : 'Everything is encrypted already.',
     remove: `Removed ${many(sum.done, 'original')} (${bytes(sum.bytes)}).${sum.others ? ` ${many(sum.others, 'other file')} in those folders ${sum.others === 1 ? "isn't" : "aren't"} Hizou's, so ${sum.others === 1 ? 'it' : 'they'} stayed.` : ''}`,
     in: sum.done ? `${n} ${sum.done === 1 ? 'is' : 'are'} in the vault now.` : '', copy: sum.done ? `Copied ${n} into the vault.` : '', out: sum.done ? `Took ${n} out of the vault.` : '',
