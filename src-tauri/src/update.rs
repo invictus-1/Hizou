@@ -97,6 +97,9 @@ pub(crate) fn hold(path: &Path, directory: bool) -> std::io::Result<fs::File> {
     Ok(f)
 }
 
+/// What to say when Hizou's data folder can't be held: one of its folders is a link, or can't be opened.
+pub(crate) const LINKED: &str = "Hizou's data folder, or a folder above it, is a link or can't be opened, so nothing was downloaded. Check where Hizou's data folder leads.";
+
 pub(crate) fn folders(dir: &Path) -> std::io::Result<Vec<fs::File>> {
     if !dir.is_absolute() || dir.components().any(|p| matches!(p, std::path::Component::ParentDir)) {
         return Err(std::io::ErrorKind::InvalidInput.into());
@@ -190,6 +193,8 @@ fn check(app: &AppHandle) -> Result<(), String> {
         Err(_) => return Err("Couldn't reach GitHub. Check your internet connection.".into()),
     };
     if let Some(v) = latest.filter(|v| newer(v, &current()) && ready(&lib).as_deref() != Some(v)) {
+        // Not even a download if it couldn't be saved safely.
+        drop(folders(&lib.dir).map_err(|e| { note(Problem::UpdateSave, &e); LINKED.to_string() })?);
         let url = format!("https://github.com/{REPO}/releases/download/v{v}/Hizou-Setup-{v}.exe");
         let sig = String::from_utf8(get(&format!("{url}.sig"))?).map_err(|e| e.to_string())?;
         let data = get(&url)?;
@@ -297,6 +302,20 @@ mod tests {
         assert!(bounded(&f, 6).is_err());
         assert!(verify(b"fixture", "offline", "Hizou-Setup-2.0.0.exe").is_err());
         assert!(folders(&download.join("..")).is_err());
+    }
+
+    #[test]
+    fn nothing_is_saved_through_a_linked_folder() {
+        let base = std::env::temp_dir().join(format!("linked-{}-{}", std::process::id(), now()));
+        let (real, link) = (base.join("real"), base.join("link"));
+        fs::create_dir_all(real.join("data")).unwrap();
+        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&real).output().unwrap().status.success());
+        let data = link.join("data");
+        assert!(folders(&data).is_err(), "a link on the way is refused");
+        assert!(save_new(&data, "2.0.0", b"fixture", "offline").is_err());
+        assert!(!real.join("data").join("update").exists(), "nothing was saved behind the link");
+        assert!(folders(&real.join("data")).is_ok());
+        let _ = fs::remove_dir(&link);
     }
 
     #[test]

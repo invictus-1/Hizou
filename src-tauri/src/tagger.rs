@@ -199,7 +199,7 @@ fn download(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let dir = models(&lib);
-    let mut guards = crate::update::folders(&lib.dir).map_err(|e| e.to_string())?;
+    let mut guards = crate::update::folders(&lib.dir).map_err(|_| crate::update::LINKED.to_string())?;
     if !dir.exists() { fs::create_dir(&dir).map_err(|e| e.to_string())?; }
     guards.push(crate::update::hold(&dir, true).map_err(|e| e.to_string())?);
     let total = MODELS.iter().map(|m| m.1).sum();
@@ -281,7 +281,7 @@ impl Worker {
         let dev = exe.ancestors().nth(4).map(|d| d.join("vendor").join("ort"));
         let dev = dev.filter(|d| std::env::var_os("HIZOU_DATA").is_some() && !here.join("onnxruntime.dll").is_file() && d.is_dir());
         let dir = models(lib);
-        let mut held = crate::update::folders(&dir).map_err(|e| e.to_string())?;
+        let mut held = crate::update::folders(&dir).map_err(|_| "Hizou's data folder, or a folder above it, is a link or can't be opened, so the tagger didn't start. Check where Hizou's data folder leads.".to_string())?;
         for (name, size, sha) in MODELS {
             held.push(verified(&dir.join(name), size, sha)?);
         }
