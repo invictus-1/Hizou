@@ -407,10 +407,26 @@ fn room_for_old(lib: &Lib, p: &Pic, old: u64, new: u64) -> Res<()> {
 fn same_drive(a: &Path, b: &Path) -> bool {
     let _ = std::fs::create_dir_all(b);
     let (Ok(x), Ok(y)) = (vault::unfinished(&a.join("x")), vault::unfinished(&b.join("x"))) else { return false };
-    let linked = std::fs::File::create_new(&x).is_ok() && link(&x, &y);
-    let _ = std::fs::remove_file(x);
-    let _ = std::fs::remove_file(y);
+    probe(&x, &y, || std::fs::File::create_new(&x).ok(), || link(&x, &y), |p| { let _ = std::fs::remove_file(p); })
+}
+
+// Never clean up a name we failed to reserve.
+fn probe<T>(x: &Path, y: &Path, create: impl FnOnce() -> Option<T>, connect: impl FnOnce() -> bool, mut finish: impl FnMut(&Path)) -> bool {
+    let Some(created) = create() else { return false };
+    let linked = connect();
+    drop(created);
+    finish(x);
+    if linked { finish(y); }
     linked
+}
+
+#[test]
+fn occupied_probe_names_stay_untouched() {
+    let (x, y) = (Path::new("x"), Path::new("y"));
+    assert!(!probe(x, y, || None::<()>, || panic!("no first file"), |_| panic!("not ours")));
+    let mut seen = Vec::new();
+    assert!(!probe(x, y, || Some(()), || false, |p| seen.push(p.to_owned())));
+    assert_eq!(seen, [x]);
 }
 
 #[cfg(test)]
