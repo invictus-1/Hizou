@@ -1,6 +1,6 @@
 //! Remembers Hizou's window between runs: its size and place, and whether it was maximized or
-//! fullscreen. The first time, Hizou opens maximized. Settings can also make it always open
-//! maximized or always fullscreen.
+//! fullscreen. A window quit while minimized opens normally again. The first time, Hizou opens
+//! maximized. Settings can also make it always open maximized or always fullscreen.
 //!
 //! The state lives in `window.json` in Hizou's config folder. It is tracked as the window moves
 //! and written when Hizou closes.
@@ -163,10 +163,10 @@ pub fn track<R: Runtime>(win: &Window<R>, for_video: bool) {
 /// Shows the main window the way it should open. Returns true if it opened fullscreen.
 #[tauri::command]
 pub fn show_main<R: Runtime>(window: WebviewWindow<R>) -> bool {
-    let (mode, maximized, fullscreen, minimized) = window
+    let (mode, maximized, fullscreen) = window
         .try_state::<Saved>()
-        .and_then(|s| s.0.lock().ok().map(|s| (s.mode, s.maximized, s.fullscreen, s.minimized)))
-        .unwrap_or((StartMode::Maximized, true, false, false));
+        .and_then(|s| s.0.lock().ok().map(|s| (s.mode, s.maximized, s.fullscreen)))
+        .unwrap_or((StartMode::Maximized, true, false));
     let (max, full) = match mode {
         StartMode::Last => (maximized, fullscreen),
         StartMode::Maximized => (true, false),
@@ -180,10 +180,9 @@ pub fn show_main<R: Runtime>(window: WebviewWindow<R>) -> bool {
         let _ = window.set_fullscreen(true);
     }
     let _ = window.show();
-    if mode == StartMode::Last && minimized {
-        let _ = window.minimize();
-    } else {
-        let _ = window.set_focus();
-    }
+    // Chris's rule for every app: a start by hand opens the window normally, never minimized, even
+    // if Hizou was quit while minimized (it comes back maximized if it was maximized before). Only a
+    // start with Windows would bring it back minimized, and Hizou doesn't start with Windows.
+    let _ = window.set_focus();
     full
 }
