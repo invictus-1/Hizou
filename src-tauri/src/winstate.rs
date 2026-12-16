@@ -27,12 +27,14 @@ struct WindowState {
     bounds: Option<(i32, i32, u32, u32)>,
     maximized: bool,
     fullscreen: bool,
+    minimized: bool,
+    screen: Option<String>,
 }
 
 impl Default for WindowState {
     fn default() -> Self {
         // An image viewer wants the room: maximized until the user says otherwise.
-        Self { mode: StartMode::Last, bounds: None, maximized: true, fullscreen: false }
+        Self { mode: StartMode::Last, bounds: None, maximized: true, fullscreen: false, minimized: false, screen: None }
     }
 }
 
@@ -65,24 +67,56 @@ pub fn save<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Is the middle of the saved window on a monitor that is still connected, and is the window
-/// smaller than that monitor? (A window as big as the screen is a maximized one saved by mistake.)
-fn on_screen<R: Runtime>(win: &WebviewWindow<R>, (x, y, w, h): (i32, i32, u32, u32)) -> bool {
-    let (cx, cy) = (x + w as i32 / 2, y + h as i32 / 2);
-    win.available_monitors().unwrap_or_default().iter().any(|m| {
-        let (p, s) = (m.position(), m.size());
-        cx >= p.x && cx < p.x + s.width as i32 && cy >= p.y && cy < p.y + s.height as i32 && w < s.width && h < s.height
-    })
+type Bounds = (i32, i32, u32, u32);
+
+fn area(m: &tauri::Monitor) -> Bounds {
+    let work = m.work_area();
+    (work.position.x, work.position.y, work.size.width, work.size.height)
+}
+
+fn fits((x, y, w, h): Bounds, (a, b, width, height): Bounds) -> bool {
+    w > 0 && h > 0 && x >= a && y >= b && i64::from(x) + i64::from(w) <= i64::from(a) + i64::from(width)
+        && i64::from(y) + i64::from(h) <= i64::from(b) + i64::from(height)
+}
+
+fn fit(old: Bounds, work: Bounds, scale: f64, frame: (u32, u32), keep: bool) -> Bounds {
+    let (x, y, w, h) = old;
+    let (a, b, width, height) = work;
+    let size = |v: u32, min: f64, limit: u32, border| v.max((min * scale).ceil() as u32).min(limit.saturating_sub(border).max(1));
+    let (w, h) = (size(w, 760., width, frame.0), size(h, 480., height, frame.1));
+    let outer = (w.saturating_add(frame.0), h.saturating_add(frame.1));
+    if keep && fits((x, y, outer.0, outer.1), work) { return (x, y, w, h); }
+    (a.saturating_add((width.saturating_sub(outer.0) / 2) as i32),
+     b.saturating_add((height.saturating_sub(outer.1) / 2) as i32), w, h)
+}
+
+#[test]
+fn old_windows_and_missing_screens() {
+    let old: WindowState = serde_json::from_str(r#"{"maximized":false}"#).unwrap();
+    assert!(!old.minimized && old.screen.is_none());
+    let main = (0, 40, 1920, 1040);
+    assert_eq!(fit((-1900, 40, 900, 600), main, 2., (16, 40), false), (192, 60, 1520, 960));
+    assert_eq!(fit((40, 60, 800, 600), main, 1., (16, 40), true), (40, 60, 800, 600));
+    assert!(!fits((i32::MAX, 100, u32::MAX, 600), main));
+    assert_eq!(fit((0, -200, u32::MAX, 1), main, 1., (16, 40), false), (0, 300, 1904, 480));
 }
 
 /// Loads the remembered state and puts the hidden window back where it was.
 /// Call once at startup, before the window is shown.
 pub fn restore<R: Runtime>(win: &WebviewWindow<R>) {
     let state = load(win.app_handle());
-    if let Some(b) = state.bounds.filter(|b| b.2 >= 200 && b.3 >= 150 && on_screen(win, *b)) {
-        // The place first: moving to a screen with another scale would change the size again.
-        let _ = win.set_position(PhysicalPosition::new(b.0, b.1));
-        let _ = win.set_size(PhysicalSize::new(b.2, b.3));
+    if let Some(old) = state.bounds {
+        let frame = win.outer_size().ok().zip(win.inner_size().ok()).map_or((0, 0), |(o, i)|
+            (o.width.saturating_sub(i.width), o.height.saturating_sub(i.height)));
+        let outer = (old.0, old.1, old.2.saturating_add(frame.0), old.3.saturating_add(frame.1));
+        let screen = win.available_monitors().unwrap_or_default().into_iter().find(|m|
+            state.screen.as_ref().is_none_or(|s| m.name() == Some(s)) && fits(outer, area(m)));
+        let keep = screen.is_some();
+        if let Some(m) = screen.or_else(|| win.primary_monitor().ok().flatten()) {
+            let b = fit(old, area(&m), m.scale_factor(), frame, keep);
+            let _ = win.set_position(PhysicalPosition::new(b.0, b.1));
+            let _ = win.set_size(PhysicalSize::new(b.2, b.3));
+        }
     }
     win.app_handle().manage(Saved(Mutex::new(state)));
 }
@@ -105,11 +139,10 @@ fn is_zoomed<R: Runtime>(win: &Window<R>) -> bool {
 /// Fullscreen for a video only lasts as long as the video.
 pub fn track<R: Runtime>(win: &Window<R>, for_video: bool) {
     let Some(saved) = win.try_state::<Saved>() else { return };
-    // Ignore the hidden window at startup and a minimized one.
-    if !win.is_visible().unwrap_or(false) || win.is_minimized().unwrap_or(false) {
-        return;
-    }
+    if !win.is_visible().unwrap_or(false) { return; }
     let Ok(mut s) = saved.0.lock() else { return };
+    s.minimized = win.is_minimized().unwrap_or(false);
+    if s.minimized { return; }
     let full = win.is_fullscreen().unwrap_or(false);
     s.fullscreen = full && !for_video;
     if full {
@@ -121,6 +154,7 @@ pub fn track<R: Runtime>(win: &Window<R>, for_video: bool) {
         if let (Ok(p), Ok(z)) = (win.outer_position(), win.inner_size()) {
             if z.width > 0 && z.height > 0 {
                 s.bounds = Some((p.x, p.y, z.width, z.height));
+                s.screen = win.current_monitor().ok().flatten().and_then(|m| m.name().cloned());
             }
         }
     }
@@ -129,10 +163,10 @@ pub fn track<R: Runtime>(win: &Window<R>, for_video: bool) {
 /// Shows the main window the way it should open. Returns true if it opened fullscreen.
 #[tauri::command]
 pub fn show_main<R: Runtime>(window: WebviewWindow<R>) -> bool {
-    let (mode, maximized, fullscreen) = window
+    let (mode, maximized, fullscreen, minimized) = window
         .try_state::<Saved>()
-        .and_then(|s| s.0.lock().ok().map(|s| (s.mode, s.maximized, s.fullscreen)))
-        .unwrap_or((StartMode::Maximized, true, false));
+        .and_then(|s| s.0.lock().ok().map(|s| (s.mode, s.maximized, s.fullscreen, s.minimized)))
+        .unwrap_or((StartMode::Maximized, true, false, false));
     let (max, full) = match mode {
         StartMode::Last => (maximized, fullscreen),
         StartMode::Maximized => (true, false),
@@ -146,6 +180,10 @@ pub fn show_main<R: Runtime>(window: WebviewWindow<R>) -> bool {
         let _ = window.set_fullscreen(true);
     }
     let _ = window.show();
-    let _ = window.set_focus();
+    if mode == StartMode::Last && minimized {
+        let _ = window.minimize();
+    } else {
+        let _ = window.set_focus();
+    }
     full
 }
