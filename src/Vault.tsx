@@ -83,10 +83,12 @@ export function Vault({ lib, job, busy, say, reload, openBin }: { lib: Library; 
   const start = (cmd: string, args: object = {}) => invoke(cmd, args as any).then(look);
   const go = (cmd: string, args: object = {}) => { start(cmd, args).catch(say); };
   const folder = async (title: string) => { const d = await pickFolder({ directory: true, title }); return typeof d === 'string' ? d : null; };
-  if (!lib.hasGate) return <section id="vault"><h2>Maximum security</h2><p>Hizou can encrypt your library and your files, so that only Hizou can open them and only with your password. Set a password on the gates first.</p></section>;
+  const reminder = <p>Press F9 to hide the library when you step away. Encryption keys stay in memory until you close Hizou. Close it before sleep or hibernation.</p>;
+  if (!lib.hasGate) return <section id="vault"><h2>Maximum security</h2>{reminder}<p>Hizou can encrypt your library and your files, so that only Hizou can open them and only with your password. Set a password on the gates first.</p></section>;
   if (!s) return null;
   if (!s.on) return (
     <section id="vault"><h2>Maximum security</h2>
+      {reminder}
       <p>Encrypts your library with your password (256-bit AES), so nobody can read it by looking in Hizou's folder. Then you choose for each of your folders: leave it as it is, add an encrypted copy, or keep it only in Hizou, with the originals removed. Nothing is encrypted or removed until you press the button for it.</p>
       <div className="hz-row"><Button icon="lock" disabled={busy || !!job} onClick={() => setOpen('on')}>Turn on encryption…</Button></div>
       {open === 'on' && <TurnOn close={() => setOpen('')} done={() => { reload(); look(); }} say={say} />}</section>
@@ -98,6 +100,7 @@ export function Vault({ lib, job, busy, say, reload, openBin }: { lib: Library; 
   const backUp = async () => { const p = await folder('Where should the backup go? Best on another drive.'); if (p) go('vault_backup', { to: p }); };
   return (
     <section id="vault"><h2>Maximum security</h2>
+      {reminder}
       <p>Encryption is on. Without your password or your recovery key, nobody can read your library or the files below.</p>
       {s.dirs.filter((d) => !d.here).map((d) => <p key={d.id} className="hz-wrong" role="alert">The vault folder can't be reached: {d.path}. <Button variant="ghost" onClick={async () => { const p = await folder('Where is the vault folder now?'); if (p) go('vault_folder', { path: p, id: d.id }); }}>Find it…</Button></p>)}
       {s.dirs.map((d) => { const w = vaultStuck(d); return w && <p key={d.id} className="hz-wrong" role="alert">{w.text || d.path} <Button variant="ghost" disabled={!idle} onClick={() => setStuck(d)}>{w.button}</Button></p>; })}
