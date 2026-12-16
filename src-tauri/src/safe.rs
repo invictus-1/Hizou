@@ -661,8 +661,10 @@ fn came_since(lib: &Lib, b: &Beside) -> Res<()> {
             let (to, new) = db::halves(&long(SAFE, path)).filter(|h| mine(&h.0))?;
             Some((to, new, format!("{id}/{name}"), b.places.bin.contains(name)))
         });
-        // Its encrypted file is gone, though its folder is there: it was just taken out, and the list hadn't heard yet.
-        if at.as_ref().is_some_and(|a| secure::gone(&tx, &a.2)) {
+        // An absent copy usually means it was taken out. A bin entry says
+        // it was hidden and then discarded before the list could catch up.
+        let absent = at.as_ref().is_some_and(|a| secure::gone(&tx, &a.2));
+        if absent && at.as_ref().is_some_and(|a| !a.3) {
             continue;
         }
         // One that has an encrypted copy already is in the list like the others (fill_in).
@@ -671,11 +673,20 @@ fn came_since(lib: &Lib, b: &Beside) -> Res<()> {
         }
         let gone = "update files set missing=1,original=1,blob=null where id=?1";
         if let Some((to, new, blob, bin)) = at {
+            if bin {
+                // A folder with only missing entries may already have been
+                // pruned. Restore its privacy before restoring the entry.
+                hide_as(&tx, &b.places, bare(&blob))?;
+            }
             let base = root(&tx)?;
             let to = db::ensure_folder(&tx, base, SAFE, &to).map_err(err)?;
-            entry_in(&tx, &One { name: new, ..f }, to, Some(&blob))?;
+            entry_in(&tx, &One { name: new, ..f }, to, (!absent).then_some(blob.as_str()))?;
             if bin {
-                secure::retire(&tx, c.id, false)?;
+                // Keep only the missing entry in its private folder. Never
+                // create a fresh trash record for a file that is already gone.
+                if !absent {
+                    secure::retire(&tx, c.id, false)?;
+                }
                 tx.execute(gone, [c.id]).map_err(err)?;
             }
         } else if let Some(to) = out_of_sight(&tx, 0)?.filter(|_| c.now.is_none()) {

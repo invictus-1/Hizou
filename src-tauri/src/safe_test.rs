@@ -92,6 +92,51 @@ fn older_list_cannot_publish_folder_names() {
     }
 }
 
+/// A backup still knows an ordinary folder, but the current list remembers
+/// that the file later went into a hidden vault folder.
+#[test]
+fn binned_file_does_not_show_in_a_restored_ordinary_folder() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    for case in ["taken out", "original", "different size", "different time", "different folder", "binned", "pruned"] {
+        let lib = rebuilt_library();
+        let old = lib.dir.join("album");
+        std::fs::create_dir(&old).unwrap();
+        let path = old.join("sample.jpg");
+        let (size, time) = if case == "original" {
+            std::fs::File::create_new(&path).unwrap();
+            stamp(&path).unwrap()
+        } else { (12, 20_000) };
+        let old = old.to_string_lossy().into_owned();
+        {
+            let db = lib.db();
+            db.execute("insert into roots(id,path) values(1,?1)", [&old]).unwrap();
+            db.execute("insert into folders(id,root_id,name,path) values(1,1,'album',?1)", [&old]).unwrap();
+            db.execute("insert into items(id,kind,added,media) values(1,1,0,1)", []).unwrap();
+            db.execute("insert into files(id,item_id,folder_id,name,size,mtime,added) values(1,1,1,'sample.jpg',?1,?2,0)", params![size as i64, time]).unwrap();
+        }
+        let name = "ab12.hzv".to_string();
+        let mut b = Beside::default();
+        b.dirs.push(lib.dir.join("one").to_string_lossy().into_owned());
+        b.from.push(if case == "different folder" { "Other".into() } else { old });
+        b.places.files.insert(name.clone(), "Garden/sample.jpg".into());
+        b.places.hidden.push("Garden".into());
+        if case != "pruned" { b.places.folders.push("Garden".into()); }
+        if case != "taken out" { b.places.bin.insert(name.clone()); }
+        b.came.push(Came { id: 1, from: 0, size: size as i64 + i64::from(case == "different size"),
+            mtime: time + if case == "different time" { 2000 } else { 0 }, now: Some((0, name)) });
+        fill_in(&lib, &b.places, false).unwrap();
+        assert!(secure::gone(&lib.db(), "1/ab12.hzv"));
+        for _ in 0..2 {
+            came_since(&lib, &b).unwrap();
+            let count = n(&lib, "select count(*) from files f join folders d on f.folder_id=d.id join roots r on d.root_id=r.id where r.private=0");
+            let private = matches!(case, "binned" | "pruned");
+            assert_eq!(count, i64::from(!private), "{case}");
+            assert_eq!(n(&lib, "select count(*) from files where missing=1 and blob is null"), i64::from(private));
+            assert_eq!(n(&lib, "select count(*) from vault_trash"), 0);
+        }
+    }
+}
+
 struct Set {
     base: PathBuf,
     lib: Lib,
