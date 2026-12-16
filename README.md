@@ -92,9 +92,9 @@ Hizou for Android keeps your phone's photos and videos private, the same way as 
 
 To install it, open `Hizou-<version>.apk` from the [latest release](https://github.com/invictus-1/Hizou/releases/latest) on your phone. Your browser or file manager asks once whether it may install apps. It needs Android 9 or newer on a 64-bit phone.
 
-Hizou asks for **All files access**, so it can read your folders and keep its encrypted ones. It has **no internet permission at all**, so nothing can leave the phone. That also means it can't look for updates. To update, install the newer APK over it, and your library stays. Screenshots of Hizou stay black unless you allow them in its settings, and its recent-apps preview stays blank.
+Hizou asks for **All files access**, so it can read your folders and keep its encrypted ones. It has **no internet permission at all**, so nothing can leave the phone. That also means it can't look for updates. To update, install the newer APK over it, and your library stays. Hizou blocks screenshots by default. If you allow screenshots on Android 9 to 12, an ordinary picture may briefly appear in recent apps. Leave screenshots off if you share your phone.
 
-Still to come: your PC's library over your home Wi-Fi.
+To refresh your PC library on the phone, copy a newer encrypted backup across.
 
 ## Good to know
 
@@ -102,6 +102,7 @@ Still to come: your PC's library over your home Wi-Fi.
 - **Can it lose my files?** Files only move, or get deleted, when you ask. What you delete normally waits in a bin first: Hizou's own for encrypted files, or the one of Windows or Android.
 - **Does the password or the PIN encrypt my files?** Not by themselves. They keep people out of Hizou, but your files are still normal files on your PC. For more, turn on **Maximum security** in the settings.
 - **What does Maximum security do?** It encrypts your library. Then you choose for each folder: leave it as it is, add an encrypted copy, or keep it only in Hizou and remove the originals. An original only goes after its encrypted copy was read back and matched to the last byte. You can put everything back any time.
+- **Why is Hizou waiting for another drive?** Its list may be the only record that a folder is private. Reconnect the drive before continuing. If you decide to go on without it, check which folders are hidden again before anyone else uses the PC.
 - **What if I forget the password?** The recovery key you got when you set it opens Hizou too. If you encrypted your files and lose both, nobody can open them, and neither can we.
 - **What if Hizou breaks or an update goes wrong?** Every vault folder has a small program in it, Hizou Rescue, that gets your files out with your password or recovery key, without Hizou. How the files are stored is [written down](docs/vault-format.md) too. A vault is still only one copy, so back it up to another drive. There's a button for that.
 - **What happens when I press F9 on Windows?** The same as Shut the gates: your library goes out of sight at once, a quick hide. If you opened an encrypted library, its keys stay in memory until you close Hizou. Close Hizou before your laptop sleeps or hibernates.
