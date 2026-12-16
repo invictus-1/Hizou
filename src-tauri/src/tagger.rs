@@ -74,7 +74,7 @@ fn models(lib: &Lib) -> PathBuf {
 }
 
 fn ready(lib: &Lib) -> bool {
-    // Each was checked against its hash when it was downloaded, so the size is enough from then on.
+    // Cheap availability check for the page. Check all digests before use.
     MODELS.iter().all(|(name, size, _)| models(lib).join(name).metadata().is_ok_and(|m| m.len() == *size))
 }
 
@@ -118,30 +118,103 @@ pub fn start(app: &AppHandle) {
 
 /* ---------- the models ---------- */
 
+fn verified(path: &Path, size: u64, expected: &str) -> Result<fs::File, String> {
+    let fail = || "The tagger file is missing, linked or changed. Check the models folder before trying again.".to_string();
+    let mut file = crate::update::hold(path, false).map_err(|_| fail())?;
+    if file.metadata().map_err(|_| fail())?.len() != size { return Err(fail()); }
+    let mut hash = Sha256::new();
+    if std::io::copy(&mut file, &mut hash).map_err(|_| fail())? != size || format!("{:x}", hash.finalize()) != expected {
+        return Err(fail());
+    }
+    Ok(file)
+}
+
+// The previous attempt is input only, even when the server ignores a Range
+// request. Number new attempts separately and stop on name collisions.
+fn resume(dir: &Path, name: &str, size: u64) -> std::io::Result<(PathBuf, Option<fs::File>, u64)> {
+    let stem = format!("{name}.partial");
+    let mut last = None;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let leaf = entry.file_name();
+        let Some(tail) = leaf.to_str().and_then(|s| s.strip_prefix(&stem)) else { continue };
+        let n = if tail.is_empty() { 0 } else {
+            let Some(i) = tail.strip_prefix('-').and_then(|t| t.parse::<u64>().ok()) else { continue };
+            if tail != format!("-{i}") { continue; }
+            i
+        };
+        if last.as_ref().is_none_or(|&(number, _)| n > number) { last = Some((n, entry.path())); }
+    }
+    let Some((n, path)) = last else { return Ok((dir.join(stem), None, 0)) };
+    let next = n.checked_add(1).ok_or(std::io::ErrorKind::InvalidData)?;
+    let prior = crate::update::hold(&path, false)?;
+    let len = prior.metadata()?.len();
+    // A full attempt still here may have failed its digest. Start over once.
+    let have = if len < size { len } else { 0 };
+    Ok((dir.join(format!("{stem}-{next}")), Some(prior), have))
+}
+
+fn begin_part(to: &Path, prior: Option<fs::File>, have: u64) -> std::io::Result<fs::File> {
+    let mut file = fs::File::create_new(to)?;
+    if have > 0 {
+        let old = prior.ok_or(std::io::ErrorKind::InvalidData)?;
+        if std::io::copy(&mut old.take(have), &mut file)? != have { return Err(std::io::ErrorKind::UnexpectedEof.into()); }
+    }
+    Ok(file)
+}
+
+fn publish_part(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let (from, to) = (wide(from), wide(to));
+    // SAFETY: the two paths are live and NUL terminated. MoveFileW never replaces a file.
+    if unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileW(from.as_ptr(), to.as_ptr()) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[test]
+fn previous_prefix_and_existing_target_survive() {
+    let dir = std::env::temp_dir().join(format!("prefix-{}-{}", std::process::id(), crate::db::now()));
+    fs::create_dir(&dir).unwrap();
+    let (first, old, have) = resume(&dir, "sample", 6).unwrap();
+    begin_part(&first, old, have).unwrap().write_all(b"abc").unwrap();
+    let (next, old, have) = resume(&dir, "sample", 6).unwrap();
+    assert_eq!(have, 3);
+    begin_part(&next, old, have).unwrap().write_all(b"def").unwrap();
+    assert_eq!(fs::read(&first).unwrap(), b"abc");
+    assert_eq!(fs::read(&next).unwrap(), b"abcdef");
+    assert!(begin_part(&next, None, 0).is_err());
+    assert_eq!(resume(&dir, "sample", 6).unwrap().2, 0);
+    let hash = |b: &[u8]| format!("{:x}", Sha256::digest(b));
+    assert!(verified(&next, 6, &hash(b"abcdeg")).is_err());
+    let _input = verified(&next, 6, &hash(b"abcdef")).unwrap();
+    assert!(fs::File::options().append(true).open(&next).is_err());
+}
+
 fn download(app: &AppHandle) -> Result<(), String> {
     let lib = app.state::<Lib>();
     if ready(&lib) {
         return Ok(());
     }
     let dir = models(&lib);
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut guards = crate::update::folders(&lib.dir).map_err(|e| e.to_string())?;
+    if !dir.exists() { fs::create_dir(&dir).map_err(|e| e.to_string())?; }
+    guards.push(crate::update::hold(&dir, true).map_err(|e| e.to_string())?);
     let total = MODELS.iter().map(|m| m.1).sum();
     let mut before = 0;
     for (name, size, sha) in MODELS {
         let to = dir.join(name);
         if !to.metadata().is_ok_and(|m| m.len() == size) {
-            let part = dir.join(format!("{name}.partial"));
-            fetch(&lib, &format!("{FROM}/{name}"), &part, size, &|done| show(app, "downloading", before + done, total, None))?;
-            if !on(&lib) {
-                return Ok(());
+            if fs::symlink_metadata(&to).is_ok() {
+                return Err("A different file is using a tagger name. Hizou kept it.".into());
             }
-            let mut hash = Sha256::new();
-            std::io::copy(&mut fs::File::open(&part).map_err(|e| e.to_string())?, &mut hash).map_err(|e| e.to_string())?;
-            if hash.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>() != sha {
-                let _ = fs::remove_file(&part);
-                return Err("The tagger didn't download properly. Try again.".into());
-            }
-            fs::rename(part, to).map_err(|e| e.to_string())?;
+            let (part, prior, have) = resume(&dir, name, size).map_err(|e| e.to_string())?;
+            fetch(&lib, &format!("{FROM}/{name}"), &part, prior, have, size, &|done| show(app, "downloading", before + done, total, None))?;
+            if !on(&lib) { return Ok(()); }
+            verified(&part, size, sha)?;
+            publish_part(&part, &to).map_err(|e| e.to_string())?;
         }
         before += size;
     }
@@ -149,9 +222,8 @@ fn download(app: &AppHandle) -> Result<(), String> {
 }
 
 /// Carries on where an interrupted download stopped. Returns early if the tagger is switched off.
-fn fetch(lib: &Lib, url: &str, to: &Path, size: u64, progress: &dyn Fn(u64)) -> Result<(), String> {
+fn fetch(lib: &Lib, url: &str, to: &Path, prior: Option<fs::File>, mut have: u64, size: u64, progress: &dyn Fn(u64)) -> Result<(), String> {
     let cut = || "The tagger download was cut off. Try again and it carries on from there.".to_string();
-    let mut have = to.metadata().map_or(0, |m| m.len());
     progress(have);
     if have >= size {
         return Ok(());
@@ -160,9 +232,7 @@ fn fetch(lib: &Lib, url: &str, to: &Path, size: u64, progress: &dyn Fn(u64)) -> 
     if resp.status() != 206 {
         have = 0;
     }
-    let mut open = fs::OpenOptions::new();
-    let open = if have > 0 { open.append(true) } else { open.write(true).create(true).truncate(true) };
-    let mut file = open.open(to).map_err(|e| format!("Couldn't save the tagger: {e}"))?;
+    let mut file = begin_part(to, prior, have).map_err(|e| format!("Couldn't save the tagger: {e}"))?;
     let mut from = resp.into_reader().take(size - have);
     let mut buf = vec![0; 1 << 18];
     let mut last = Instant::now();
@@ -190,6 +260,7 @@ struct Worker {
     child: Child,
     input: ChildStdin,
     answers: Receiver<String>,
+    _models: Vec<fs::File>,
 }
 
 impl Drop for Worker {
@@ -209,6 +280,11 @@ impl Worker {
         // While developing, the runtime is in vendor/ort.
         let dev = exe.ancestors().nth(4).map(|d| d.join("vendor").join("ort"));
         let dev = dev.filter(|d| std::env::var_os("HIZOU_DATA").is_some() && !here.join("onnxruntime.dll").is_file() && d.is_dir());
+        let dir = models(lib);
+        let mut held = crate::update::folders(&dir).map_err(|e| e.to_string())?;
+        for (name, size, sha) in MODELS {
+            held.push(verified(&dir.join(name), size, sha)?);
+        }
         let mut child = Command::new(&exe)
             .arg("--tagger")
             .arg(models(lib))
@@ -222,7 +298,7 @@ impl Worker {
         let (input, output) = (child.stdin.take().ok_or("no input")?, child.stdout.take().ok_or("no output")?);
         let (send, answers) = channel();
         std::thread::spawn(move || BufReader::new(output).lines().map_while(Result::ok).try_for_each(|l| send.send(l)));
-        Ok(Worker { child, input, answers })
+        Ok(Worker { child, input, answers, _models: held })
     }
 }
 

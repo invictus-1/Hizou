@@ -84,7 +84,7 @@ fn setup_file(lib: &Lib, version: &str) -> PathBuf {
 
 // Hold every component from the volume to the signed bytes. A new download
 // gets its own folder. Old versions and unrelated contents are left alone.
-fn hold(path: &Path, directory: bool) -> std::io::Result<fs::File> {
+pub(crate) fn hold(path: &Path, directory: bool) -> std::io::Result<fs::File> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     let mut options = fs::File::options();
     options.custom_flags(0x00200000 | 0x02000000);
@@ -97,7 +97,7 @@ fn hold(path: &Path, directory: bool) -> std::io::Result<fs::File> {
     Ok(f)
 }
 
-fn folders(dir: &Path) -> std::io::Result<Vec<fs::File>> {
+pub(crate) fn folders(dir: &Path) -> std::io::Result<Vec<fs::File>> {
     if !dir.is_absolute() || dir.components().any(|p| matches!(p, std::path::Component::ParentDir)) {
         return Err(std::io::ErrorKind::InvalidInput.into());
     }
