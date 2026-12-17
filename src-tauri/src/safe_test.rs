@@ -3,22 +3,26 @@ use crate::vault::KeyFile;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 
-/// Only one at a time: `MOVING` is there once for the whole program.
 /// The power goes, without a word: other tests count the crashes that are noted.
 pub fn power(goes: bool) {
     if goes {
         std::panic::resume_unwind(Box::new(()));
     }
 }
-pub static TURN: Mutex<()> = Mutex::new(());
 const QUIET: Go = Go { say: &|_, _| {}, stop: &|| false };
 const PASSWORD: &str = "a good password";
 
+/// Tests run beside each other, so each folder has a number of its own.
+fn next() -> u32 {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    NEXT.fetch_add(1, Ordering::SeqCst)
+}
+
 /// A new library and an old readable list. No real user files or persistent database.
-fn rebuilt_library() -> Lib {
+fn rebuilt_library() -> Rebuilt {
     use std::io::Write;
     let stamp = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
-    let base = std::env::temp_dir().join(format!("hizou-check-{}-{stamp}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("hizou-check-{}-{stamp}-{}", std::process::id(), next()));
     std::fs::create_dir(&base).unwrap();
     std::fs::File::create_new(base.join("library.vdb")).unwrap();
     let lib = Lib::open(&base).unwrap();
@@ -37,12 +41,28 @@ fn rebuilt_library() -> Lib {
     let list = Places { turn: 1, folders: vec!["Garden".into()], ..Places::default() };
     let packed = vault::seal_picture(&lib.keys().unwrap(),"places",&serde_json::to_vec(&list).unwrap()).unwrap();
     std::fs::File::create_new(one.join(vault::PLACES[0])).unwrap().write_all(&packed).unwrap();
-    lib
+    Rebuilt(Some(lib))
+}
+/// Takes its folder away when the test is done. (Not when it failed.)
+struct Rebuilt(Option<Lib>);
+impl std::ops::Deref for Rebuilt {
+    type Target = Lib;
+    fn deref(&self) -> &Lib {
+        self.0.as_ref().unwrap()
+    }
+}
+impl Drop for Rebuilt {
+    fn drop(&mut self) {
+        let base = self.dir.clone();
+        self.0 = None;
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(base);
+        }
+    }
 }
 
 #[test]
 fn missing_drive_holds_unknown_files() {
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let lib = rebuilt_library();
     // Even a file whose header cannot be parsed must wait before adoption tries to open it.
     std::fs::File::create_new(lib.dir.join("one/files/sample.hzv")).unwrap();
@@ -62,7 +82,6 @@ fn missing_drive_holds_unknown_files() {
 #[test]
 fn older_list_cannot_publish_folder_names() {
     use std::io::Write;
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     for state in ["disconnected", "damaged", "returned", "approved"] {
         let lib = rebuilt_library();
         let keys = lib.keys().unwrap();
@@ -96,7 +115,6 @@ fn older_list_cannot_publish_folder_names() {
 /// that the file later went into a hidden vault folder.
 #[test]
 fn binned_file_does_not_show_in_a_restored_ordinary_folder() {
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     for case in ["taken out", "original", "different size", "different time", "different folder", "binned", "pruned"] {
         let lib = rebuilt_library();
         let old = lib.dir.join("album");
@@ -140,7 +158,6 @@ fn binned_file_does_not_show_in_a_restored_ordinary_folder() {
 #[test]
 fn outgoing_list_checkpoint_waits_then_preserves_the_unread_list() {
     use std::time::Duration;
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let lib = rebuilt_library();
     let at = lib.dir.join("one").join(vault::PLACES[0]);
     let before = std::fs::read(&at).unwrap();
@@ -159,12 +176,11 @@ struct Set {
     base: PathBuf,
     lib: Lib,
     pics: PathBuf,
-    _turn: std::sync::MutexGuard<'static, ()>,
 }
 
 fn set(name: &str) -> Set {
-    let turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    let base = std::env::temp_dir().join(format!("hizou-safe-{name}-{}", std::process::id()));
+    // (Some tests run another one once more, at the same time.)
+    let base = std::env::temp_dir().join(format!("hizou-safe-{name}-{}-{}", std::process::id(), next()));
     let _ = std::fs::remove_dir_all(&base);
     let pics = base.join("pics");
     std::fs::create_dir_all(pics.join("deep")).unwrap();
@@ -179,7 +195,7 @@ fn set(name: &str) -> Set {
     let (file, keys) = KeyFile::create(PASSWORD, "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01").unwrap();
     secure::encrypt_library(&lib, &file, Arc::new(keys)).unwrap();
     secure::use_dir(&lib, &base.join("vault")).unwrap();
-    Set { base, lib, pics, _turn: turn }
+    Set { base, lib, pics }
 }
 fn look_again(lib: &Lib) -> scan::Summary {
     scan::run(lib, &|_, _, _| {}).unwrap()
@@ -342,74 +358,91 @@ fn a_bin_that_refuses_changes_nothing() {
 }
 
 /// Every place where the power can go, for every way of moving: each file is still there afterwards, whole,
-/// once in the library, and nothing is left lying around.
-#[test]
-fn cut_off_anywhere_no_file_is_lost() {
-    for how in ["stay", "delete", "bin", "bin, half of them"] {
-        for guard in [0, secure::COPY, secure::ONLY] {
-            let mut step = 1;
-            loop {
-                let s = set(&format!("cut-{}-{guard}-{step}", how.len()));
-                s.lib.db().execute("update roots set guard=?1 where path=?2", params![guard, s.pics.to_string_lossy()]).unwrap();
-                if guard > 0 {
-                    secure::encrypt(&s.lib, &QUIET).unwrap();
-                }
-                let ids: Vec<i64> = entries(&s.lib).iter().map(|e| e.0).collect();
-                let want: Vec<Vec<u8>> = ids.iter().map(|i| read(&s.lib, *i)).collect();
-                let left = std::sync::atomic::AtomicI32::new(step);
-                let tick = || power(left.fetch_sub(1, Ordering::SeqCst) == 1);
-                let put = |paths: &[PathBuf], _: &[(u64, i64)]| {
-                    for (i, p) in paths.iter().enumerate() {
-                        tick();
-                        if how != "bin, half of them" || i % 2 == 0 {
-                            std::fs::remove_file(p).unwrap();
-                        }
-                    }
-                    tick();
-                    paths.to_vec()
-                };
-                let originals = match how {
-                    "stay" => Originals::Stay,
-                    "delete" => Originals::Delete,
-                    _ => Originals::Bin(&put),
-                };
-                let cut = catch_unwind(AssertUnwindSafe(|| put_in(&s.lib, &ids, None, &originals, &Go { say: &|_, _| tick(), stop: &|| false }))).is_err();
-                let Set { base, lib, pics, _turn } = s;
-                // Hizou starts again.
-                let keys = lib.keys().unwrap();
-                drop(lib);
-                let lib = Lib::open(&base.join("data")).unwrap();
-                lib.enter(keys, false).unwrap();
-                look_again(&lib);
-                let what = format!("{how}, {guard}, step {step}");
-                let all = entries(&lib);
-                let have: Vec<Vec<u8>> = all.iter().map(|e| read(&lib, e.0)).collect();
-                for w in &want {
-                    let n = have.iter().filter(|h| *h == w).count();
-                    assert!(n == 1 || (how == "stay" && n == 2), "{what}: {n} of one in {all:?}");
-                }
-                assert_eq!(n(&lib, "select count(*) from moving"), 0, "{what}");
-                // Every encrypted file is one the library knows.
-                let known = n(&lib, "select count(*) from files where blob is not null");
-                assert_eq!(blobs(&base.join("vault")) as i64, known + n(&lib, "select count(*) from vault_trash"), "{what}");
-                secure::encrypt(&lib, &QUIET).unwrap(); // (clears half-written ones)
-                assert_eq!(partials(&base), 0, "{what}");
-                let again = Set { base, lib, pics, _turn };
-                // And going on finishes it.
-                if cut && how != "stay" {
-                    let ids: Vec<i64> = entries(&again.lib).iter().map(|e| e.0).collect();
-                    fine(&put_in(&again.lib, &ids, None, &Originals::Delete, &QUIET).unwrap(), 4);
-                    assert_eq!(inside(&again.lib).len(), 4, "{what}");
-                }
-                done(again);
-                if !cut {
-                    break;
-                }
-                step += 1;
-            }
-            // (Copies that only Hizou has already move without any of this.)
-            assert!(step > 3, "{how}, {guard}: it was really cut off");
+/// once in the library, and nothing is left lying around. One test for each way and kind of folder: they take
+/// long, and run beside each other like this. (`--nocapture` lists every case.)
+fn cut_off_anywhere(how: &str, guard: i64) {
+    let mut step = 1;
+    loop {
+        let s = set(&format!("cut-{}-{guard}-{step}", how.len()));
+        s.lib.db().execute("update roots set guard=?1 where path=?2", params![guard, s.pics.to_string_lossy()]).unwrap();
+        if guard > 0 {
+            secure::encrypt(&s.lib, &QUIET).unwrap();
         }
+        let ids: Vec<i64> = entries(&s.lib).iter().map(|e| e.0).collect();
+        let want: Vec<Vec<u8>> = ids.iter().map(|i| read(&s.lib, *i)).collect();
+        let left = std::sync::atomic::AtomicI32::new(step);
+        let tick = || power(left.fetch_sub(1, Ordering::SeqCst) == 1);
+        let put = |paths: &[PathBuf], _: &[(u64, i64)]| {
+            for (i, p) in paths.iter().enumerate() {
+                tick();
+                if how != "bin, half of them" || i % 2 == 0 {
+                    std::fs::remove_file(p).unwrap();
+                }
+            }
+            tick();
+            paths.to_vec()
+        };
+        let originals = match how {
+            "stay" => Originals::Stay,
+            "delete" => Originals::Delete,
+            _ => Originals::Bin(&put),
+        };
+        let cut = catch_unwind(AssertUnwindSafe(|| put_in(&s.lib, &ids, None, &originals, &Go { say: &|_, _| tick(), stop: &|| false }))).is_err();
+        let Set { base, lib, pics } = s;
+        // Hizou starts again.
+        let keys = lib.keys().unwrap();
+        drop(lib);
+        let lib = Lib::open(&base.join("data")).unwrap();
+        lib.enter(keys, false).unwrap();
+        look_again(&lib);
+        let what = format!("{how}, {guard}, step {step}");
+        println!("case: {what}, cut off {cut}");
+        let all = entries(&lib);
+        let have: Vec<Vec<u8>> = all.iter().map(|e| read(&lib, e.0)).collect();
+        for w in &want {
+            let n = have.iter().filter(|h| *h == w).count();
+            assert!(n == 1 || (how == "stay" && n == 2), "{what}: {n} of one in {all:?}");
+        }
+        assert_eq!(n(&lib, "select count(*) from moving"), 0, "{what}");
+        // Every encrypted file is one the library knows.
+        let known = n(&lib, "select count(*) from files where blob is not null");
+        assert_eq!(blobs(&base.join("vault")) as i64, known + n(&lib, "select count(*) from vault_trash"), "{what}");
+        secure::encrypt(&lib, &QUIET).unwrap(); // (clears half-written ones)
+        assert_eq!(partials(&base), 0, "{what}");
+        let again = Set { base, lib, pics };
+        // And going on finishes it.
+        if cut && how != "stay" {
+            let ids: Vec<i64> = entries(&again.lib).iter().map(|e| e.0).collect();
+            fine(&put_in(&again.lib, &ids, None, &Originals::Delete, &QUIET).unwrap(), 4);
+            assert_eq!(inside(&again.lib).len(), 4, "{what}");
+        }
+        done(again);
+        if !cut {
+            break;
+        }
+        step += 1;
+    }
+    // (Copies that only Hizou has already move without any of this.)
+    assert!(step > 3, "{how}, {guard}: it was really cut off");
+}
+mod cut_off_anywhere_no_file_is_lost {
+    use super::{cut_off_anywhere, secure::{COPY, ONLY}};
+    macro_rules! each {
+        ($($name:ident: $how:literal, $guard:expr;)*) => { $(#[test] fn $name() { cut_off_anywhere($how, $guard); })* };
+    }
+    each! {
+        stay: "stay", 0;
+        stay_with_copies: "stay", COPY;
+        stay_only_in_hizou: "stay", ONLY;
+        delete: "delete", 0;
+        delete_with_copies: "delete", COPY;
+        delete_only_in_hizou: "delete", ONLY;
+        bin: "bin", 0;
+        bin_with_copies: "bin", COPY;
+        bin_only_in_hizou: "bin", ONLY;
+        half_a_bin: "bin, half of them", 0;
+        half_a_bin_with_copies: "bin, half of them", COPY;
+        half_a_bin_only_in_hizou: "bin, half of them", ONLY;
     }
 }
 
@@ -602,7 +635,7 @@ fn an_older_library_finds_the_newer_files() {
     let trips = make(&s.lib, None, "Trips").unwrap();
     put_in(&s.lib, &[sea], Some(trips), &Originals::Delete, &QUIET).unwrap();
     let keys = s.lib.keys().unwrap();
-    let Set { base, lib, pics, _turn } = s;
+    let Set { base, lib, pics } = s;
     drop(lib);
     let old = std::fs::read(base.join("data/library.vdb")).unwrap();
     let lib = Lib::open(&base.join("data")).unwrap();
@@ -621,7 +654,7 @@ fn an_older_library_finds_the_newer_files() {
     keep(&lib); // what it says about the one the library doesn't know stays in it
     look_again(&lib);
     assert_eq!(inside(&lib), ["Trips/sea.png", "Trips/Newer/hill.png"]);
-    done(Set { base, lib, pics, _turn });
+    done(Set { base, lib, pics });
 }
 
 #[test]
@@ -808,7 +841,7 @@ fn an_original_that_goes_away_by_itself_is_kept_in_the_vault() {
     // Gone while it's being compared, right after it was encrypted.
     let sea = id(&s.lib, "pics/sea.png");
     let sea_at = s.pics.join("sea.png");
-    let saw = AtomicBool::new(false);
+    let saw = std::sync::atomic::AtomicBool::new(false);
     let say = |_: &str, n: [u64; 4]| {
         // (From a third on it's compared.)
         if n[2] * 3 >= n[3] && !saw.swap(true, Ordering::SeqCst) {
@@ -836,7 +869,7 @@ fn what_was_hidden_since_a_backup_stays_hidden() {
     let trips = make(&s.lib, None, "Trips").unwrap();
     put_in(&s.lib, &[sea], None, &Originals::Delete, &QUIET).unwrap();
     let keys = s.lib.keys().unwrap();
-    let Set { base, lib, pics, _turn } = s;
+    let Set { base, lib, pics } = s;
     drop(lib);
     let data = base.join("data");
     let old = std::fs::read(data.join("library.vdb")).unwrap();
@@ -874,7 +907,7 @@ fn what_was_hidden_since_a_backup_stays_hidden() {
     hide(&lib, trips, false).unwrap();
     keep(&lib);
     assert_eq!(n(&lib, "select count(*) from roots where private=1"), 1);
-    done(Set { base, lib, pics, _turn });
+    done(Set { base, lib, pics });
 }
 
 /// A vault from the PC, without its library: its hidden folders are hidden on the phone as well.
@@ -953,7 +986,7 @@ fn an_older_library_shows_nothing_that_was_hidden_since() {
         let blob: String = s.lib.db().query_row("select blob from vault_trash", [], |r| r.get(0)).unwrap();
         keep(&s.lib);
         let keys = s.lib.keys().unwrap();
-        let Set { base, lib, pics, _turn } = s;
+        let Set { base, lib, pics } = s;
         let (data, vault) = (base.join("data"), base.join("vault"));
         drop(lib);
         let old = std::fs::read(data.join("library.vdb")).unwrap();
@@ -1002,7 +1035,7 @@ fn an_older_library_shows_nothing_that_was_hidden_since() {
             assert_eq!(n(&lib, "select count(*) from files f join folders d on d.id=f.folder_id where f.blob is not null and d.path not like '%<Vault>%'"), 0);
             assert_eq!((n(&lib, "select count(*) from folders where name='Plain'"), n(&lib, "select count(*) from folders where name='Ordinary'"), n(&lib, "select private from roots where path like '%<Vault>'")), (0, 1, 0));
         }
-        done(Set { base, lib, pics, _turn });
+        done(Set { base, lib, pics });
     }
 }
 
@@ -1123,7 +1156,7 @@ impl Set {
     }
     /// Puts it back the way Hizou does, as its newest backup.
     fn back(self, then: &Then) -> Set {
-        let Set { base, lib, pics, _turn } = self;
+        let Set { base, lib, pics } = self;
         let (data, keys) = (base.join("data"), lib.keys().unwrap());
         drop(lib);
         for e in ["library.vdb", "library.vdb-wal", "library.vdb-shm"] {
@@ -1136,7 +1169,7 @@ impl Set {
         let lib = Lib::open(&data).unwrap();
         lib.enter_restored(keys).unwrap();
         assert!(!data.join("library-back.vdb").exists());
-        Set { base, lib, pics, _turn }
+        Set { base, lib, pics }
     }
     /// Everything Hizou does by itself after a start.
     fn days_go_by(&self) {
@@ -1353,7 +1386,7 @@ fn an_older_library_put_there_by_hand_hides_too() {
     secure::count_run(&s.lib).unwrap();
     hide(&s.lib, trips, true).unwrap();
     std::fs::rename(s.vault(), s.base.join("off")).unwrap();
-    let Set { base, lib, pics, _turn } = s;
+    let Set { base, lib, pics } = s;
     let (data, keys) = (base.join("data"), lib.keys().unwrap());
     drop(lib);
     for e in ["library.vdb-wal", "library.vdb-shm"] {
@@ -1363,7 +1396,7 @@ fn an_older_library_put_there_by_hand_hides_too() {
     bare_if_so(&data);
     let lib = Lib::open(&data).unwrap();
     lib.enter(keys, false).unwrap();
-    let s = Set { base, lib, pics, _turn };
+    let s = Set { base, lib, pics };
     assert_eq!(s.shows("Trips"), 1);
     secure::count_run(&s.lib).unwrap();
     assert_eq!(s.shows("Trips"), 0);
@@ -1774,7 +1807,7 @@ fn files_without_a_list_wait() {
         // Another library, with a PIN and a vault folder of its own.
         let file = KeyFile::read(&s.base.join("data").join(vault::KEY_FILE)).unwrap();
         let keys = s.lib.keys().unwrap();
-        let Set { base, lib, pics, _turn } = s;
+        let Set { base, lib, pics } = s;
         drop(lib);
         let new = Lib::open(&base.join("data2")).unwrap();
         secure::encrypt_library(&new, &file, keys).unwrap();
@@ -1783,7 +1816,7 @@ fn files_without_a_list_wait() {
         new.unlocked.store(false, Ordering::Relaxed);
         secure::use_dir(&new, &base.join("v9")).unwrap();
         make(&new, None, "Ordinary").unwrap();
-        let s = Set { base, lib: new, pics, _turn };
+        let s = Set { base, lib: new, pics };
         let list = v1.join(vault::PLACES[0]);
         if damaged {
             std::fs::write(&list, b"rubbish").unwrap();
@@ -2031,7 +2064,7 @@ fn a_pin_from_the_pc_covers_the_phones_too() {
 impl Set {
     /// Put there by hand: only the library itself, and then what a start does.
     fn by_hand(self, then: &Then) -> Set {
-        let Set { base, lib, pics, _turn } = self;
+        let Set { base, lib, pics } = self;
         let (data, keys) = (base.join("data"), lib.keys().unwrap());
         drop(lib);
         for e in ["library.vdb", "library.vdb-wal", "library.vdb-shm"] {
@@ -2040,7 +2073,7 @@ impl Set {
         std::fs::write(data.join("library.vdb"), &then.0).unwrap();
         let lib = Lib::open(&data).unwrap();
         lib.enter(keys, false).unwrap();
-        let s = Set { base, lib, pics, _turn };
+        let s = Set { base, lib, pics };
         secure::count_run(&s.lib).unwrap();
         s
     }
@@ -2288,7 +2321,7 @@ fn the_one_before_a_damaged_list_shows_nothing() {
     // Another library with a PIN.
     let file = KeyFile::read(&s.base.join("data").join(vault::KEY_FILE)).unwrap();
     let keys = s.lib.keys().unwrap();
-    let Set { base, lib, pics, _turn } = s;
+    let Set { base, lib, pics } = s;
     drop(lib);
     let new = Lib::open(&base.join("data2")).unwrap();
     secure::encrypt_library(&new, &file, keys).unwrap();
@@ -2296,7 +2329,7 @@ fn the_one_before_a_damaged_list_shows_nothing() {
     new.has_pin.store(true, Ordering::Relaxed);
     new.unlocked.store(false, Ordering::Relaxed);
     secure::use_dir(&new, &base.join("v9")).unwrap();
-    let s = Set { base, lib: new, pics, _turn };
+    let s = Set { base, lib: new, pics };
     secure::use_dir(&s.lib, &v1).unwrap();
     let vid = n(&s.lib, "select max(id) from vaults");
     for _ in 0..2 {
@@ -2433,12 +2466,12 @@ impl Set {
     }
     /// Closed and opened again.
     fn again(self) -> Set {
-        let Set { base, lib, pics, _turn } = self;
+        let Set { base, lib, pics } = self;
         let (data, keys) = (base.join("data"), lib.keys().unwrap());
         drop(lib);
         let lib = Lib::open(&data).unwrap();
         lib.enter(keys, false).unwrap();
-        let s = Set { base, lib, pics, _turn };
+        let s = Set { base, lib, pics };
         s.wake();
         s
     }
@@ -2660,7 +2693,7 @@ fn another_folders_older_list_shows_nothing() {
     let v1 = s.vault();
     let file = KeyFile::read(&s.base.join("data").join(vault::KEY_FILE)).unwrap();
     let keys = s.lib.keys().unwrap();
-    let Set { base, lib, pics, _turn } = s;
+    let Set { base, lib, pics } = s;
     drop(lib);
     std::fs::write(v2.join(vault::PLACES[0]), b"rubbish").unwrap();
     let new = Lib::open(&base.join("data2")).unwrap();
@@ -2670,7 +2703,7 @@ fn another_folders_older_list_shows_nothing() {
     new.unlocked.store(false, Ordering::Relaxed);
     secure::use_dir(&new, &v2).unwrap();
     secure::use_dir(&new, &v1).unwrap();
-    let s = Set { base, lib: new, pics, _turn };
+    let s = Set { base, lib: new, pics };
     s.days_go_by();
     assert_eq!(s.shows("day"), 0);
     let told = told(&s.lib.db()).unwrap();
@@ -2742,7 +2775,7 @@ fn a_damaged_list_stays_while_it_may_say_whats_hidden() {
         std::fs::rename(s.base.join("off"), &v1).unwrap();
         let file = KeyFile::read(&s.base.join("data").join(vault::KEY_FILE)).unwrap();
         let keys = s.lib.keys().unwrap();
-        let Set { base, lib, pics, _turn } = s;
+        let Set { base, lib, pics } = s;
         drop(lib);
         std::fs::write(v2.join(vault::PLACES[0]), b"rubbish").unwrap();
         let new = Lib::open(&base.join("data2")).unwrap();
@@ -2752,7 +2785,7 @@ fn a_damaged_list_stays_while_it_may_say_whats_hidden() {
         new.unlocked.store(false, Ordering::Relaxed);
         secure::use_dir(&new, &v2).unwrap();
         secure::use_dir(&new, &v1).unwrap();
-        let s = Set { base, lib: new, pics, _turn };
+        let s = Set { base, lib: new, pics };
         if looked {
             secure::adopt(&s.lib).unwrap();
         }

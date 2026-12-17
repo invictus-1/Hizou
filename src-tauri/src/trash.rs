@@ -1442,7 +1442,6 @@ mod tests {
     }
     #[test]
     fn the_original_of_one_in_the_vault_wasnt_deleted() {
-        let _turn = crate::safe::tests::TURN.lock().unwrap_or_else(|e| e.into_inner());
         let s = set("into-vault");
         let (sea, name): (i64, String) = s.lib.db().query_row("select id,name from files where missing=0 order by id limit 1", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         let (file, keys) = KeyFile::create("a good password", "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01").unwrap();
@@ -1482,7 +1481,6 @@ mod tests {
     /// Moved into a hidden folder and deleted there. Its original in the phone's bin shows only with the PIN.
     #[test]
     fn deleted_in_a_hidden_folder_its_original_doesnt_show() {
-        let _turn = crate::safe::tests::TURN.lock().unwrap_or_else(|e| e.into_inner());
         let s = set("hidden-bin");
         let sea = id(&s.lib, "sea.png");
         let (file, keys) = KeyFile::create("a good password", "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01").unwrap();
@@ -2213,16 +2211,29 @@ mod tests {
         bad
     }
 
-    /// `HIZOU_HISTORIES=200` for more of them.
-    #[test]
-    fn nothing_is_lost_whatever_the_order() {
+    /// `HIZOU_HISTORIES=200` for more of them. Each test does every second one, so they run beside each other.
+    /// (`--nocapture` lists every case.)
+    fn histories(first: u64, guard: i64, kill: bool, samsung: bool) {
         let many: u64 = std::env::var("HIZOU_HISTORIES").ok().and_then(|v| v.parse().ok()).unwrap_or(12);
         let mut bad = Vec::new();
-        for (guard, kill, samsung) in [(0, false, false), (0, true, true), (COPY, false, true), (COPY, true, false), (ONLY, false, false), (ONLY, true, true)] {
-            for seed in 1..=many {
-                bad.extend(history(seed, guard, kill, samsung).into_iter().map(|b| format!("guard {guard} kill {kill} samsung {samsung} {b}")));
-            }
+        for seed in (first..=many).step_by(2) {
+            println!("case: guard {guard}, kill {kill}, samsung {samsung}, seed {seed}");
+            bad.extend(history(seed, guard, kill, samsung).into_iter().map(|b| format!("guard {guard} kill {kill} samsung {samsung} {b}")));
         }
         assert!(bad.is_empty(), "{} bad\n{}", bad.len(), bad.iter().take(6).cloned().collect::<Vec<_>>().join("\n"));
+    }
+    mod nothing_is_lost_whatever_the_order {
+        use super::{histories, COPY, ONLY};
+        macro_rules! each {
+            ($($odd:ident, $even:ident: $guard:expr, $kill:literal, $samsung:literal;)*) => { $(#[test] fn $odd() { histories(1, $guard, $kill, $samsung); } #[test] fn $even() { histories(2, $guard, $kill, $samsung); })* };
+        }
+        each! {
+            ordinary_odd, ordinary_even: 0, false, false;
+            ordinary_cut_off_samsung_odd, ordinary_cut_off_samsung_even: 0, true, true;
+            copies_samsung_odd, copies_samsung_even: COPY, false, true;
+            copies_cut_off_odd, copies_cut_off_even: COPY, true, false;
+            only_in_hizou_odd, only_in_hizou_even: ONLY, false, false;
+            only_in_hizou_cut_off_samsung_odd, only_in_hizou_cut_off_samsung_even: ONLY, true, true;
+        }
     }
 }

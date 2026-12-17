@@ -43,6 +43,8 @@ pub struct Lib {
     pub busy: AtomicBool,
     /// Held while folders are looked through, and while files are moved or deleted.
     pub files: Mutex<()>,
+    /// A job is moving files into the vault (safe.rs). What's written down as on its way isn't left over then.
+    pub moving: AtomicBool,
     /// Wrong passwords in a row, and when the last one was.
     pub wrong: Mutex<(u32, i64)>,
     /// The library is encrypted, so the password on the gates is the vault's.
@@ -151,6 +153,7 @@ impl Lib {
             inside: AtomicBool::new(false),
             busy: AtomicBool::new(false),
             files: Mutex::new(()),
+            moving: AtomicBool::new(false),
             wrong: Mutex::default(),
             key_file: Mutex::default(),
             sealed: AtomicBool::new(sealed),

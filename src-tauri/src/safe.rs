@@ -17,7 +17,7 @@ use crate::{library, scan};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use tauri::{AppHandle, State};
 
@@ -178,7 +178,7 @@ pub fn remove(lib: &Lib, id: i64) -> Res<()> {
     if it.path == SAFE {
         return Err("The vault itself stays.".into());
     }
-    if MOVING.load(Ordering::SeqCst) {
+    if lib.moving.load(Ordering::SeqCst) {
         return Err(secure::BUSY.into());
     }
     {
@@ -1309,12 +1309,11 @@ fn look_in(db: &Connection, file: i64, also: &str) -> Res<Option<One>> {
     db.query_row(&sql, [file], read).optional().map_err(err)
 }
 
-/// A job is moving files in. What's written down as on its way isn't left over then.
-static MOVING: AtomicBool = AtomicBool::new(false);
-struct Busy;
-impl Drop for Busy {
+/// Files are being moved in, until this goes (`Lib::moving`).
+struct Busy<'a>(&'a Lib);
+impl Drop for Busy<'_> {
     fn drop(&mut self) {
-        MOVING.store(false, Ordering::SeqCst);
+        self.0.moving.store(false, Ordering::SeqCst);
     }
 }
 
@@ -1334,10 +1333,10 @@ pub fn put_in(lib: &Lib, ids: &[i64], to: Option<i64>, originals: &Originals, go
     secure::sure_keys(lib)?;
     let (vault_id, dir) = secure::vault_dir(lib)?;
     recover(lib)?;
-    if MOVING.swap(true, Ordering::SeqCst) {
+    if lib.moving.swap(true, Ordering::SeqCst) {
         return Err(secure::BUSY.into());
     }
-    let busy = Busy;
+    let busy = Busy(lib);
     // (From here on no folder is taken away.)
     let to = folder(lib, to)?;
     let mut seen = HashSet::new();
@@ -1633,7 +1632,7 @@ pub fn at_rest(lib: &Lib, files: &[i64]) -> Res<()> {
     let db = lib.db();
     let mut st = db.prepare("select exists(select 1 from moving where file_id=?1)").map_err(err)?;
     for f in files {
-        if MOVING.load(Ordering::SeqCst) && st.query_row([f], |r| r.get(0)).map_err(err)? {
+        if lib.moving.load(Ordering::SeqCst) && st.query_row([f], |r| r.get(0)).map_err(err)? {
             return Err(secure::BUSY.into());
         }
     }
@@ -1657,7 +1656,7 @@ pub fn on_the_way(db: &Connection) -> Res<Vec<String>> {
 /// Files that were on their way into the vault when Hizou was cut off. If the original is still there, it
 /// stays, and the copy made for it goes. If it's gone, the encrypted one is the file now.
 pub fn recover(lib: &Lib) -> Res<()> {
-    if MOVING.load(Ordering::SeqCst) {
+    if lib.moving.load(Ordering::SeqCst) {
         return Ok(());
     }
     let Some(keys) = lib.keys() else { return Ok(()) };

@@ -1563,7 +1563,6 @@ mod tests {
     /// In the vault's own folders, which are on no disk.
     #[test]
     fn cutting_in_the_vaults_own_folders() {
-        let _one = crate::safe::tests::TURN.lock().unwrap_or_else(|e| e.into_inner());
         let s = set("own-folders");
         let before = std::fs::read(s.pics.join("day.mp4")).unwrap();
         on(&s, 0);
