@@ -298,7 +298,16 @@ export default function App() {
   // An edited picture: the viewer shows it as it is now.
   useEffect(() => { setViewer((v) => (v && v.rows.some((r) => byId.get(r.id) && byId.get(r.id) !== r) ? { ...v, rows: v.rows.map((r) => byId.get(r.id) ?? r) } : v)); }, [byId]);
   /** After a picture was edited or an earlier version brought back: its new cover is made. */
-  const edited = async () => { await reload(); if (await invoke<number>('make_media').catch(() => 0)) await reload(); };
+  const edited = async () => {
+    await reload();
+    // Covers of other files may be in the making. Those don't include this one, so it's asked again until they're done.
+    for (;;) {
+      const made = await invoke<number>('make_media').catch((e) => (/still busy/.test(String(e)) ? null : 0));
+      if (made) await reload();
+      if (made !== null) return;
+      await new Promise((r) => setTimeout(r, 700));
+    }
+  };
   // The file you're on stays the one you're on when the list changes around it: keys like Delete go by this.
   const before = useRef(list);
   useLayoutEffect(() => {
