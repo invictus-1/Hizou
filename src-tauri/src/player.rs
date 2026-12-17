@@ -171,6 +171,7 @@ pub fn start(app: &AppHandle) -> Result<Arc<Player>, String> {
     let mpv = Mpv::load(&dll)?;
     configure(&mpv, stage, &script, &app.state::<Lib>().dir);
     mpv.initialize()?;
+    keys_without_script(&mpv);
     mpv.serve(crate::secure::PROTOCOL, crate::secure::stream);
     let mpv = Arc::new(mpv);
     let thumbs = thumbs::spawn(mpv.clone(), dll);
@@ -179,6 +180,16 @@ pub fn start(app: &AppHandle) -> Result<Arc<Player>, String> {
     let (app, p) = (app.clone(), player.clone());
     std::thread::spawn(move || p.watch(&app));
     Ok(player)
+}
+
+/// player.lua takes every key. Should it ever fail, closing and hiding still work: these are what's left then.
+#[cfg(desktop)]
+fn keys_without_script(m: &Mpv) {
+    for (key, what) in [("ESC", "hz-close"), ("F9", "hz-hide")] {
+        if let Err(e) = m.command(&["keybind", key, &format!("script-message-to main {what}")]) {
+            eprintln!("[hizou] {key}: {e}");
+        }
+    }
 }
 
 #[cfg(desktop)]

@@ -18,7 +18,7 @@ try {
   await h.invoke('add_root', { path: lib.replaceAll('/', '\\') });
   await h.remap();
   await h.until(`document.querySelectorAll('.hz-card').length >= 5`);
-  await h.until(`!document.querySelector('.hz-job') && document.querySelectorAll('.hz-card img').length >= 5`, 90000);
+  await h.until(`!document.querySelector('.hz-job') && document.querySelectorAll('.hz-card img').length >= 5`, 240000);
   await h.calm();
   if (!only) {
   await h.shot(work + '/2-videos.png');

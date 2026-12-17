@@ -35,6 +35,8 @@ try {
   check('Esc closes it', await soon(() => input('visible')[0] === 'False'));
   await h.calm();
   check('the interface has the keyboard back', input('focus')[0] !== 'mpv');
+  const left = (await h.mpv('get_property', 'input-bindings')).filter((b) => / main hz-/.test(b.cmd)).map((b) => b.key).sort().join();
+  check('Esc and F9 would work without player.lua too', left === 'ESC,F9', left);
   const resume = (await row())[19];
   check('5 key jumped to half way, and the click paused there', resume > 16 && resume < 20.5, resume);
   await play(); await h.plays('Coast drive 2.mp4'); input('key 0x78');

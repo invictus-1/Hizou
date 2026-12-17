@@ -16,7 +16,8 @@ local hide_timer, toast_timer
 local render
 
 local function host(...) mp.commandv('script-message-to', 'main', ...) end
-local function num(p, d) return mp.get_property_number(p, d) end
+-- (In brackets: without a value mpv gives the default and, after it, why. That would go on into math.max and the like.)
+local function num(p, d) return (mp.get_property_number(p, d)) end
 
 ---------------------------------------------------------------- drawing
 local function bgr(c) return c:sub(5, 6) .. c:sub(3, 4) .. c:sub(1, 2) end
@@ -368,6 +369,11 @@ mp.observe_property('osd-dimensions', 'native', function(_, d)
   if not d then return end
   st.w, st.h = d.w, d.h
   st.s = math.max(1, num('display-hidpi-scale', 1))
+  render()
+end)
+-- It can become known after the size.
+mp.observe_property('display-hidpi-scale', 'number', function(_, v)
+  st.s = math.max(1, v or 1)
   render()
 end)
 for _, p in ipairs({ 'pause', 'duration', 'speed', 'mute', 'volume', 'track-list' }) do

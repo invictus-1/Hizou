@@ -74,6 +74,8 @@ export async function launch(data, { exe = 'src-tauri/target/release/hizou.exe',
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? String(r.exceptionDetails.exception?.value));
     return r.result.value;
   };
+  // The page is there a moment before its way to ask Hizou is.
+  await soon(() => run('return !!window.__TAURI_INTERNALS__').catch(() => false), 60000);
   /** Until the page rests and has every answer it asked Hizou for. At most `ms`. */
   const calm = async (ms = 4000) => { for (const t = Date.now(); Date.now() - t < ms && ws.readyState === 1; await sleep(30)) if (!asked.size && (await run(RESTS).catch(() => false)) && !asked.size) return; };
   /** The page goes away after `code`, and the new one is there. */
