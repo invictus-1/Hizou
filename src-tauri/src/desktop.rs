@@ -138,6 +138,9 @@ static CLOSING: AtomicBool = AtomicBool::new(false);
 static QUITTING: AtomicBool = AtomicBool::new(false);
 /// What that start asked for.
 static AGAIN: Mutex<Option<Vec<String>>> = Mutex::new(None);
+/// The last start this copy took in, and when. Windows hands a busy Hizou a start before an earlier
+/// close, so one that came after the close counts as one while closing. An older one got its window.
+static TAKEN: Mutex<Option<(u32, Vec<String>)>> = Mutex::new(None);
 /// An update is replacing Hizou, and its setup opens the new one.
 pub static REPLACED: AtomicBool = AtomicBool::new(false);
 
@@ -145,13 +148,33 @@ fn quitting() -> bool {
     QUITTING.load(Ordering::SeqCst)
 }
 
+/// Hizou is closing. `asked`: when that was asked for.
+fn quit(asked: u32) {
+    QUITTING.store(true, Ordering::SeqCst);
+    if let Some((at, args)) = TAKEN.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        if win::came_after(at, asked) {
+            keep_start(args);
+        }
+    }
+}
+
+fn keep_start(args: Vec<String>) {
+    if !REPLACED.load(Ordering::SeqCst) {
+        *AGAIN.lock().unwrap_or_else(|e| e.into_inner()) = Some(args);
+    }
+}
+
 /// Opens the new copy for a start that came in while Hizou was closing.
 fn again(app: &AppHandle) {
-    let Some(args) = AGAIN.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
-    // First lets go of "Hizou is running", or the new copy would hand its start to this one again.
+    QUITTING.store(true, Ordering::SeqCst);
+    win::take_waiting();
+    // Lets go of "Hizou is running", or the new copy would hand its start to this one again.
     tauri_plugin_single_instance::destroy(app);
+    let Some(args) = AGAIN.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
     if let Ok(exe) = std::env::current_exe() {
-        let _ = std::process::Command::new(exe).arg("--after").arg(std::process::id().to_string()).args(args).spawn();
+        if let Ok(new) = std::process::Command::new(exe).arg("--after").arg(std::process::id().to_string()).args(args).spawn() {
+            win::may_come_forward(new.id());
+        }
     }
 }
 
@@ -333,11 +356,10 @@ pub fn run() {
     if !test || std::env::var_os("HIZOU_TEST_SINGLE").is_some() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if quitting() {
-                if !REPLACED.load(Ordering::SeqCst) {
-                    *AGAIN.lock().unwrap_or_else(|e| e.into_inner()) = Some(args.into_iter().skip(1).collect());
-                }
+                keep_start(args.into_iter().skip(1).collect());
                 return;
             }
+            *TAKEN.lock().unwrap_or_else(|e| e.into_inner()) = Some((win::now(), args.iter().skip(1).cloned().collect()));
             if args.iter().skip(1).any(|a| a == "--settings") {
                 SETTINGS.store(true, Ordering::Relaxed);
                 // A video would be in front of them.
@@ -414,11 +436,12 @@ pub fn run() {
                 }
             }
             tauri::WindowEvent::CloseRequested { api, .. } if files::WORKING.load(Ordering::SeqCst) => {
+                win::close_asked();
                 api.prevent_close();
                 let _ = win.emit("notice", files::WAIT);
             }
             tauri::WindowEvent::CloseRequested { api, .. } => {
-                QUITTING.store(true, Ordering::SeqCst);
+                quit(win::close_asked());
                 media::STOP.store(true, Ordering::Relaxed);
                 let playing = player::get(win.app_handle()).is_some_and(|p| p.playing());
                 if let Some(p) = player::get(win.app_handle()) {

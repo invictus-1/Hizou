@@ -117,13 +117,70 @@ fn paint_title_bar(window: HWND) {
     }
 }
 
+/// When Windows was last asked to close the window, or 0. Taken as the message arrives: while Hizou is busy,
+/// Windows hands it a later start before that message.
+static ASKED_TO_CLOSE: AtomicU32 = AtomicU32::new(0);
+
+/// When what is handled right now was asked for. What another program sends, and waits for, has no time of its own.
+fn asked_at() -> u32 {
+    unsafe {
+        if InSendMessage() != 0 {
+            now()
+        } else {
+            GetMessageTime() as u32
+        }
+    }
+}
+
+/// Windows' clock, the one messages have their time from.
+pub fn now() -> u32 {
+    unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount() }
+}
+
+/// When the close that is handled right now was asked for. Asked once each time. Hizou's own closing
+/// doesn't go through Windows' message, so then it's now.
+pub fn close_asked() -> u32 {
+    match ASKED_TO_CLOSE.swap(0, Ordering::SeqCst) {
+        0 => now(),
+        at => at,
+    }
+}
+
+/// Whether the start came with the close or after it. The clock starts over every 49 days.
+pub fn came_after(start: u32, close: u32) -> bool {
+    start.wrapping_sub(close) as i32 >= 0
+}
+
+#[test]
+fn a_start_before_the_close_stays_closed() {
+    assert!(came_after(101, 100) && came_after(100, 100) && came_after(3, u32::MAX));
+    assert!(!came_after(100, 101) && !came_after(u32::MAX, 3));
+}
+
+/// Lets a copy of Hizou that was just started bring its window to the front.
+pub fn may_come_forward(pid: u32) {
+    unsafe { AllowSetForegroundWindow(pid) };
+}
+
+/// Takes in the starts that are already on their way to this copy.
+pub fn take_waiting() {
+    unsafe {
+        let mut msg: MSG = std::mem::zeroed();
+        PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_NOREMOVE);
+    }
+}
+
 /// Whenever any Windows setting changes, Tauri makes the title bar as dark or light as Windows is, mostly
 /// without saying so. This puts it right again. Call on the main thread.
+/// Also notes when the window was asked to close.
 pub fn keep_title_bar(window: isize) {
     unsafe extern "system" fn after(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
         // Windows is signing out or shutting down, and ends Hizou without its usual way out.
         if msg == WM_ENDSESSION && w != 0 {
             crate::problems::finish();
+        }
+        if msg == WM_CLOSE {
+            ASKED_TO_CLOSE.store(asked_at(), Ordering::SeqCst);
         }
         let done = DefSubclassProc(h, msg, w, l);
         if msg == WM_SETTINGCHANGE {
