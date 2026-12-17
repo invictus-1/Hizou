@@ -12,7 +12,7 @@ for (const d of [data, vault, saved, backup, out]) mkdirSync(d, { recursive: tru
 cpSync(demo, lib, { recursive: true, filter: () => true }); // (without the filter, Node stops without a word on folders with Japanese names)
 writeFileSync(join(lib, 'Clips', 'Waves.srt'), '1\n00:00:00,500 --> 00:00:30,000\nA line of subtitles\n');
 // What the setup does: the rescue program lies beside Hizou.
-copyFileSync('src-tauri/target/release/hizou-rescue.exe', 'src-tauri/target/release/Hizou Rescue.exe');
+if (existsSync('src-tauri/target/release/hizou-rescue.exe')) copyFileSync('src-tauri/target/release/hizou-rescue.exe', 'src-tauri/target/release/Hizou Rescue.exe');
 
 let fails = 0;
 const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name} ${extra}`); if (!ok) fails++; return ok; };
