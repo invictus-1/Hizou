@@ -146,15 +146,18 @@ pub fn close_asked() -> u32 {
     }
 }
 
-/// Whether the start came with the close or after it. The clock starts over every 49 days.
+/// Whether the start came with the close or after it, by ten minutes at most: the clock starts over every 49 days,
+/// and a start from weeks ago would look like a later one.
 pub fn came_after(start: u32, close: u32) -> bool {
-    start.wrapping_sub(close) as i32 >= 0
+    start.wrapping_sub(close) < 600_000
 }
 
 #[test]
 fn a_start_before_the_close_stays_closed() {
     assert!(came_after(101, 100) && came_after(100, 100) && came_after(3, u32::MAX));
     assert!(!came_after(100, 101) && !came_after(u32::MAX, 3));
+    // Open since a month ago.
+    assert!(!came_after(0, 30 * 24 * 3_600_000));
 }
 
 /// Lets a copy of Hizou that was just started bring its window to the front.
