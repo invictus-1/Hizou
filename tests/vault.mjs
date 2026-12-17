@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, closeSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { launch, sleep } from './drive.mjs';
+import { launch, sleep, soon } from './drive.mjs';
 
 const [demo, root] = process.argv.slice(2);
 const work = join(root, 'v' + Date.now()), data = join(work, 'data'), lib = join(work, 'lib'), vault = join(work, 'vault'), saved = join(work, 'saved'), backup = join(work, 'backup'), out = join(work, 'rescued');
@@ -32,13 +32,13 @@ const PASSWORD = 'moon rabbit 12';
 let h = await launch(data);
 const fill = (label, v) => h.run(`const i=document.querySelector('[aria-label="${label}"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,${JSON.stringify(v)}); i.dispatchEvent(new Event('input',{bubbles:true}))`);
 const button = (text) => h.run(`const b=[...document.querySelectorAll('button')].find(b=>b.textContent.startsWith(${JSON.stringify(text)})); if(!b||b.disabled) return false; b.click(); return true`);
-const page = async (t) => { await h.run(`localStorage.setItem('hizou.home','false'); localStorage.setItem('hizou.view',${JSON.stringify(JSON.stringify({ t }))}); setTimeout(()=>location.reload(),50)`); await sleep(1200); await h.until(`document.querySelector('.hz-side')&&!document.querySelector('.wg')`); await sleep(500); };
+const page = async (t) => { await h.reload(`localStorage.setItem('hizou.home','false'); localStorage.setItem('hizou.view',${JSON.stringify(JSON.stringify({ t }))})`); await h.until(`document.querySelector('.hz-side')&&!document.querySelector('.wg')`); await h.calm(); };
 const status = () => h.invoke('vault_status');
-const idle = async (ms = 120000) => { await sleep(300); for (const t = Date.now(); Date.now() - t < ms; await sleep(200)) if (!(await status()).running) { await sleep(300); return; } throw new Error('A job took too long'); };
+const idle = async (ms = 120000) => { if (!(await soon(async () => !(await h.invoke('vault_status')).running, ms))) throw new Error('A job took too long'); await h.calm(); };
 const rows = () => h.run(`return (await window.__TAURI_INTERNALS__.invoke('library')).rows`);
 const refused = (cmd, args) => h.invoke(cmd, args).then(() => null, (e) => e.message);
-const enter = async (p = PASSWORD) => { await h.until(`document.querySelector('#wl-field')`); await sleep(500); for (let i = 0; i < 5 && (await h.run(`const f=document.querySelector('#wl-field'); f.focus(); f.select(); return f.value`)) !== p; i++) await h.send('Input.insertText', { text: p }); /* (again if somebody's own typing landed in it) */ await h.key('Enter', 'Enter', 13); await h.send('Input.dispatchKeyEvent', { type: 'char', text: '\r', key: 'Enter', windowsVirtualKeyCode: 13 }); await sleep(600); };
-const inside = async () => { await h.until(`!document.querySelector('.wg')&&document.querySelector('.hz-side,.hm')`, 30000); await sleep(800); };
+const enter = async (p = PASSWORD) => { await h.until(`document.querySelector('#wl-field')`); await h.calm(); for (let i = 0; i < 5 && (await h.run(`const f=document.querySelector('#wl-field'); f.focus(); f.select(); return f.value`)) !== p; i++) await h.send('Input.insertText', { text: p }); /* (again if somebody's own typing landed in it) */ await h.key('Enter', 'Enter', 13); await h.send('Input.dispatchKeyEvent', { type: 'char', text: '\r', key: 'Enter', windowsVirtualKeyCode: 13 }); await h.calm(); };
+const inside = async () => { await h.until(`!document.querySelector('.wg')&&document.querySelector('.hz-side,.hm')`, 30000); await h.calm(); };
 const pictures = (sel = '.hz-body img') => h.run(`const l=[...document.querySelectorAll('${sel}')]; await Promise.all(l.map(i=>i.complete||new Promise(r=>{i.onload=i.onerror=r;setTimeout(r,5000)}))); return {all:l.length,broken:l.filter(i=>!i.naturalWidth).map(i=>i.src),from:[...new Set(l.map(i=>new URL(i.src).origin))]}`);
 const toast = () => h.run(`return document.querySelector('.hz-toast')?.textContent ?? ''`);
 const shot = (n) => h.shot(join(work, n + '.png'));
@@ -46,10 +46,10 @@ const shot = (n) => h.shot(join(work, n + '.png'));
 try {
   await h.until(`document.querySelector('.hz-welcome')`);
   await h.invoke('add_root', { path: lib });
-  await h.run(`localStorage.setItem('hizou.home','false'); setTimeout(() => window.__TAURI_INTERNALS__.invoke('remap'), 50)`);
+  await h.remap(`localStorage.setItem('hizou.home','false')`);
   await h.until(`document.querySelectorAll('.hz-card').length >= 5`);
   await h.until(`!document.querySelector('.hz-job') && document.querySelectorAll('.hz-card img').length >= 5`, 90000);
-  await sleep(1000);
+  await h.calm();
   const before = await rows();
   check('the library is in', before.length === media.length, before.length);
   const one = (n) => before.find((r) => r[5] === n);
@@ -64,12 +64,12 @@ try {
   check('a short password is refused', /10/.test(await refused('vault_begin', { password: 'short1' })), await refused('vault_begin', { password: 'short1' }));
   await h.invoke('gate_set', { old: 'short1', new: PASSWORD });
   await page('settings'); await h.run(`document.querySelector('#vault').scrollIntoView()`); await shot('1-off');
-  check('the button opens the first step', await button('Turn on encryption')); await sleep(200);
+  check('the button opens the first step', await button('Turn on encryption')); await h.calm();
   await fill('Your password', 'not it at all'); await button('Go on'); await h.until(`document.querySelector('.hz-dialog .hz-wrong')`);
-  await fill('Your password', PASSWORD); await button('Go on'); await h.until(`document.querySelector('.hz-recovery')`, 30000); await sleep(200); await shot('2-key');
+  await fill('Your password', PASSWORD); await button('Go on'); await h.until(`document.querySelector('.hz-recovery')`, 30000); await h.calm(); await shot('2-key');
   const key = await h.run(`return document.querySelector('.hz-recovery').textContent`);
   check('nothing is encrypted yet', existsSync(join(data, 'library.db')) && !existsSync(join(data, 'library.vdb')));
-  await button("I've kept it safe"); await sleep(200);
+  await button("I've kept it safe"); await h.calm();
   await fill('Recovery key', 'AAAA-BBBB-CCCC-DDDD-EEEE-FFFF'); await h.until(`[...document.querySelectorAll('.hz-dialog button')].some(b=>b.textContent==='Turn on encryption'&&!b.disabled)`);
   await h.run(`[...document.querySelectorAll('.hz-dialog button')].find(b=>b.textContent==='Turn on encryption').click()`); await h.until(`document.querySelector('.hz-dialog .hz-wrong')`, 30000); await shot('3-typed-wrong');
   await fill('Recovery key', key.toLowerCase().replaceAll('-', ' ')); await sleep(100);
@@ -89,9 +89,9 @@ try {
   check('not inside the library', !!(await refused('vault_folder', { path: join(lib, 'Clips') })), await refused('vault_folder', { path: join(lib, 'Clips') }));
   await h.invoke('vault_folder', { path: vault });
   await page('settings'); await h.run(`document.querySelector('#vault').scrollIntoView()`); await shot('4-folders');
-  await h.run(`const s=document.querySelector('.hz-vault select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,'1'); s.dispatchEvent(new Event('change',{bubbles:true}))`); await sleep(600);
-  check('begin encrypting', await button('Begin encrypting')); await sleep(150); await shot('5-encrypting');
-  await idle(); await sleep(400); console.log('     ' + await toast());
+  await h.run(`const s=document.querySelector('.hz-vault select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,'1'); s.dispatchEvent(new Event('change',{bubbles:true}))`); await h.calm();
+  check('begin encrypting', await button('Begin encrypting')); await h.calm(); await shot('5-encrypting');
+  await idle(); await h.calm(); console.log('     ' + await toast());
   let s = await status();
   check('every file has a copy', s.roots[0].sealed === media.length && s.roots[0].originals === media.length, JSON.stringify(s.roots[0]));
   check('the originals are untouched', [...originals].every(([f, x]) => hash(join(lib, f)) === x));
@@ -104,9 +104,9 @@ try {
   writeFileSync(join(lib, 'Sketchbook', 'Teacup.png'), Buffer.concat([readFileSync(join(lib, 'Sketchbook', 'Teacup.png')), Buffer.from('edited')]));
   await h.invoke('vault_guard', { root: s.roots[0].id, guard: 2 });
   check('a wrong password removes nothing', !!(await refused('vault_remove_originals', { password: 'wrong password', forGood: true })));
-  await page('settings'); await h.run(`document.querySelector('#vault').scrollIntoView()`); check('remove originals', await button('Remove ')); await sleep(300); await shot('6-remove');
+  await page('settings'); await h.run(`document.querySelector('#vault').scrollIntoView()`); check('remove originals', await button('Remove ')); await h.calm(); await shot('6-remove');
   await h.run(`document.querySelectorAll('.hz-dialog input[type=radio]')[1].click()`); await sleep(100); await fill('Your password', PASSWORD); await sleep(100);
-  await h.run(`document.querySelector('.hz-dialog .gz-btn-danger').click()`); await idle(); await sleep(500); await shot('7-removed'); console.log('     ' + await toast());
+  await h.run(`document.querySelector('.hz-dialog .gz-btn-danger').click()`); await idle(); await h.calm(); await shot('7-removed'); console.log('     ' + await toast());
   let left = walk(lib).map((f) => relative(lib, f)).sort();
   check('only the edited one and the subtitles stay', left.join() === ['Clips\\Waves.srt', 'Sketchbook\\Teacup.png'].join(), left.join());
   await h.invoke('scan'); await idle(); await h.invoke('vault_encrypt').catch(() => {}); await idle();
@@ -118,16 +118,16 @@ try {
   check('nothing is missing in Hizou', now.length === media.length && now.every((r) => r[23] === 2), now.map((r) => r[23]).join(''));
 
   // Looking at things
-  await h.run(`setTimeout(()=>location.reload(),50)`); await sleep(1500);
+  await h.reload();
   for (const t of ['images', 'videos', 'folders']) { await page(t); p = await pictures(); check(`${t}: no broken pictures`, p.all > 0 && !p.broken.length, JSON.stringify(p.broken)); }
-  await page('images'); await h.run(`document.querySelector('.hz-card').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:400,clientY:300}))`); await sleep(300); await shot('8-menu');
+  await page('images'); await h.run(`document.querySelector('.hz-card').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:400,clientY:300}))`); await h.calm(); await shot('8-menu');
   const menu = await h.run(`return [...document.querySelectorAll('.hz-menu .gz-menu-item-label')].map(x=>x.textContent)`);
   check('the menu fits what it can do', menu.includes('Save a copy…') && !menu.includes('Show in File Explorer') && !menu.includes('Copy') && !menu.includes('Move to…'), menu.join());
-  await h.key('Escape', 'Escape', 27); await sleep(200);
-  await h.run(`const c=document.querySelector('.hz-card'); c.click(); c.click()`); await h.until(`document.querySelector('.hz-viewer img')`); await sleep(700);
+  await h.key('Escape', 'Escape', 27); await h.calm();
+  await sleep(500); await h.run(`const c=document.querySelector('.hz-card'); c.click(); c.click()`); await h.until(`document.querySelector('.hz-viewer img')`); await h.calm();
   p = await pictures('.hz-viewer img'); check('full size in the viewer', p.all > 0 && !p.broken.length && /\/file\//.test(await h.run(`return document.querySelector('.hz-viewer img').src`)), JSON.stringify(p)); await shot('9-viewer');
-  await h.key('Escape', 'Escape', 27); await sleep(400);
-  await h.run(`const c=document.querySelector('.hz-card'); c.click()`); await sleep(600);
+  await h.key('Escape', 'Escape', 27); await h.calm();
+  await sleep(500); await h.run(`const c=document.querySelector('.hz-card'); c.click()`); // (not a double-click) await h.calm();
   check('details say where it is', /Only in Hizou, encrypted/.test(await h.run(`return document.querySelector('.hz-details')?.textContent??''`)));
   await h.invoke('copy_picture', { file: one('Fox.png')[0] }).then(() => check('copying the picture works', true), (e) => check('copying the picture works', false, e.message));
   check('copying the file says why not', /Save a copy/.test(await refused('copy_files', { files: [one('Fox.png')[0]] }) ?? ''));
@@ -138,23 +138,24 @@ try {
 
   // Playing one for real
   await page('videos');
-  await h.invoke('play', { queue: [id], at: 0, from: 0, place: 'front' }); await sleep(5000);
+  await h.invoke('play', { queue: [id], at: 0, from: 0, place: 'front' }); await h.plays(''); await soon(async () => (await h.mpv('get_property', 'time-pos')) > 1); const first = String(await h.mpv('get_property', 'path'));
   execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'tests/window-shot.ps1', '-ProcessId', String(h.app.pid), '-Out', join(work, '10-player.png')]);
-  await h.invoke('play', { queue: [one('Coast drive 1.mp4')[0]], at: 0, from: 12, place: 'front' }); await sleep(13000);
-  await h.invoke('tab_close', { id: null }); await sleep(800);
+  await h.invoke('play', { queue: [one('Coast drive 1.mp4')[0]], at: 0, from: 12, place: 'front' });
+  await soon(async () => { const t = await h.mpv('get_property', 'time-pos'); return t > 24.5 && String(await h.mpv('get_property', 'path')) !== first; }, 60000);
+  await h.invoke('tab_close', { id: null }); await h.calm();
   now = await rows();
   const drive = now.find((r) => r[5] === 'Coast drive 1.mp4');
   check('an encrypted video plays, from 12 seconds on', drive[15] === 1 && drive[19] > 20 && drive[19] < 30, `plays ${drive[15]}, at ${drive[19]}`);
 
   // Shut gates
-  await h.invoke('hide'); await sleep(900);
+  await h.invoke('hide'); await h.calm();
   const behind = await h.run(`const g=async(u)=>{try{const r=await fetch(u,{cache:'no-store'});return r.status}catch(e){return 'x'}}; return [await g('http://vault.localhost/file/${fid}'),await g('http://vault.localhost/media/cover/${one('Fox.png')[1]}.jpg')]`);
   check('shut gates show no file and no cover', behind.every((x) => x === 'x' || x >= 400), behind.join());
   check('and take no orders', /shut/.test(await refused('vault_status')) && /shut/.test(await refused('vault_export', { files: [id], to: saved })) && /shut/.test(await refused('vault_put_back', { root: 1 })));
   await h.close();
 
   // After closing: what a nosy person with the disk sees
-  await sleep(1500);
+  await h.calm();
   const seen = readable(work, (f) => exe(f) || f.startsWith(lib) || /\.png$/.test(f) && !f.includes('data') || note(f));
   check('closed, nothing can be read', !seen.length, seen.slice(0, 8).join(' | '));
   const trace = readable(data, (f) => !web(f)).filter((t) => !/SQLite format 3$/.test(t)); // its own databases, without our names in them
@@ -176,7 +177,7 @@ try {
   const victim = walk(vault).filter((f) => f.endsWith('.hzv')).sort((a, b) => statSync(b).size - statSync(a).size)[0], bytes = readFileSync(victim);
   bytes[Math.floor(bytes.length / 2)] ^= 0xff; writeFileSync(victim, bytes);
   await page('settings');
-  await h.invoke('vault_check'); await idle(); await sleep(400); const said = await toast(); console.log('     ' + said);
+  await h.invoke('vault_check'); await idle(); const said = (await soon(async () => { const t = await toast(); return /came back/.test(t) && t; }, 5000)) || await toast(); console.log('     ' + said);
   check('a damaged file is found and mended', /came back from your backup/.test(said));
   await shot('11-safe');
 
@@ -185,7 +186,7 @@ try {
   check('saved copies are the real thing', hash(join(saved, 'Fox.png')) === originals.get('Sketchbook\\Fox.png') && hash(join(saved, 'Waves.mp4')) === originals.get('Clips\\Waves.mp4'), readdirSync(saved).join());
   await h.invoke('delete_files', { files: [one('Moth.jpg')[0]] }); s = await status();
   check('a deleted one waits in the vault\'s bin', s.deleted === 1 && (await rows()).length === media.length, `${s.deleted} ${(await rows()).length}`);
-  await h.invoke('vault_deleted', { back: true }); await sleep(300);
+  await h.invoke('vault_deleted', { back: true }); await h.calm();
   now = await rows(); const older = now.filter((r) => / \(2\)\.\w+$/.test(r[5]));
   check('and comes back, with the older version of another beside it', now.filter((r) => r[23] === 2).length === media.length + 1 && older.length === 1 && (await status()).deleted === 0, now.map((r) => `${r[5]} ${r[23]}`).join());
   await h.invoke('delete_files', { files: [older[0][0]] });
@@ -199,7 +200,7 @@ try {
   }
 
   // The program dies while it's putting things back
-  h.invoke('vault_put_back', { root: (await status()).roots[0].id }).catch(() => {}); await sleep(120); await h.close(); await sleep(800);
+  h.invoke('vault_put_back', { root: (await status()).roots[0].id }).catch(() => {}); await sleep(120); await h.close();
   h = await launch(data); await enter(); await inside(); await h.invoke('scan'); await idle();
   now = (await rows()).filter((r) => r[0] !== older[0][0]); check('cut off while putting back: nothing is lost', now.length === media.length && now.every((r) => !r[11]), `${now.length}, ${now.map((r) => r[23]).join('')}`);
   await h.invoke('vault_put_back', { root: (await status()).roots[0].id }); await idle();
@@ -209,10 +210,10 @@ try {
 
   // Turning it off
   check('turning it off needs the password', !!(await refused('vault_off', { password: 'wrong password' })));
-  await h.invoke('vault_off', { password: PASSWORD }); await idle(); await sleep(300);
-  check('not while a deleted file waits in the bin', /empty the deleted files/.test(await toast()) && existsSync(join(data, 'library.vdb')), await toast());
+  await h.invoke('vault_off', { password: PASSWORD }); await idle(); await h.calm();
+  check('not while a deleted file waits in the bin', await soon(async () => /empty the deleted files/.test(await toast()), 5000) && existsSync(join(data, 'library.vdb')), await toast());
   await h.invoke('vault_deleted', { back: false });
-  await h.invoke('vault_off', { password: PASSWORD }); await sleep(2500); await inside(); await idle().catch(() => {});
+  await h.run('window.before = true'); await h.invoke('vault_off', { password: PASSWORD }); await h.until('!window.before', 60000); await inside(); await idle();
   check('the vault folder is gone too', !walk(vault).length, walk(vault).join());
   check('the library is ordinary again', existsSync(join(data, 'library.db')) && !existsSync(join(data, 'library.vdb')) && !(await h.run(`return (await window.__TAURI_INTERNALS__.invoke('library')).sealed`)));
   await page('images'); p = await pictures(); check('with its pictures', p.all > 5 && !p.broken.length && !p.from.join().includes('vault'), JSON.stringify(p).slice(0, 300));

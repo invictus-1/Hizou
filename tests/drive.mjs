@@ -1,12 +1,44 @@
 // Starts Hizou on a test library and drives it through WebView2's DevTools port.
 // Used by the scripts beside it; never touches the real library.
+// Nothing here waits a fixed time for something to happen: a slow PC gets the time it needs, and a quick one goes on at once.
 import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
+import { connect, createServer } from 'node:net';
 import { resolve } from 'node:path';
+
+/**
+ * A video or a picture that can be read in this file, by what always stands around its marks. Four letters alone come
+ * up by chance in what's encrypted: about once in fifty runs with 80 MB of it (seen 2026-12-17).
+ */
+export const readable = (b) => ['ftypisom', 'ftypiso5', 'ftypiso6', 'ftypmp42', 'WEBVTT', '\x00\x10JFIF\x00'].some((x) => b.includes(x, 0, 'latin1')) || [['moof', 'mfhd', 8], ['Lavc', '.', 6]].some(([x, next, at]) => { for (let i = b.indexOf(x, 0, 'latin1'); i >= 0; i = b.indexOf(x, i + 1, 'latin1')) if (b.toString('latin1', i + at, i + at + next.length) === next) return true; return false; });
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function launch(data, { exe = 'src-tauri/target/release/hizou.exe', port = 9333, args = [], env = {} } = {}) {
+/** A port of this script's own, so several can run beside each other. Every start in one script has the same. */
+export const PORT = await new Promise((ok) => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
+
+/** Asks again until it's so, and returns what came last. For what has to become true, never for what must stay as it is. */
+export async function soon(ask, ms = 20000) {
+  for (const t = Date.now(); ; await sleep(50)) {
+    const v = await Promise.resolve().then(ask).catch((e) => { if (Date.now() - t >= ms) throw e; });
+    if (v || Date.now() - t >= ms) return v;
+  }
+}
+
+/** The page rests: nothing in it has changed for a moment, and nothing is moving. */
+const RESTS = `return new Promise((ok) => {
+  let last = performance.now(); const end = last + 1500, o = new MutationObserver(() => (last = performance.now()));
+  o.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  const t = setInterval(() => {
+    const now = performance.now(), moving = document.getAnimations().some((a) => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime));
+    const quiet = now - last > 120 && !moving;
+    if (quiet || now > end) { clearInterval(t); o.disconnect(); ok(quiet); }
+  }, 30);
+})`;
+/** Work that goes on for long behind the page. */
+const LONG = /\/(scan|make_media|plugin%3Aevent)/;
+
+export async function launch(data, { exe = 'src-tauri/target/release/hizou.exe', port = PORT, args = [], env = {} } = {}) {
   const started = performance.now();
   const app = spawn(resolve(exe), args, { env: { ...process.env, ...env, HIZOU_DATA: resolve(data), HIZOU_E2E_PORT: String(port) }, stdio: 'ignore' });
   let page;
@@ -18,26 +50,69 @@ export async function launch(data, { exe = 'src-tauri/target/release/hizou.exe',
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((r) => (ws.onopen = r));
   let id = 0;
-  const waiting = new Map(), errors = [];
+  const waiting = new Map(), errors = [], asked = new Map();
   ws.onmessage = (m) => {
     const v = JSON.parse(m.data);
     if (v.id) { waiting.get(v.id)?.(v); waiting.delete(v.id); }
+    if (v.method === 'Inspector.targetCrashed') { errors.push('The page crashed'); over('The page crashed'); }
     if (v.method === 'Runtime.exceptionThrown') errors.push(v.params.exceptionDetails.exception?.description ?? v.params.exceptionDetails.text);
+    if (v.method === 'Network.requestWillBeSent' && v.params.request.url.startsWith('http://ipc.localhost/') && !LONG.test(v.params.request.url)) asked.set(v.params.requestId, Date.now());
+    if (v.method === 'Network.loadingFinished' || v.method === 'Network.loadingFailed') asked.delete(v.params.requestId);
     if (v.method === 'Log.entryAdded' && v.params.entry.level === 'error') errors.push(v.params.entry.text + ' ' + (v.params.entry.url ?? ''));
   };
-  const send = (method, params = {}) => new Promise((r) => { waiting.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
-  await send('Runtime.enable'); await send('Log.enable');
+  /** Nobody will answer any more. */
+  const over = (why) => { for (const r of waiting.values()) r({ result: { exceptionDetails: { text: why, exception: { value: why } } } }); waiting.clear(); };
+  ws.onclose = () => over('Hizou is closed');
+  const send = (method, params = {}) => new Promise((r, no) => { if (ws.readyState > 1) return no(new Error('Hizou is closed')); waiting.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+  await send('Inspector.enable'); await send('Runtime.enable'); await send('Log.enable'); await send('Network.enable');
   const run = async (code) => {
-    const r = (await send('Runtime.evaluate', { expression: `(async()=>{${code}})()`, awaitPromise: true, returnByValue: true })).result;
+    let late;
+    const r = (await Promise.race([send('Runtime.evaluate', { expression: `(async()=>{${code}})()`, awaitPromise: true, returnByValue: true }),
+      new Promise((ok) => { late = setTimeout(ok, 150000, { result: { exceptionDetails: { exception: { value: 'The page gave no answer for 150 s to: ' + code.slice(0, 120) } } } }); })])).result;
+    clearTimeout(late);
+    if (!r) throw new Error('The page went away meanwhile');
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? String(r.exceptionDetails.exception?.value));
     return r.result.value;
   };
+  /** Until the page rests and has every answer it asked Hizou for. At most `ms`. */
+  const calm = async (ms = 4000) => { for (const t = Date.now(); Date.now() - t < ms && ws.readyState === 1; await sleep(30)) if (!asked.size && (await run(RESTS).catch(() => false)) && !asked.size) return; };
+  /** The page goes away after `code`, and the new one is there. */
+  const anew = async (code) => {
+    await run(`window.before = true; ${code}`);
+    await soon(() => run(`return !window.before && document.readyState === 'complete' && !!window.__TAURI_INTERNALS__ && !!document.querySelector('#root > *')`).catch(() => false), 30000);
+    asked.clear(); await calm();
+  };
+  /** The player's own way in (player.rs): asks mpv something, or presses its keys. (Windows says a posted mouse isn't over the window.) */
+  let line, rest = '';
+  const replies = new Map();
+  const mpv = async (...command) => {
+    line ??= await soon(() => new Promise((ok, no) => { const c = connect(`\\\\.\\pipe\\hizou-test-${port}`, () => ok(c)).on('error', no).on('data', (d) => {
+      const all = (rest + d).split('\n'); rest = all.pop();
+      for (const x of all) { const v = JSON.parse(x); if (v.request_id) { replies.get(v.request_id)?.(v); replies.delete(v.request_id); } }
+    }); }));
+    const request_id = ++id;
+    return new Promise((ok) => { replies.set(request_id, (v) => ok(v.error === 'success' ? v.data ?? null : null)); line.write(JSON.stringify({ command, request_id }) + '\n'); });
+  };
+  /** Until this video is on and has begun: before that, its keys do nothing. Returns where it is, in seconds. */
+  const plays = (name) => soon(async () => (String(await mpv('get_property', 'path')).includes(name) && (await mpv('get_property', 'time-pos'))) || 0, 30000);
   return {
-    app, send, run, errors, started,
-    invoke: (cmd, args = {}) => run(`return await window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)})`),
-    until: async (code, ms = 20000) => { for (const t = Date.now(); Date.now() - t < ms; await sleep(50)) if (await run(`return !!(${code})`).catch(() => false)) return; throw new Error('Timed out waiting for: ' + code); },
+    app, send, run, errors, started, port, calm, mpv, plays,
+    /** Asks Hizou. While it's busy with something else, it's asked again, as a person would. */
+    invoke: async (cmd, args = {}) => {
+      for (const t = Date.now(); ; await sleep(150)) try { return await run(`return await window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)})`); } catch (e) { if (!/still busy/.test(e.message) || Date.now() - t > 90000) throw e; }
+    },
+    /** Loads the page again, with `code` before that. */
+    reload: (code = '') => anew(`${code}; setTimeout(() => location.reload(), 0)`),
+    /** Loads it again so new library folders show. */
+    remap: (code = '') => anew(`${code}; setTimeout(() => window.__TAURI_INTERNALS__.invoke('remap'), 0)`),
+    until: async (code, ms = 30000) => { for (const t = Date.now(); Date.now() - t < ms; await sleep(50)) if (await run(`return !!(${code})`).catch(() => false)) return; throw new Error('Timed out waiting for: ' + code); },
     shot: async (file) => writeFileSync(file, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64')),
     key: async (key, code = key, vk = 0, modifiers = 0) => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, modifiers }); },
-    close: async () => { app.kill(); await sleep(300); },
+    /** Ends it, and waits until its browser part is gone too: that holds its files for a moment. */
+    close: async () => {
+      const gone = app.exitCode !== null || app.signalCode !== null ? null : new Promise((r) => app.once('exit', r));
+      app.kill(); await gone; ws.close(); line?.destroy();
+      await soon(() => fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(500) }).then(() => false, (e) => e.name !== 'TimeoutError'), 10000);
+    },
   };
 }
