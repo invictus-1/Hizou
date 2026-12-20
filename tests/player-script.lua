@@ -79,4 +79,5 @@ end, debug.traceback)
 mp = real
 if not ok then check('it ran to the end', false, why) end
 real.msg.info(fails == 0 and 'all good' or fails .. ' failed')
-real.commandv('quit', fails == 0 and 0 or 1)
+-- A moment later: closing at once can swallow the line before it.
+real.add_timeout(0.5, function() real.commandv('quit', fails == 0 and 0 or 1) end)
