@@ -154,8 +154,8 @@ try {
   check('and take no orders', /shut/.test(await refused('vault_status')) && /shut/.test(await refused('vault_export', { files: [id], to: saved })) && /shut/.test(await refused('vault_put_back', { root: 1 })));
   await h.close();
 
-  // After closing: what a nosy person with the disk sees
-  await h.calm();
+  // After closing: what a nosy person with the disk sees. The browser part stops answering before it lets go of its files.
+  await soon(() => walk(data).every((f) => { try { closeSync(openSync(f)); return true; } catch { return false; } }));
   const seen = readable(work, (f) => exe(f) || f.startsWith(lib) || /\.png$/.test(f) && !f.includes('data') || note(f));
   check('closed, nothing can be read', !seen.length, seen.slice(0, 8).join(' | '));
   const trace = readable(data, (f) => !web(f)).filter((t) => !/SQLite format 3$/.test(t)); // its own databases, without our names in them
