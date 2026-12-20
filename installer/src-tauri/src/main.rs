@@ -11,6 +11,7 @@
 //! `--silent` installs (or, with `--uninstall`, removes) without showing anything.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod alt;
 mod guard;
 mod webview2;
 
@@ -469,7 +470,7 @@ fn main() {
                 return Ok(());
             }
             let config = app.config().app.windows.first().cloned().expect("window config");
-            WebviewWindowBuilder::from_config(app.handle(), &config)?
+            let window = WebviewWindowBuilder::from_config(app.handle(), &config)?
                 .title(match mode {
                     Mode::Install => "Hizou Setup",
                     Mode::Update => "Updating Hizou",
@@ -478,6 +479,7 @@ fn main() {
                 // Keep the setup's WebView data out of the install folder.
                 .data_directory(std::env::temp_dir().join("hizou-setup-webview"))
                 .build()?;
+            alt::opens_no_menu(&window);
             // Safety net: show the window even if the page never asks to be shown.
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(1500));
