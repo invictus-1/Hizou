@@ -3,6 +3,7 @@ import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { plan, rowAt, type Mode } from '../layout';
 import { clock, coverUrl, date, label, many, quality, WORDS, type Entry, type Library, type Sort } from '../model';
 import { cx, Icon } from '../ui';
+import { Sheet, useSeen } from '../Wall';
 
 export type GridActs = { open: (i: number) => void; hold: (i: number) => void };
 
@@ -19,15 +20,19 @@ function useHold(acts: React.MutableRefObject<GridActs>, i: number) {
   };
 }
 
-const Cell = memo(function Cell({ lib, e, i, acts, style, pic, names, sort, mark }: { lib: Library; e: Entry; i: number; /** Selecting: whether this one is. */ mark: boolean | null; acts: React.MutableRefObject<GridActs>; style: React.CSSProperties; pic: number; names: boolean; sort: Sort['by'] }) {
+/** Sheets that move at once. Each is a picture of its own in memory. */
+const MOST = 30;
+
+const Cell = memo(function Cell({ lib, e, i, acts, x: left, y, w, pic, names, sort, mark, live, go }: { lib: Library; e: Entry; i: number; /** Selecting: whether this one is. */ mark: boolean | null; acts: React.MutableRefObject<GridActs>; x: number; y: number; w: number; pic: number; /** On the wall, and whether it moves. */ live: boolean; go: boolean; names: boolean; sort: Sort['by'] }) {
   const r = e.row ?? e.folder.cover, src = r && coverUrl(lib, r), x = e.row ?? e.folder;
   const when = sort === 'created' ? x.created : sort === 'added' ? x.added : sort === 'played' ? x.played : x.modified;
   const sub = e.folder ? [e.folder.videos && many(e.folder.videos, 'video'), e.folder.images && many(e.folder.images, 'image')].filter(Boolean).join(', ') || 'Empty'
     : [date(when), e.row.o > 0 && `O ${e.row.o}`].filter(Boolean).join(' · ');
   return (
-    <div className={cx('hz-card ph-cell', e.folder && 'hz-card-folder', mark != null && 'picking', mark && 'picked')} style={style} data-file={e.row?.id} role={mark != null && e.row ? 'checkbox' : 'button'} aria-checked={mark != null && e.row ? mark : undefined} aria-label={e.folder ? e.folder.name : label(e.row)} {...useHold(acts, i)}>
+    <div className={cx('hz-card ph-cell', e.folder && 'hz-card-folder', mark != null && 'picking', mark && 'picked')} style={{ transform: `translate(${left}px,${y}px)`, width: w }} data-file={e.row?.id} role={mark != null && e.row ? 'checkbox' : 'button'} aria-checked={mark != null && e.row ? mark : undefined} aria-label={e.folder ? e.folder.name : label(e.row)} {...useHold(acts, i)}>
       <div className="hz-pic" style={{ height: pic }}>
         {src ? <img src={src} alt="" decoding="async" draggable={false} /> : <Icon name={e.folder ? 'folder' : e.row.video ? 'film' : 'image'} size={28} />}
+        {live && e.row && <Sheet item={e.row.item} at={e.row.modified} go={go} w={w} h={pic} />}
         {mark != null && e.row && <span className="ph-pick">{mark && <Icon name="check" size={16} />}</span>}
         {e.folder && <span className="hz-badge hz-badge-folder"><Icon name={e.folder.hidden === 1 || (e.folder.safe > 0 && e.folder.parent == null) ? 'lock' : 'folder'} size={14} /></span>}
         {e.row?.video && <span className="hz-badge">{[quality(e.row), e.row.dur > 0 && clock(e.row.dur)].filter(Boolean).join('  ')}</span>}
@@ -43,7 +48,7 @@ const scrolls = new Map<string, number>();
 export const forgetScrolls = () => scrolls.clear();
 const month = new Intl.DateTimeFormat(WORDS, { year: 'numeric', month: 'short' });
 
-export function Grid({ lib, list, place, size, mode, sort, acts, head, seen, picked }: { lib: Library; list: Entry[]; /** Empty while nothing is being selected. */ picked: ReadonlySet<number>; place: string; size: number; mode: Mode; sort: Sort; acts: GridActs; /** Scrolls along above it. */ head?: React.ReactNode; /** The picture you were on when you closed it. */ seen: number }) {
+export function Grid({ lib, list, place, size, mode, sort, acts, head, seen, picked, wall, calm }: { lib: Library; list: Entry[]; /** Empty while nothing is being selected. */ picked: ReadonlySet<number>; place: string; size: number; mode: Mode; sort: Sort; acts: GridActs; /** Scrolls along above it. */ head?: React.ReactNode; /** The picture you were on when you closed it. */ seen: number; /** Every video in sight moves. */ wall: boolean; calm: boolean }) {
   const ref = useRef<HTMLDivElement>(null), top = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0, head: 0 });
   const [[from, to], setRange] = useState([0, 0]);
@@ -54,12 +59,17 @@ export function Grid({ lib, list, place, size, mode, sort, acts, head, seen, pic
   const names = !upright || list.some((e) => e.folder);
   const wide = upright ? size : size * 1.45;
   const p = useMemo(() => plan(list, mode, box.w, wide, upright, { gap: names ? 12 : 6, near: names ? 10 : 6, caption: names ? 42 : 0 }), [list, mode, box.w, wide, upright, names]);
+  const settle = useRef(0), [span, setSpan] = useState([0, -1]), go = useSeen() && calm;
   const look = () => {
     const el = ref.current;
     if (!el || !box.w) return;
     const y = el.scrollTop - box.head, a = Math.max(0, rowAt(p, y - box.h * 0.6)), b = Math.min(p.rows - 1, rowAt(p, y + box.h * 1.6));
     setRange((was) => (was[0] === a && was[1] === b ? was : [a, b]));
+    // What moves follows once the scrolling slows down: what only rushes past never starts.
+    clearTimeout(settle.current);
+    if (wall) settle.current = window.setTimeout(() => setSpan([p.first(rowAt(p, y)), p.first(Math.min(p.rows - 1, rowAt(p, y + box.h)) + 1) - 1]), 120);
   };
+  useEffect(() => { look(); return () => clearTimeout(settle.current); }, [wall]);
 
   useLayoutEffect(() => {
     const el = ref.current!, see = new ResizeObserver(() => setBox({ w: el.clientWidth, h: el.clientHeight, head: top.current!.offsetHeight }));
@@ -108,10 +118,12 @@ export function Grid({ lib, list, place, size, mode, sort, acts, head, seen, pic
   };
   const letGo = () => { grabbed.current = false; setHint(null); rest.current = window.setTimeout(() => setBusy(false), 1400); };
 
+  let moving = 0;
   const shown: React.ReactNode[] = [];
   if (box.w && list.length) for (let r = from; r <= Math.min(to, p.rows - 1); r++) p.cells(r).forEach(([x, w], c) => {
     const i = p.first(r) + c, e = list[i];
-    if (e) shown.push(<Cell key={e.row ? 'f' + e.row.id : 'd' + e.folder.id} {...{ lib, e, i, names }} mark={picked.size ? !!e.row && picked.has(e.row.id) : null} sort={sort.by} pic={p.pic(r)} acts={live} style={{ transform: `translate(${x}px,${p.top(r)}px)`, width: w }} />);
+    const on = wall && i >= span[0] && i <= span[1] && !!e?.row?.video && !e.row.missing && (e.row.media & 4) > 0 && moving++ < MOST;
+    if (e) shown.push(<Cell key={e.row ? 'f' + e.row.id : 'd' + e.folder.id} {...{ lib, e, i, names, x, w, go }} y={p.top(r)} live={on} mark={picked.size ? !!e.row && picked.has(e.row.id) : null} sort={sort.by} pic={p.pic(r)} acts={live} />);
   });
   return (
     <div className="ph-wall">

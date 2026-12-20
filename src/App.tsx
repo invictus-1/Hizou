@@ -4,7 +4,7 @@ import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { Browse, type Acts } from './Browse';
-import { coverUrl, entries, inPageOrder, same, type Entry, loadLibrary, newCovers, loadTags, label, many, NO_FILTER, patch, retag, tagsOf, SORTS, viewKey, type Filter, type Folder, type Library, type Row, type Sort, type Rule, type Smart, type SortKey, type View } from './model';
+import { entries, inPageOrder, same, type Entry, loadLibrary, newCovers, loadTags, label, many, NO_FILTER, patch, retag, tagsOf, SORTS, viewKey, type Filter, type Folder, type Library, type Row, type Sort, type Rule, type Smart, type SortKey, type View } from './model';
 import { Compare, Delete, MoveTo } from './Files';
 import { AskFolder, folderActs, Into, Out, stored, type Asked } from './Store';
 import { Duplicates } from './Duplicates';
@@ -20,9 +20,9 @@ import { Join } from './cut/Join';
 import { saveCopies, VaultTrouble } from './Vault';
 import { vaultNews, vaultPart, vaultText, type VaultDone, type VaultJob } from './vaultText';
 import { Search, TagBox, TagsPage, taggerText, type TaggerNow } from './Tags';
+import { moved, playerKey, reopen, TabStrip, type Tab } from './Tabs';
 import { Button, cx, Dialog, Icon, IconButton, Menu, Pick, useSaved, type IconName, type MenuItem } from './ui';
 
-type Tab = { id: number; file: number; on: boolean };
 /** As many as the player takes (player.rs). */
 const MOST_TABS = 30;
 type Job = { what: string; done: number; total: number } | null;
@@ -106,6 +106,9 @@ export default function App() {
   const [sort, setSort] = useSaved<Sort>('sort', { by: 'added', desc: true, seed: 1 });
   const [size, setSize] = useSaved('size', 260);
   const [mode, setMode] = useSaved<Mode>('mode', 'grid');
+  /** Everything in sight plays its preview (Wall.tsx). */
+  const [wall, setWall] = useSaved('wall', false);
+  const [playing, setPlaying] = useState(false);
   const [deep, setDeep] = useSaved('deep', false);
   const [theme, saveTheme] = useSaved('theme', 'dark');
   const [look, setLook] = useState(() => startLook(theme));
@@ -221,6 +224,7 @@ export default function App() {
       listen<TaggerNow>('tagger', (e) => { setTagger(e.payload); if (e.payload.phase === 'tagging' && e.payload.done && Date.now() - tagged.current > 60000) freshTags(); }),
       listen('tags', reload),
       listen<Tab[]>('player-tabs', (e) => setTabs(e.payload)),
+      listen<boolean>('player-open', (e) => setPlaying(e.payload)),
       // Closing: the gate falls shut first, unless there's nobody to see it. Hizou closes by itself if this hangs.
       listen('closing', async () => { if (!still() && localStorage.getItem('hizou.home') !== 'false' && !document.hidden && !document.querySelector('.wg')) await shutGate(); invoke('close_now'); }),
       listen<string>('notice', (e) => say(e.payload)),
@@ -474,21 +478,35 @@ export default function App() {
 
   /** A tab whose file is gone or hidden isn't shown. */
   const here = tabs.flatMap((t) => { const row = byId.get(t.file); return row && !row.missing ? [{ ...t, row }] : []; });
+  /** It's there at once, and the player hears of it. Tabs that aren't shown keep their places too. */
+  const moveTab = (id: number, to: number) => { const from = tabs.findIndex((t) => t.id === id), at = tabs.findIndex((t) => t.id === here[to]?.id); if (from < 0 || at < 0) return; setTabs(moved(tabs, from, at)); invoke('tab_move', { id, to: at }).catch(say); };
   const showTab = (t: Tab) => invoke('tab_show', { id: t.id }).then(() => setHome(false), say);
+
+  // A video is open, and the keyboard came to the page under it: it goes back to the player at once.
+  useEffect(() => {
+    if (!playing || cutting) return;
+    const give = () => { invoke('player_keys', { key: null }).catch(() => {}); };
+    addEventListener('focus', give);
+    return () => removeEventListener('focus', give);
+  }, [playing, !!cutting]);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'F9') { e.preventDefault(); invoke('hide'); }
+      else if (playing && !cutting) { e.preventDefault(); const k = playerKey(e); if (k) invoke('player_keys', { key: k }).catch(say); }
       else if (shut) { if (e.ctrlKey && !['a', 'v', 'x', 'z'].includes(e.key)) e.preventDefault(); }
       else if (e.ctrlKey && e.key === 'f') { e.preventDefault(); find.current?.select(); }
       else if (e.ctrlKey && e.key === 'a' && list.length && !(e.target as HTMLElement).closest('input,textarea,.hz-cover') && !viewer && compared.length < 2) { e.preventDefault(); setPicked(new Set(list.flatMap((x) => x.row?.id ?? []))); }
       else if (e.ctrlKey && e.key === 'c' && browsing && !viewer && compared.length < 2 && !(e.target as HTMLElement).closest('input,textarea,.hz-cover') && !String(getSelection())) { e.preventDefault(); copy(chosen()); }
       else if (e.ctrlKey && e.key === 'Tab') { e.preventDefault(); if (here.length && !e.repeat && !viewer && !document.querySelector('.hz-cover')) showTab(here.find((t) => t.on) ?? here[0]); }
+      else if (e.ctrlKey && e.shiftKey && (e.key === 'T' || e.key === 't')) { e.preventDefault(); if (!e.repeat && !document.querySelector('.hz-cover')) reopen(say); }
+      else if (e.ctrlKey && !e.altKey && /^[1-9]$/.test(e.key)) { e.preventDefault(); const t = e.key === '9' ? here[here.length - 1] : here[+e.key - 1]; if (t && !e.repeat && !viewer && !document.querySelector('.hz-cover')) showTab(t); }
       else if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); back(); }
       else if (['F5', 'F3', 'F7'].includes(e.key) || (e.ctrlKey && ['r', 'p', 'g', 'j', 'u'].includes(e.key))) e.preventDefault(); // browser keys
       else if (!(e.target as HTMLElement).closest('input,select,textarea,.hz-cover') && !viewer && !menu && compared.length < 2 && !document.querySelector('.hz-cover')) {
         if (e.key === 'Delete' && browsing) { const rows = chosen(); if (rows.length) setDeleting(rows); }
         if ((e.key === 'r' || e.key === 'R') && browsing && !e.ctrlKey && !e.altKey) surprise();
+        if ((e.key === 'w' || e.key === 'W') && browsing && mode !== 'list' && !e.ctrlKey && !e.altKey) setWall(!wall);
         if (e.key === 'Backspace') back();
         if (e.key === 'Escape') { if (picked.size) setPicked(new Set()); else setDetail(null); }
       }
@@ -546,12 +564,7 @@ export default function App() {
         </div>
       </nav>
       <main className="hz-main">
-        {here.length > 0 && <div className="hz-tabs" role="toolbar" aria-label="Videos open in tabs">
-          <div className="hz-tabs-row">{here.map((t) => { const src = coverUrl(lib, t.row); return <div key={t.id} className={cx('hz-tab', t.on && 'on')} onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} onAuxClick={(e) => { if (e.button === 1) invoke('tab_close', { id: t.id }); }}>
-            <button type="button" className="hz-tab-main" title={`Play ${label(t.row)}`} onClick={() => showTab(t)}>{src ? <img src={src} alt="" draggable={false} /> : <Icon name="film" size={14} />}<span>{label(t.row)}</span></button>
-            <IconButton icon="close" label={`Close ${label(t.row)}`} onClick={() => invoke('tab_close', { id: t.id })} /></div>; })}</div>
-          {here.length > 1 && <Button variant="ghost" onClick={() => invoke('tab_close', { id: null })}>Close all</Button>}
-        </div>}
+        {here.length > 0 && <TabStrip lib={lib} tabs={here} show={showTab} move={moveTab} say={say} />}
         <header className="hz-bar">
           <IconButton icon="back" label="Back" disabled={!past.length} onClick={back} />
           <div className="hz-trail">{inFolders ? <Trail trail={trail} go={go} /> : <b>{title}</b>}
@@ -572,6 +585,7 @@ export default function App() {
           <div className="hz-layout">
             {mode !== 'list' && <input type="range" className="hz-size" min={140} max={460} step={10} value={size} aria-label="Thumbnail size" title="Thumbnail size" onChange={(e) => setSize(+e.target.value)} />}
             <IconButton icon="grid" label="Grid: all the same size" active={mode === 'grid'} onClick={() => setMode('grid')} /><IconButton icon="flow" label="Flow: everything keeps its own shape" active={mode === 'flow'} onClick={() => setMode('flow')} /><IconButton icon="list" label="List" active={mode === 'list'} onClick={() => setMode('list')} />
+            {mode !== 'list' && <IconButton icon="wall" label={wall ? 'Stop the wall (W)' : 'Wall: every video in sight plays its preview (W)'} active={wall} onClick={() => setWall(!wall)} />}
           </div>
         </div>}
         {browsing && filters && <div className="hz-tools hz-filters">
@@ -586,7 +600,7 @@ export default function App() {
         <div className="hz-body" ref={body}>
           {view.t === 'duplicates' ? <Duplicates {...{ lib, say }} busy={!!job} after={reload} compare={(r) => setCompare(r.map((x) => x.id))} open={openRow} /> : view.t === 'tags' ? <TagsPage {...{ lib, say }} now={tagger} refresh={freshTags} go={(id) => go({ t: 'tag', id })} /> : view.t === 'stats' ? <Stats lib={lib} say={say} open={(r) => setDetail(r.id)} />
             : view.t === 'bin' ? <div className="hz-binpage"><Bin Frame={InDialog} say={say} locked={lib.locked} changed={() => { reload(); scan(false); }} title={() => null} /></div> : view.t === 'settings' ? <Settings openBin={() => go({ t: 'bin' })} {...{ lib, theme, setTheme, addFolder, reload, say, update, setUpdate, atHome, setAtHome, taps, setTaps, vault }} busy={!!job} scan={() => scan(true)} after={afterImport} />
-              : list.length ? <Browse {...{ lib, list, size, shapes, mode, sort, acts, focus, picked }} setFocus={(i) => { setFocus(i); const r = list[i]?.row; if (detail != null && r) setDetail(r.id); }} place={viewKey(view)} onSort={pickSort} />
+              : list.length ? <Browse {...{ lib, list, size, shapes, mode, sort, acts, focus, picked, wall }} calm={!playing && !home && !viewer && !cutting && !editing && compared.length < 2} setFocus={(i) => { setFocus(i); const r = list[i]?.row; if (detail != null && r) setDetail(r.id); }} place={viewKey(view)} onSort={pickSort} />
                 : <div className="hz-none"><p>{typed || filtering ? 'Nothing matches.' : view.t === 'favorites' ? 'Nothing here yet. Right-click a video or image to add it.' : 'Nothing here yet.'}</p></div>}
           {shown && <Details lib={lib} row={shown} tagItems={tagItems} favorite={favorite} like={moreLike} go={(id) => go({ t: 'tag', id })} say={say} onClose={() => setDetail(null)} play={(from) => openRow(shown, from)} edit={setEditing} cut={setCutting} edited={edited} rename={(r) => setAsked({ what: 'file', row: r })} />}
         </div>

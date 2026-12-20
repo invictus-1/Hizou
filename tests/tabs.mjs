@@ -38,7 +38,7 @@ try {
   const on = async (name) => (await tabs()).on === name, goes = (name, ms = 20000) => soon(() => on(name), ms);
   const [w, ht] = input('size')[0].split(' ').map(Number);
   const dpi = await h.run('return devicePixelRatio');
-  const tabX = (i) => Math.round((8 + 230 * i + 60) * dpi), tabY = Math.round(18 * dpi);
+  const tabX = (i) => Math.round((120 + 230 * i + 60) * dpi), tabY = Math.round(18 * dpi);
   await move(w >> 1, 200); await move(tabX(1), tabY); await sleep(300); shot('t2-player');
   await key('5'); await soon(async () => (await where()) > 17, 5000); await sleep(1500); const put = await where(); // (Hizou notes the place a few times a second)
   await move(tabX(1), tabY + 2); await move(tabX(1), tabY); await sleep(80); await mpv('keydown', 'MBTN_LEFT'); await mpv('keyup', 'MBTN_LEFT');

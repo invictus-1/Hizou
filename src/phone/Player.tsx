@@ -9,6 +9,7 @@ import { hearts, still } from '../motion';
 import { sheetOf, shotsOf, type Shot } from '../Panels';
 import { cx, Icon, IconButton, Ticker } from '../ui';
 import { useBack } from './back';
+import { Scenes } from './Scenes';
 import { Choice, Sheet } from './Sheet';
 import { Still } from './Still';
 
@@ -29,8 +30,8 @@ function Peek({ shots, item, at, t }: { shots: Shot[]; item: number; at: number;
   return <span className="ph-peek" style={{ width: s.w * k, height: s.h * k }}><i style={{ width: s.w, height: s.h, transform: `scale(${k})`, backgroundImage: `url(${sheetOf(item, at)})`, backgroundPosition: `-${s.x}px -${s.y}px` }} /></span>;
 }
 
-export function Player({ lib, info, row, rows, i, go, film, favorite, details, del, turns, hush }: {
-  lib: Library; info: Playing; row: Row | undefined; /** Everything you can swipe to from here, pictures too. */ rows: Row[]; i: number; go: (i: number) => void; /** The strip of small pictures. */ film: boolean;
+export function Player({ lib, info, row, rows, i, go, film, scenes, setScenes, favorite, details, del, turns, hush }: {
+  lib: Library; info: Playing; row: Row | undefined; /** Everything you can swipe to from here, pictures too. */ rows: Row[]; i: number; go: (i: number) => void; /** The strip of small pictures. */ film: boolean; /** The one with moments of this video. */ scenes: boolean; setScenes: (on: boolean) => void;
   favorite: (r: Row) => void; details: (r: Row) => void; del: ((r: Row) => void) | null; /** Turns the screen the way a video fits. */ turns: boolean; /** Something is open on top, which the back button closes. */ hush: boolean;
 }) {
   const [autoTurn] = useState(turns);
@@ -169,12 +170,14 @@ export function Player({ lib, info, row, rows, i, go, film, favorite, details, d
             <i style={{ width: `${part}%` }} />{info.marks.map((m) => time.dur > 0 && <u key={m.t} style={{ left: `${(m.t / time.dur) * 100}%` }} />)}<b style={{ left: `${part}%` }} />
             {drag != null && <span className="ph-at" style={{ left: `clamp(75px, ${part}%, calc(100% - 75px))` }}>{shots.length > 0 && row && <Peek {...{ shots }} item={row.item} at={row.modified} t={drag} />}{clock(drag)}</span>}</div>
           <span>{clock(time.dur)}</span></div>
+        {scenes && shots.length > 1 && row && <Scenes {...{ shots, pos }} item={row.item} at={row.modified} dur={time.dur} go={(to) => seek(to)} touched={wake} />}
         {film && rows.length > 1 && <Filmstrip {...{ lib, rows }} at={i} go={(to) => next.current(to)} touched={wake} />}</div>
       {more && <Sheet title="This video" onClose={() => setMore(false)}>
         <Choice label="Speed" value={speed} options={SPEEDS} onChange={(v) => { setSpeed(v); tell('speed', v); }} />
         {sound.length > 1 && <Choice label="Sound" value={sound.find((x) => x.selected)?.id ?? 0} options={sound.map((x, n) => [x.id, trackName(x, n)])} onChange={(v) => choose('aid', v)} />}
         {subs.length > 0 && <Choice label="Subtitles" value={subs.find((x) => x.selected)?.id ?? 0} options={[[0, 'Off'], ...subs.map((x, n): [number, string] => [x.id, trackName(x, n)])]} onChange={(v) => choose('sid', v)} />}
         {info.marks.length > 0 && <div className="ph-choice"><span>Markers</span><div>{info.marks.map((m) => <button key={m.t} type="button" onClick={() => { seek(m.t); setMore(false); }}>{clock(m.t)} {m.name}</button>)}</div></div>}
+        {shots.length > 1 && <Choice label="Moments of the video" value={scenes ? 1 : 0} options={[[1, 'Show them'], [0, 'Leave them out']]} onChange={(v) => setScenes(!!v)} />}
         <Choice label="When it ends" value={info.autoplay ? 1 : 0} options={[[0, 'Stop'], [1, 'Play the next one']]} onChange={(v) => { if (!!v !== info.autoplay) tell('autoplay'); }} />
       </Sheet>}
     </div>

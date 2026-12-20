@@ -175,7 +175,7 @@ pub fn take_waiting() {
 
 /// Whenever any Windows setting changes, Tauri makes the title bar as dark or light as Windows is, mostly
 /// without saying so. This puts it right again. Call on the main thread.
-/// Also notes when the window was asked to close.
+/// Also notes when the window was asked to close, and keeps Alt from opening the window's hidden menu.
 pub fn keep_title_bar(window: isize) {
     unsafe extern "system" fn after(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
         // Windows is signing out or shutting down, and ends Hizou without its usual way out.
@@ -184,6 +184,11 @@ pub fn keep_title_bar(window: isize) {
         }
         if msg == WM_CLOSE {
             ASKED_TO_CLOSE.store(asked_at(), Ordering::SeqCst);
+        }
+        // Alt or F10 alone would open a menu nobody sees: the page then waits for it, and the next key is lost.
+        // Alt+Space, which has the space with it, still opens the one to move the window with.
+        if msg == WM_SYSCOMMAND && w & 0xFFF0 == SC_KEYMENU as usize && l == 0 {
+            return 0;
         }
         let done = DefSubclassProc(h, msg, w, l);
         if msg == WM_SETTINGCHANGE {

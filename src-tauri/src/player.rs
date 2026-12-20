@@ -30,6 +30,12 @@ struct Tab {
     left: Option<Left>,
 }
 
+/// A tab that was closed, and where it stood.
+struct Closed {
+    place: usize,
+    tab: Tab,
+}
+
 #[derive(Clone, Copy)]
 struct Left {
     pos: f64,
@@ -39,6 +45,8 @@ struct Left {
 
 /// More than this and the strip is no use any more.
 const MOST_TABS: usize = 30;
+/// So many closed ones can be opened again.
+const MOST_CLOSED: usize = 20;
 
 /// Where a video that's being opened goes.
 #[derive(Clone, Copy, PartialEq, serde::Deserialize)]
@@ -56,6 +64,7 @@ struct Now {
     /// The tab in front, or the one that was when the player closed.
     tab: usize,
     last_id: u64,
+    closed: Vec<Closed>,
     /// The file and item playing; 0 when the player is closed.
     file: i64,
     item: i64,
@@ -76,6 +85,47 @@ struct Now {
 }
 
 impl Now {
+    /// The tab goes away, and is kept for opening it again.
+    fn take_out(&mut self, id: u64) {
+        let ahead = self.tabs.get(self.tab).map(|t| t.id);
+        let Some(place) = self.tabs.iter().position(|t| t.id == id) else { return };
+        let tab = self.tabs.remove(place);
+        self.closed.push(Closed { place, tab });
+        if self.closed.len() > MOST_CLOSED {
+            self.closed.remove(0);
+        }
+        self.tab = self.tabs.iter().position(|t| Some(t.id) == ahead).unwrap_or(self.tab.min(self.tabs.len().saturating_sub(1)));
+    }
+
+    /// Puts a tab at another place in the strip. The one in front stays in front. False if nothing changes.
+    fn reorder(&mut self, id: u64, to: usize) -> bool {
+        let to = to.min(self.tabs.len().saturating_sub(1));
+        let Some(from) = self.tabs.iter().position(|t| t.id == id).filter(|from| *from != to) else { return false };
+        let ahead = self.tabs.get(self.tab).map(|t| t.id);
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.tab = self.tabs.iter().position(|t| Some(t.id) == ahead).unwrap_or(0);
+        true
+    }
+
+    /// The last one that was closed comes back where it was, unless its video is open by now. Its number, if there's one.
+    fn bring_back(&mut self) -> Option<u64> {
+        while self.tabs.len() < MOST_TABS {
+            let Closed { place, tab } = self.closed.pop()?;
+            let file = tab.queue.get(tab.at);
+            if self.tabs.iter().any(|t| t.queue.get(t.at) == file) {
+                continue;
+            }
+            let (id, place) = (tab.id, place.min(self.tabs.len()));
+            if place <= self.tab && !self.tabs.is_empty() {
+                self.tab += 1;
+            }
+            self.tabs.insert(place, tab);
+            return Some(id);
+        }
+        None
+    }
+
     /// The video that was playing is put down: its item, or 0 if there was none. Its tab remembers how far it
     /// got, but only if the tab still has this video. On the phone a new tab has taken its place by now, with
     /// the next video, which would otherwise begin where this one was left.
@@ -96,7 +146,7 @@ pub struct Player {
     mpv: Arc<Mpv>,
     stage: isize,
     parent: isize,
-    thumbs: Sender<thumbs::Req>,
+    thumbs: Sender<thumbs::Ask>,
     now: Mutex<Now>,
     /// Goes on to the next video when one ends.
     autoplay: AtomicBool,
@@ -324,6 +374,7 @@ impl Player {
         win::fit_stage(self.parent, self.stage, true);
         win::enable_interface(self.parent, self.stage, false);
         win::focus_stage(self.stage);
+        let _ = app.emit("player-open", true);
         Ok(())
     }
 
@@ -363,13 +414,68 @@ impl Player {
         if front && !shown {
             self.close(app);
         }
+        self.now().take_out(id);
+        self.tabs_changed(app);
+    }
+
+    /// Closes the tabs beside this one: all of them, or only those after it.
+    pub fn close_beside(self: &Arc<Self>, app: &AppHandle, id: u64, only_after: bool) {
+        let (gone, front_goes) = {
+            let n = self.now();
+            let Some(i) = n.tabs.iter().position(|t| t.id == id) else { return };
+            let goes = |x: usize| if only_after { x > i } else { x != i };
+            (n.tabs.iter().enumerate().filter(|(x, _)| goes(*x)).map(|(_, t)| t.id).collect::<Vec<_>>(), n.file != 0 && goes(n.tab))
+        };
+        if front_goes {
+            self.go(app, id);
+        }
         {
             let mut n = self.now();
-            let ahead = n.tabs.get(n.tab).map(|t| t.id);
-            n.tabs.retain(|t| t.id != id);
-            n.tab = n.tabs.iter().position(|t| Some(t.id) == ahead).unwrap_or(n.tab.min(n.tabs.len().saturating_sub(1)));
+            // From the end, so that opening them again puts each where it was.
+            for id in gone.iter().rev() {
+                n.take_out(*id);
+            }
         }
         self.tabs_changed(app);
+    }
+
+    /// Moves a tab to another place in the strip.
+    pub fn move_tab(&self, app: &AppHandle, id: u64, to: usize) {
+        if self.now().reorder(id, to) {
+            self.tabs_changed(app);
+        }
+    }
+
+    /// Opens the tab that was closed last again: in front if a video is open, and behind the library otherwise.
+    pub fn reopen(&self, app: &AppHandle) -> bool {
+        let Some(id) = self.now().bring_back() else { return false };
+        self.tabs_changed(app);
+        if self.playing() && self.cutting().is_none() {
+            self.go(app, id);
+        }
+        true
+    }
+
+    /// The tab in front moves by one place.
+    fn shift(&self, app: &AppHandle, by: isize) {
+        let (id, to) = {
+            let n = self.now();
+            let Some(t) = n.tabs.get(n.tab) else { return };
+            let Some(to) = n.tab.checked_add_signed(by) else { return };
+            (t.id, to)
+        };
+        self.move_tab(app, id, to);
+    }
+
+    /// The tab at this place, as on a browser's Ctrl+1 to Ctrl+8. Ctrl+9 is the last one.
+    fn nth(&self, app: &AppHandle, n: usize) {
+        let id = {
+            let now = self.now();
+            if n >= 9 { now.tabs.last() } else { now.tabs.get(n.wrapping_sub(1)) }.map(|t| t.id)
+        };
+        if let Some(id) = id {
+            self.go(app, id);
+        }
     }
 
     /// Closes every tab, and the player. What they were is forgotten first.
@@ -385,6 +491,7 @@ impl Player {
     pub fn forget(&self) -> bool {
         let mut n = self.now();
         n.tabs.clear();
+        n.closed.clear();
         n.tab = 0;
         n.file != 0
     }
@@ -462,7 +569,7 @@ impl Player {
         let start = from.unwrap_or(if resumed { resume } else { 0.0 });
         {
             let mut n = self.now();
-            *n = Now { tabs: std::mem::take(&mut n.tabs), tab: n.tab, last_id: n.last_id, made_fullscreen: n.made_fullscreen, file, item, pos: start, dur, ..Default::default() };
+            *n = Now { tabs: std::mem::take(&mut n.tabs), tab: n.tab, last_id: n.last_id, closed: std::mem::take(&mut n.closed), made_fullscreen: n.made_fullscreen, file, item, pos: start, dur, ..Default::default() };
         }
         self.mpv.set_prop("start", &if start > 0.0 { format!("{start:.3}") } else { "none".into() });
         self.mpv.set_prop("speed", "1");
@@ -481,7 +588,7 @@ impl Player {
         {
             let mut n = self.now();
             let muted = if n.cutting { n.muted } else { self.mpv.get_prop("mute").as_deref() == Some("yes") };
-            *n = Now { tabs: std::mem::take(&mut n.tabs), tab: n.tab, last_id: n.last_id, made_fullscreen: n.made_fullscreen, file, cutting: true, muted, ..Default::default() };
+            *n = Now { tabs: std::mem::take(&mut n.tabs), tab: n.tab, last_id: n.last_id, closed: std::mem::take(&mut n.closed), made_fullscreen: n.made_fullscreen, file, cutting: true, muted, ..Default::default() };
         }
         let _ = self.mpv.command(&["script-message-to", "player", "hz-cutting", "yes"]);
         for (k, v) in [("start", "none"), ("speed", "1"), ("pause", "yes"), ("video-rotate", "0"), ("panscan", "0"), ("video-crop", ""), ("volume-gain", "0")] {
@@ -564,12 +671,13 @@ impl Player {
     /// Sends the controls what they show about this video.
     fn tell(&self, app: &AppHandle, resumed: bool) {
         let lib = app.state::<Lib>();
-        let (file, at, total, tab, tabs) = {
+        let (file, at, total, tab, tabs, closed) = {
             let n = self.now();
             let (at, total) = n.tabs.get(n.tab).map_or((0, 1), |t| (t.at, t.queue.len()));
-            (n.file, at, total, n.tab, n.tabs.iter().filter_map(|t| Some((t.id, *t.queue.get(t.at)?))).collect::<Vec<_>>())
+            (n.file, at, total, n.tab, n.tabs.iter().filter_map(|t| Some((t.id, *t.queue.get(t.at)?))).collect::<Vec<_>>(), n.closed.len())
         };
         let sealed = library::reach(&lib, file).is_ok_and(|r| r.1.is_some());
+        let strip = lib.meta("strip").as_deref() != Some("0");
         let info = {
             let db = lib.db();
             let marks = db
@@ -591,7 +699,7 @@ impl Player {
                 |r| {
                     Ok(serde_json::json!({ "title": r.get::<_, String>(0)?, "plays": r.get::<_, i64>(1)?, "o": r.get::<_, i64>(2)?,
                         "index": at + 1, "total": total, "marks": marks, "resumed": resumed, "doga": doga().is_some() && !sealed,
-                        "tabs": tabs, "tab": tab + 1, "autoplay": self.autoplay.load(Ordering::Relaxed) }))
+                        "tabs": tabs, "tab": tab + 1, "closed": closed, "strip": strip, "autoplay": self.autoplay.load(Ordering::Relaxed) }))
                 },
             )
         };
@@ -635,6 +743,7 @@ impl Player {
             (std::mem::take(&mut n.made_fullscreen), std::mem::take(&mut n.cutting), n.muted)
         };
         let _ = self.mpv.command(&["stop"]);
+        let _ = app.emit("player-open", false);
         if cut {
             let _ = self.mpv.command(&["script-message-to", "player", "hz-cutting", "no"]);
             for (k, v) in [("video-rotate", "0"), ("video-crop", ""), ("volume-gain", "0"), ("speed", "1")] {
@@ -646,7 +755,7 @@ impl Player {
                 self.mpv.set_prop(&format!("video-margin-ratio-{side}"), "0");
             }
         }
-        let _ = self.thumbs.send(thumbs::Req::none());
+        let _ = self.thumbs.send(thumbs::Ask::Stop);
         let (p, a) = (self.clone(), app.clone());
         let _ = app.run_on_main_thread(move || {
             win::enable_interface(p.parent, p.stage, true);
@@ -672,6 +781,17 @@ impl Player {
         if self.playing() && self.cutting().is_none() {
             win::fit_stage(self.parent, self.stage, false);
         }
+    }
+
+    /// Takes the keyboard back from the page, and the key that went there.
+    pub fn keys(&self, key: Option<&str>) {
+        if !self.playing() || self.cutting().is_some() {
+            return;
+        }
+        if let Some(key) = key.filter(|k| k.len() <= 24 && !k.contains(char::is_whitespace)) {
+            let _ = self.mpv.command(&["keypress", key]);
+        }
+        self.refocus();
     }
 
     pub fn refocus(&self) {
@@ -852,8 +972,24 @@ impl Player {
         match args.first().map(String::as_str) {
             Some("hz-thumb") => {
                 if let Some(r) = thumbs::Req::parse(args) {
-                    let _ = self.thumbs.send(r);
+                    let _ = self.thumbs.send(thumbs::Ask::One(r));
                 }
+            }
+            // The strip of little pictures under the video. Its first ones are from the sheet Hizou has already.
+            Some("hz-strip") if item != 0 => {
+                if let Some(r) = thumbs::StripReq::parse(args) {
+                    let lib = app.state::<Lib>();
+                    let sheet = lib.picture(&format!("sprite/{item}.jpg")).zip(lib.picture(&format!("sprite/{item}.vtt")));
+                    let _ = self.thumbs.send(thumbs::Ask::Strip(r, sheet));
+                }
+            }
+            Some("hz-strip-look") => {
+                if let Some(at) = args.get(1).and_then(|a| a.parse().ok()) {
+                    let _ = self.thumbs.send(thumbs::Ask::Look(at));
+                }
+            }
+            Some("hz-strip-on") => {
+                let _ = app.state::<Lib>().set_meta("strip", (args.get(1).map(String::as_str) == Some("no")).then_some("0"));
             }
             Some("hz-close") => self.close(app),
             Some("hz-next") => self.step(app, 1),
@@ -870,6 +1006,22 @@ impl Player {
             }
             Some("hz-tab-next") => self.turn(app, 1),
             Some("hz-tab-prev") => self.turn(app, -1),
+            Some("hz-tab-left") => self.shift(app, -1),
+            Some("hz-tab-right") => self.shift(app, 1),
+            Some("hz-tab-reopen") => {
+                self.reopen(app);
+            }
+            Some("hz-tab-nth") => self.nth(app, args.get(1).and_then(|a| a.parse().ok()).unwrap_or(0)),
+            Some("hz-tab-move") => {
+                if let (Some(id), Some(to)) = (args.get(1).and_then(|a| a.parse().ok()), args.get(2).and_then(|a| a.parse().ok())) {
+                    self.move_tab(app, id, to);
+                }
+            }
+            Some(m @ ("hz-tab-others" | "hz-tab-after")) => {
+                if let Some(id) = args.get(1).and_then(|a| a.parse().ok()) {
+                    self.close_beside(app, id, m == "hz-tab-after");
+                }
+            }
             Some("hz-autoplay") => {
                 let on = !self.autoplay.fetch_xor(true, Ordering::Relaxed);
                 let _ = app.state::<Lib>().set_meta("autoplay", on.then_some("1"));
@@ -979,6 +1131,58 @@ mod tests {
         let mut n = now(1, &[&[2, 3]]);
         assert_eq!(n.put_down(), 101);
         assert!(n.tabs[0].left.is_none());
+    }
+
+    fn order(n: &Now) -> (Vec<u64>, Option<u64>) {
+        (n.tabs.iter().map(|t| t.id).collect(), n.tabs.get(n.tab).map(|t| t.id))
+    }
+
+    #[test]
+    fn moving_a_tab_leaves_the_same_one_in_front() {
+        let mut n = now(1, &[&[1], &[2], &[3], &[4]]);
+        n.tab = 1;
+        assert!(n.reorder(1, 3));
+        assert_eq!(order(&n), (vec![0, 2, 3, 1], Some(1)));
+        assert!(n.reorder(0, 2));
+        assert_eq!(order(&n), (vec![2, 3, 0, 1], Some(1)));
+        // Too far is the end, and where it is already is no move.
+        assert!(n.reorder(2, 99) && !n.reorder(2, 3) && !n.reorder(77, 0));
+        assert_eq!(order(&n), (vec![3, 0, 1, 2], Some(1)));
+    }
+
+    #[test]
+    fn a_closed_tab_comes_back_where_it_was() {
+        let mut n = now(1, &[&[1], &[2], &[3]]);
+        n.tab = 2;
+        n.take_out(1);
+        assert_eq!(order(&n), (vec![0, 2], Some(2)));
+        n.take_out(0);
+        assert_eq!(order(&n), (vec![2], Some(2)));
+        assert_eq!(n.bring_back(), Some(0));
+        assert_eq!(n.bring_back(), Some(1));
+        assert_eq!(order(&n), (vec![0, 1, 2], Some(2)));
+        assert_eq!(n.bring_back(), None);
+    }
+
+    #[test]
+    fn a_video_that_is_open_again_does_not_come_back_twice() {
+        let mut n = now(1, &[&[1], &[2]]);
+        n.take_out(1);
+        n.tabs.push(Tab { id: 9, queue: vec![2], at: 0, left: None });
+        assert_eq!(n.bring_back(), None);
+        assert_eq!(order(&n).0, vec![0, 9]);
+    }
+
+    #[test]
+    fn only_so_many_closed_ones_are_kept() {
+        let files: Vec<Vec<i64>> = (1..=30).map(|f| vec![f]).collect();
+        let mut n = now(1, &files.iter().map(Vec::as_slice).collect::<Vec<_>>());
+        for id in 0..30 {
+            n.take_out(id);
+        }
+        assert_eq!((n.closed.len(), n.tabs.len(), n.tab), (MOST_CLOSED, 0, 0));
+        assert_eq!(n.bring_back(), Some(29));
+        assert_eq!(order(&n), (vec![29], Some(29)));
     }
 
     #[test]

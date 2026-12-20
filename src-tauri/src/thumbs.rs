@@ -6,6 +6,10 @@
 //! and hands the UI a pointer it can show with `overlay-add`. The newest request always
 //! wins; when idle it fills the neighbouring slots so scanning along the bar is instant.
 //! The main player never waits on any of this.
+//!
+//! It also keeps the strip under the video: one long picture with a moment of the video every few
+//! pixels, of which the UI shows the part it has scrolled to. It starts as what's on the sheet Hizou made
+//! for the video anyway, so it's there at once, and gets a sharp picture for every moment, nearest first.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -24,11 +28,126 @@ pub struct Req {
     pub h: u32,
 }
 
-impl Req {
+/// The strip under a video: so many pictures of one size, with room between them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StripReq {
+    pub path: String,
+    pub n: usize,
+    pub gap: usize,
+    pub w: usize,
+    pub h: usize,
+    pub dur: f64,
+}
+
+/// A sheet of little pictures (media.rs), and the text that says which is where.
+pub type Sheet = (Vec<u8>, Vec<u8>);
+
+pub enum Ask {
+    One(Req),
+    Strip(StripReq, Option<Sheet>),
+    /// The strip was scrolled to this picture.
+    Look(i64),
     /// The player closed: let go of the file, so it can be moved or deleted.
-    pub fn none() -> Req {
-        Req { path: String::new(), key: 0, step: 0.0, w: 0, h: 0 }
+    Stop,
+}
+
+/// What a strip may take in memory. A hundred and twenty pictures on a 4K screen are a quarter of it.
+const MOST_STRIP: usize = 128 << 20;
+
+impl StripReq {
+    /// `hz-strip <path> <pictures> <room between> <w> <h> <seconds>` from the UI script.
+    pub fn parse(args: &[String]) -> Option<StripReq> {
+        let num = |i: usize| args.get(i)?.parse::<usize>().ok();
+        let r = StripReq { path: args.get(1)?.clone(), n: num(2)?, gap: num(3)?, w: num(4)?, h: num(5)?, dur: args.get(6)?.parse().ok()? };
+        let fits = (1..=400).contains(&r.n) && (2..=1024).contains(&r.w) && (2..=1024).contains(&r.h) && r.gap <= 64 && r.dur.is_finite() && r.dur > 0.0;
+        (fits && r.stride().checked_mul(r.h)? <= MOST_STRIP).then_some(r)
     }
+    /// Bytes from one line to the next.
+    fn stride(&self) -> usize {
+        (self.n * (self.w + self.gap) - self.gap) * 4
+    }
+    /// The moment picture `i` shows.
+    fn time(&self, i: usize) -> f64 {
+        (i as f64 + 0.5) * self.dur / self.n as f64
+    }
+}
+
+struct Strip {
+    req: StripReq,
+    /// See-through between the pictures.
+    buf: Box<[u8]>,
+    done: Vec<bool>,
+    at: usize,
+}
+
+impl Strip {
+    fn new(req: StripReq, sheet: Option<&Sheet>) -> Strip {
+        let mut s = Strip { buf: vec![0; req.stride() * req.h].into_boxed_slice(), done: vec![false; req.n], at: 0, req };
+        if let Some((jpg, vtt)) = sheet {
+            s.from_sheet(jpg, vtt);
+        }
+        s
+    }
+
+    /// Every picture from the moment on the sheet that's nearest.
+    fn from_sheet(&mut self, jpg: &[u8], vtt: &[u8]) -> Option<()> {
+        let shots = shots(std::str::from_utf8(vtt).ok()?);
+        let sheet = image::load_from_memory_with_format(jpg, image::ImageFormat::Jpeg).ok()?.to_rgb8();
+        let each = self.req.dur / self.req.n as f64;
+        let mut last: Option<(usize, Vec<u8>)> = None;
+        for i in 0..self.req.n {
+            // The sheet's times are where each picture's part begins. The picture itself is from its middle.
+            let at = (i as f64 + 0.5) * each;
+            let k = shots.iter().rposition(|s| s.0 <= at).unwrap_or(0);
+            let &(_, [x, y, w, h]) = shots.get(k)?;
+            if x.checked_add(w)? > sheet.width() || y.checked_add(h)? > sheet.height() || w == 0 || h == 0 {
+                return None;
+            }
+            if last.as_ref().is_none_or(|l| l.0 != k) {
+                let small = image::imageops::resize(&*image::imageops::crop_imm(&sheet, x, y, w, h), self.req.w as u32, self.req.h as u32, image::imageops::FilterType::Triangle);
+                last = Some((k, small.pixels().flat_map(|p| [p[2], p[1], p[0], 255]).collect()));
+            }
+            let bgra = last.take()?;
+            self.put(i, &bgra.1);
+            last = Some(bgra);
+        }
+        Some(())
+    }
+
+    fn put(&mut self, i: usize, bgra: &[u8]) {
+        let (w, stride) = (self.req.w * 4, self.req.stride());
+        if i >= self.req.n || bgra.len() != w * self.req.h {
+            return;
+        }
+        let left = i * (w + self.req.gap * 4);
+        for (y, line) in bgra.chunks_exact(w).enumerate() {
+            self.buf[y * stride + left..][..w].copy_from_slice(line);
+        }
+    }
+
+    /// The nearest picture to where it's scrolled that isn't sharp yet.
+    fn next(&self) -> Option<usize> {
+        (0..self.req.n).filter(|i| !self.done[*i]).min_by_key(|i| i.abs_diff(self.at))
+    }
+}
+
+/// When each picture on a sheet begins, and its place there.
+fn shots(vtt: &str) -> Vec<(f64, [u32; 4])> {
+    let clock = |s: &str| s.trim().split(':').try_fold(0.0, |t, p| Some(t * 60.0 + p.parse::<f64>().ok()?));
+    let mut at = None;
+    vtt.lines()
+        .filter_map(|l| {
+            if let Some((from, _)) = l.split_once("-->") {
+                at = clock(from);
+                return None;
+            }
+            let place: Vec<u32> = l.split_once("#xywh=")?.1.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+            Some((at?, place.try_into().ok()?))
+        })
+        .collect()
+}
+
+impl Req {
     /// `hz-thumb <path> <key> <step> <w> <h>` from the UI script.
     pub fn parse(args: &[String]) -> Option<Req> {
         Some(Req {
@@ -49,7 +168,7 @@ const PREFETCH: i64 = 16;
 /// Upper bound on cached thumbnails for one file (a 1.5× preview is ~190 KB each).
 const MAX_CACHED: usize = 400;
 
-pub fn spawn(main: Arc<Mpv>, dll: PathBuf) -> Sender<Req> {
+pub fn spawn(main: Arc<Mpv>, dll: PathBuf) -> Sender<Ask> {
     let (tx, rx) = channel();
     let _ = std::thread::Builder::new().name("hizou-thumbs".into()).spawn(move || run(main, dll, rx));
     tx
@@ -121,7 +240,7 @@ pub(crate) fn wait_for(m: &Mpv, timeout: Duration, mut want: impl FnMut(&Ev) -> 
     false
 }
 
-fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Req>) {
+fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Ask>) {
     let mut eng: Option<Engine> = None;
     let mut cache: HashMap<i64, Box<[u8]>> = HashMap::new();
     // Buffers of earlier files/sizes stay alive one generation, in case the UI still shows one.
@@ -130,22 +249,50 @@ fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Req>) {
     let mut base: Option<Req> = None;
     // The file and size `cache` is for. The UI keeps using its pictures until one of them changes.
     let mut kept = (String::new(), 0, 0);
+    let mut strip: Option<Strip> = None;
+    let mut old_strips: VecDeque<Strip> = VecDeque::new();
 
     loop {
-        // Newest explicit request wins; otherwise keep prefetching; otherwise sleep.
-        let mut latest: Option<Req> = None;
-        if prefetch.is_empty() {
+        // Newest explicit request wins; otherwise keep prefetching, then the strip; otherwise sleep.
+        let (mut latest, mut stop): (Option<Req>, bool) = (None, false);
+        let idle = prefetch.is_empty() && strip.as_ref().is_none_or(|s| s.next().is_none());
+        let mut news = if idle {
             match rx.recv() {
-                Ok(r) => latest = Some(r),
+                Ok(a) => Some(a),
                 Err(_) => return,
             }
+        } else {
+            None
+        };
+        while let Some(a) = news.take().or_else(|| rx.try_recv().ok()) {
+            match a {
+                Ask::One(r) => (latest, stop) = (Some(r), false),
+                Ask::Look(at) => {
+                    if let Some(s) = &mut strip {
+                        s.at = at.max(0) as usize;
+                    }
+                }
+                Ask::Strip(r, sheet) => {
+                    if strip.as_ref().is_none_or(|s| s.req != r) {
+                        let new = Strip::new(r, sheet.as_ref());
+                        old_strips.extend(strip.replace(new));
+                        if old_strips.len() > 1 {
+                            old_strips.pop_front();
+                        }
+                    }
+                    stop = false;
+                    strip_ready(&main, strip.as_ref());
+                }
+                Ask::Stop => (latest, stop) = (None, true),
+            }
         }
-        while let Ok(r) = rx.try_recv() {
-            latest = Some(r);
-        }
-        if latest.as_ref().is_some_and(|r| r.path.is_empty()) {
+        if stop {
             prefetch.clear();
             base = None;
+            old_strips.extend(strip.take());
+            if old_strips.len() > 1 {
+                old_strips.pop_front();
+            }
             if let Some(e) = &mut eng {
                 let _ = e.mpv.command(&["stop"]);
                 if e.ok {
@@ -156,15 +303,20 @@ fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Req>) {
             }
             continue;
         }
+        let mut slot = None;
         let job = if let Some(r) = latest {
             prefetch = (1..=PREFETCH).flat_map(|d| [r.key + d, r.key - d]).collect();
             base = Some(r.clone());
             r
+        } else if let (Some(k), Some(b)) = (prefetch.pop_front(), base.as_ref()) {
+            Req { key: k, ..b.clone() }
+        } else if let Some((s, i)) = strip.as_mut().and_then(|s| s.next().map(|i| (s, i))) {
+            // Whatever comes of it, it's only tried once.
+            s.done[i] = true;
+            slot = Some((i, s.req.time(i)));
+            Req { path: s.req.path.clone(), key: 0, step: 0.0, w: s.req.w as u32, h: s.req.h as u32 }
         } else {
-            match (prefetch.pop_front(), base.as_ref()) {
-                (Some(k), Some(b)) => Req { key: k, ..b.clone() },
-                _ => continue,
-            }
+            continue;
         };
         if job.key < 0 || job.w == 0 || job.h == 0 || job.w > 1024 || job.h > 1024 {
             continue;
@@ -199,12 +351,24 @@ fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Req>) {
             }
             e.size = (0, 0);
         }
-        if !e.ok || (e.dur > 0.0 && job.time() > e.dur) {
+        let time = slot.map_or(job.time(), |s| s.1);
+        if !e.ok || (e.dur > 0.0 && time > e.dur) {
             continue;
         }
         if e.size != (job.w, job.h) {
             e.mpv.set_prop("vf", &format!("lavfi=[scale={}:{}:flags=bilinear]", job.w, job.h));
             e.size = (job.w, job.h);
+        }
+        if let Some((i, _)) = slot {
+            if let (Some(f), Some(s)) = (look(&e.mpv, time), &mut strip) {
+                if (f.w, f.h) == (job.w, job.h) {
+                    s.put(i, &f.data);
+                    strip_ready(&main, Some(s));
+                }
+            }
+            // The video that plays comes first.
+            std::thread::sleep(Duration::from_millis(8));
+            continue;
         }
         if kept != (job.path.clone(), job.w, job.h) {
             kept = (job.path.clone(), job.w, job.h);
@@ -221,16 +385,24 @@ fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Req>) {
         if cache.len() >= MAX_CACHED {
             continue;
         }
-        let _ = e.mpv.command(&["seek", &format!("{:.3}", job.time()), "absolute+keyframes"]);
-        if !wait_for(&e.mpv, Duration::from_secs(3), |ev| matches!(ev, Ev::PlaybackRestart).then_some(true)) {
-            continue;
-        }
-        let Some(f) = e.mpv.screenshot_bgra() else { continue };
+        let Some(f) = look(&e.mpv, time) else { continue };
         let buf = f.data.into_boxed_slice();
         let addr = buf.as_ptr() as usize;
         cache.insert(job.key, buf);
         notify(&main, &job, addr, f.w, f.h);
     }
+}
+
+/// The nearest whole picture to a moment, at the size that was set.
+fn look(m: &Mpv, at: f64) -> Option<crate::mpv::Frame> {
+    let _ = m.command(&["seek", &format!("{at:.3}"), "absolute+keyframes"]);
+    wait_for(m, Duration::from_secs(3), |ev| matches!(ev, Ev::PlaybackRestart).then_some(true)).then(|| m.screenshot_bgra())?
+}
+
+/// The UI shows it from here. It copies what it shows, so a picture that changes meanwhile does no harm.
+fn strip_ready(main: &Mpv, strip: Option<&Strip>) {
+    let Some(Strip { req, buf, .. }) = strip else { return };
+    let _ = main.command(&["script-message-to", "player", "hz-strip-ready", &req.path, &req.n.to_string(), &req.w.to_string(), &req.h.to_string(), &(buf.as_ptr() as usize).to_string()]);
 }
 
 fn notify(main: &Mpv, job: &Req, addr: usize, w: u32, h: u32) {
@@ -244,4 +416,60 @@ fn notify(main: &Mpv, job: &Req, addr: usize, w: u32, h: u32) {
         &w.to_string(),
         &h.to_string(),
     ]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req(n: usize) -> StripReq {
+        StripReq { path: "a".into(), n, gap: 2, w: 4, h: 3, dur: 60.0 }
+    }
+
+    #[test]
+    fn only_a_strip_that_makes_sense_is_made() {
+        let ask = |s: &str| StripReq::parse(&s.split(' ').map(String::from).collect::<Vec<_>>());
+        assert_eq!(ask("hz-strip a 10 2 4 3 60"), Some(req(10)));
+        for bad in ["hz-strip a 0 2 4 3 60", "hz-strip a 10 2 4 3 0", "hz-strip a 10 2 4 3 NaN", "hz-strip a 10 2 4 3 inf", "hz-strip a 400 2 1024 1024 60", "hz-strip a 120 2 1024 1024 60", "hz-strip a -1 2 4 3 60", "hz-strip a 10 2 4", "hz-strip a 10 99999999999 4 3 60"] {
+            assert_eq!(ask(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_sheet_becomes_a_strip() {
+        // Two pictures, red and blue, for the two halves of the video.
+        let mut sheet = image::RgbImage::new(32, 16);
+        for (x, _, p) in sheet.enumerate_pixels_mut() {
+            *p = image::Rgb(if x < 16 { [255, 0, 0] } else { [0, 0, 255] });
+        }
+        let mut jpg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 95).encode_image(&sheet).unwrap();
+        let vtt = "WEBVTT\n\n00:00:00.000 --> 00:00:30.000\nsprite.jpg#xywh=0,0,16,16\n\n00:00:30.000 --> 00:01:00.000\nsprite.jpg#xywh=16,0,16,16\n\n";
+        let s = Strip::new(req(4), Some(&(jpg.clone(), vtt.as_bytes().to_vec())));
+        assert_eq!(s.buf.len(), (4 * 6 - 2) * 4 * 3);
+        // The middle of each picture, as blue, green, red, opaque.
+        let px = |i: usize| <[u8; 4]>::try_from(&s.buf[s.req.stride() + (i * 6 + 1) * 4..][..4]).unwrap();
+        for (i, red) in [(0, true), (1, true), (2, false), (3, false)] {
+            let [b, g, r, a] = px(i);
+            assert!(a == 255 && g < 60 && (r > 180) == red && (b > 180) != red, "{i}: {b} {g} {r} {a}");
+        }
+        assert_eq!(&s.buf[4 * 4..6 * 4], [0; 8], "nothing between them");
+        // A sheet that says it's bigger than it is, or that's no picture: an empty strip, no crash.
+        for (j, v) in [(jpg.clone(), vtt.replace("16,0,16,16", "4294967295,0,16,16")), (jpg, String::new()), (b"no picture".to_vec(), vtt.into())] {
+            let s = Strip::new(req(4), Some(&(j, v.into_bytes())));
+            assert!(s.done.iter().all(|d| !d));
+        }
+    }
+
+    #[test]
+    fn the_nearest_ones_come_first() {
+        let mut s = Strip::new(req(5), None);
+        s.at = 3;
+        let mut order = Vec::new();
+        while let Some(i) = s.next() {
+            s.done[i] = true;
+            order.push(i);
+        }
+        assert_eq!(order, [3, 2, 4, 1, 0]);
+    }
 }

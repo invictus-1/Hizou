@@ -4,6 +4,7 @@ import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { bytes, clock, coverUrl, date, label, many, mediaUrl, quality, same, SORTS, type Entry, type Library, type Sort, type SortKey } from './model';
 import { above, GAP, plan, rowAt, type Mode } from './layout';
 import { cx, Icon } from './ui';
+import { Film, liveAs, Sheet, useSeen, type Live } from './Wall';
 
 export type Acts = { open: (i: number) => void; behind: (i: number) => void; tap: (i: number, x: number, y: number) => void; drag: (i: number) => void; info: (i: number) => void; menu: (i: number, x: number, y: number) => void; pick: (i: number, range: boolean) => void };
 
@@ -17,28 +18,30 @@ const middle = (acts: React.MutableRefObject<Acts>, i: number) => ({
 /** Dragging a file carries it out of Hizou, into a chat or a folder. */
 const drag = (acts: React.MutableRefObject<Acts>, i: number) => (ev: React.DragEvent) => { ev.preventDefault(); acts.current.drag(i); };
 
-const Card = memo(function Card({ lib, e, i, focus, on, selecting, sort, acts, style, pic }: {
-  lib: Library; e: Entry; i: number; focus: boolean; on: boolean; selecting: boolean; sort: SortKey; acts: React.MutableRefObject<Acts>; style: React.CSSProperties; pic: number;
+const Card = memo(function Card({ lib, e, i, focus, on, selecting, sort, acts, x, y, w, pic, live, go }: {
+  lib: Library; e: Entry; i: number; focus: boolean; on: boolean; selecting: boolean; sort: SortKey; acts: React.MutableRefObject<Acts>; x: number; y: number; w: number; pic: number; /** On the wall: what plays here, and whether it moves. */ live: Live; go: boolean;
 }) {
   const [hover, setHover] = useState(false);
   const timer = useRef(0);
   useEffect(() => () => clearTimeout(timer.current), []);
   const r = e.row ?? e.folder.cover;
   const src = r && coverUrl(lib, r);
-  const x = e.row ?? e.folder;
-  const when = sort === 'created' ? x.created : sort === 'added' ? x.added : sort === 'played' ? x.played : x.modified;
-  const fact = sort === 'size' ? bytes(x.size) : sort === 'o' ? `O ${x.o.toLocaleString()}` : sort === 'plays' ? many(x.plays, 'play') : date(when) || 'Not played';
+  const f = e.row ?? e.folder;
+  const when = sort === 'created' ? f.created : sort === 'added' ? f.added : sort === 'played' ? f.played : f.modified;
+  const fact = sort === 'size' ? bytes(f.size) : sort === 'o' ? `O ${f.o.toLocaleString()}` : sort === 'plays' ? many(f.plays, 'play') : date(when) || 'Not played';
   const sub = e.folder
     ? [e.folder.videos && many(e.folder.videos, 'video'), e.folder.images && many(e.folder.images, 'image')].filter(Boolean).join(', ')
     : [fact, e.row.plays > 0 && sort !== 'plays' && many(e.row.plays, 'play'), e.row.o > 0 && sort !== 'o' && `O ${e.row.o}`].filter(Boolean).join(' · ');
   return (
-    <div className={cx('hz-card', focus && 'hz-focus', on && 'hz-on', e.folder && 'hz-card-folder')} style={style} data-i={i} data-file={e.row?.id} role="button" aria-label={e.folder ? e.folder.name : label(e.row)} aria-pressed={selecting ? on : undefined}
+    <div className={cx('hz-card', focus && 'hz-focus', on && 'hz-on', e.folder && 'hz-card-folder')} style={{ transform: `translate(${x}px,${y}px)`, width: w }} data-i={i} data-file={e.row?.id} role="button" aria-label={e.folder ? e.folder.name : label(e.row)} aria-pressed={selecting ? on : undefined}
       draggable={!!e.row} onDragStart={drag(acts, i)} {...middle(acts, i)} onClick={(ev) => click(acts.current, i, e, selecting)(ev)} onContextMenu={(ev) => { ev.preventDefault(); acts.current.menu(i, ev.clientX, ev.clientY); }}
       onMouseEnter={() => { if (e.row && e.row.media & 2) timer.current = window.setTimeout(() => setHover(true), 120); }}
       onMouseLeave={() => { clearTimeout(timer.current); setHover(false); }}>
       <div className="hz-pic" style={{ height: pic }}>
         {src ? <img src={src} alt="" decoding="async" draggable={false} /> : <Icon name={e.folder ? 'folder' : e.row.video ? 'film' : 'image'} size={32} />}
-        {hover && e.row && <video src={mediaUrl(`preview/${e.row.item}.mp4?${e.row.modified}`)} autoPlay muted loop playsInline />}
+        {live === 'film' && e.row && <Film item={e.row.item} at={e.row.modified} go={go} />}
+        {live === 'sheet' && e.row && <Sheet item={e.row.item} at={e.row.modified} go={go} w={w} h={pic} />}
+        {hover && !live && e.row && <video src={mediaUrl(`preview/${e.row.item}.mp4?${e.row.modified}`)} autoPlay muted loop playsInline />}
         {e.folder && <span className="hz-badge hz-badge-folder"><Icon name="folder" size={14} /></span>}
         {e.row?.video && <span className="hz-badge">{[quality(e.row), e.row.dur > 0 && clock(e.row.dur)].filter(Boolean).join('  ')}</span>}
         {e.row?.fav && <span className="hz-fav"><Icon name="heart-on" size={16} /></span>}
@@ -69,9 +72,10 @@ const Line = memo(function Line({ lib, e, i, focus, on, selecting, acts, style }
 
 const scrolls = new Map<string, number>();
 
-export function Browse({ lib, list, place, size, shapes, mode, sort, onSort, acts, focus, setFocus, picked }: {
+export function Browse({ lib, list, place, size, shapes, mode, sort, onSort, acts, focus, setFocus, picked, wall, calm }: {
   lib: Library; list: Entry[]; place: string; size: number; /** Goes up when pictures turned out to have other shapes. */ shapes: number; mode: Mode; sort: Sort; onSort: (by: SortKey) => void;
   acts: Acts; focus: number; setFocus: (i: number) => void; picked: Set<number>;
+  /** Everything in sight plays. */ wall: boolean; /** Nothing lies over the library: the wall moves. */ calm: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
@@ -143,15 +147,30 @@ export function Browse({ lib, list, place, size, shapes, mode, sort, onSort, act
     return () => removeEventListener('keydown', key);
   });
 
+  // What plays follows the scrolling a little behind, and what only rushes past never starts.
+  const inSight = [box.w && list.length ? rowAt(p, top) : 0, box.w && list.length ? Math.min(p.rows - 1, rowAt(p, top + box.h)) : -1];
+  const [span, setSpan] = useState({ from: 0, to: -1 }), set = useRef({ at: 0, y: 0, t: 0 });
+  useEffect(() => {
+    if (!wall) return;
+    const now = performance.now(), s = set.current, fast = Math.abs(top - s.y) / Math.max(1, now - s.t) > 4;
+    s.y = top; s.t = now;
+    const t = setTimeout(() => { s.at = performance.now(); setSpan({ from: p.first(inSight[0]), to: inSight[1] < 0 ? -1 : p.first(inSight[1] + 1) - 1 }); }, fast ? 140 : Math.max(0, Math.min(110, s.at + 240 - now)));
+    return () => clearTimeout(t);
+  }, [wall, p, inSight[0], inSight[1]]);
+  const go = useSeen() && calm;
+
   const shown: React.ReactNode[] = [];
   if (box.w && list.length) {
+    let films = 0;
     const selecting = picked.size > 0;
     for (let r = Math.max(0, rowAt(p, top) - 2), last = Math.min(p.rows - 1, rowAt(p, top + box.h) + 2); r <= last; r++) {
       p.cells(r).forEach(([x, w], c) => {
         const i = p.first(r) + c, e = list[i], k = e.row ? 'f' + e.row.id : 'd' + e.folder.id, on = !!e.row && picked.has(e.row.id);
+        const as: Live = wall && mode !== 'list' && i >= span.from && i <= span.to ? liveAs(e.row, films) : '';
+        if (as === 'film') films++;
         shown.push(mode === 'list'
           ? <Line key={k} {...{ lib, e, i, on, selecting }} focus={i === focus} acts={live} style={{ transform: `translateY(${p.top(r)}px)` }} />
-          : <Card key={k} {...{ lib, e, i, on, selecting }} pic={p.pic(r)} sort={sort.by} focus={i === focus} acts={live} style={{ transform: `translate(${x}px,${p.top(r)}px)`, width: w }} />);
+          : <Card key={k} {...{ lib, e, i, on, selecting, x, w }} y={p.top(r)} pic={p.pic(r)} sort={sort.by} focus={i === focus} acts={live} live={as} go={go} />);
       });
     }
   }

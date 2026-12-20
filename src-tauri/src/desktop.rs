@@ -118,6 +118,37 @@ fn tab_close(app: AppHandle, id: Option<u64>) {
     }
 }
 
+/// Moves a tab to another place.
+#[tauri::command]
+fn tab_move(app: AppHandle, id: u64, to: usize) {
+    if let Some(p) = player::get(&app) {
+        p.move_tab(&app, id, to);
+    }
+}
+
+/// Closes the other tabs, or only those after this one.
+#[tauri::command]
+fn tab_close_beside(app: AppHandle, id: u64, after: bool) {
+    if let Some(p) = player::get(&app) {
+        p.close_beside(&app, id, after);
+    }
+}
+
+/// Opens the tab again that was closed last. False if there's none.
+#[tauri::command]
+fn tab_reopen(app: AppHandle) -> bool {
+    player::get(&app).is_some_and(|p| p.reopen(&app))
+}
+
+/// The keyboard belongs to the player while a video is open, but the page under it can end up with it, as when Windows
+/// comes back to Hizou. The page gives it back here, along with the key that was pressed.
+#[tauri::command]
+fn player_keys(app: AppHandle, key: Option<String>) {
+    if let Some(p) = player::get(&app) {
+        p.keys(key.as_deref());
+    }
+}
+
 /// Called once the library is on screen: gets the playback engine ready.
 #[tauri::command]
 fn warm_player(app: AppHandle) -> Result<(), String> {
@@ -529,6 +560,10 @@ pub fn run() {
             tabs_open,
             tab_show,
             tab_close,
+            tab_move,
+            tab_close_beside,
+            tab_reopen,
+            player_keys,
             warm_player,
             close_now,
             title_bar,

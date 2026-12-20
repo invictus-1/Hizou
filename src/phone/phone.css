@@ -296,3 +296,14 @@ input { font-size: 16px !important; user-select: text; }
 .ph-vbar.low .hz-film { margin: 0 calc(-12px - var(--in-right)) 0 calc(-12px - var(--in-left)); width: auto; }
 .ph-vacts { display: flex; align-items: center; justify-content: space-around; }
 .ph-low .hz-film { margin: 4px calc(-16px - var(--in-right)) 0 calc(-16px - var(--in-left)); width: auto; }
+
+/* Moments of the video, under its line. */
+.ph-scenes { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; margin: 8px calc(-16px - var(--in-right)) 0 calc(-16px - var(--in-left)); touch-action: pan-x; }
+.ph-scenes::-webkit-scrollbar { display: none; }
+.ph-scenes > div { display: flex; width: max-content; box-sizing: border-box; }
+.ph-scenes button { position: relative; flex: none; overflow: hidden; padding: 0; border: 0; border-radius: 6px; background: rgba(255, 255, 255, .12); }
+.ph-scenes button.on { box-shadow: 0 0 0 2px var(--accent); }
+.ph-scenes i { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.ph-scenes em { position: absolute; right: 3px; bottom: 2px; padding: 0 4px; border-radius: 4px; background: rgba(0, 0, 0, .7); color: #fff; font: 500 10px/14px var(--font-mono); font-style: normal; }
+/* Held sideways there is no room for both strips. Swiping still goes to the next file. */
+@media (max-height: 460px) { .ph-scenes ~ .hz-film { display: none; } }

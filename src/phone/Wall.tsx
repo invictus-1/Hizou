@@ -20,11 +20,12 @@ const tidy = (f: Filter) => (JSON.stringify(f) === JSON.stringify(NO_FILTER) ? N
 type List = ReturnType<typeof entries>;
 const count = (list: List) => { const f = list.filter((e) => e.folder).length, n = list.length - f; return [f && many(f, 'folder'), n && many(n, 'file')].filter(Boolean).join(', '); };
 
-export function Wall({ lib, top, change, back, go, list, sort, mode, size, asked, deep, tools, open, hold, picked, setPicked, more }: {
+export function Wall({ lib, top, change, back, go, list, sort, mode, size, asked, deep, tools, open, hold, picked, setPicked, more, wall, calm }: {
   /** What can be done with the folder this shows, if it's one of the vault's own. */ more: (() => void) | null;
   lib: Library; top: Page; change: (c: Partial<Page>) => void; back: () => void; go: (v: Place) => void; list: List; sort: Sort; mode: Mode; size: number; asked: boolean;
   /** Not one of the pages in the bar, so it needs a way back. */ deep: boolean; tools: () => void; open: (i: number) => void; hold: (i: number) => void;
   /** The files that are selected, by number. */ picked: ReadonlySet<number>; setPicked: (p: ReadonlySet<number>) => void;
+  /** Every video in sight moves. */ wall: boolean; /** Nothing lies over it. */ calm: boolean;
 }) {
   const { v, text, filter } = top, searching = v.t === 'search', key = viewKey(v as View);
   const [finding, setFinding] = useState(searching || !!text), field = useRef<HTMLInputElement>(null);
@@ -53,7 +54,7 @@ export function Wall({ lib, top, change, back, go, list, sort, mode, size, asked
         {used.length > 0 ? <section><h2>Tags</h2><div className="ph-tags">{used.slice(0, 300).map((t) => <button key={t.id} type="button" className={cx(t.kind === 1 && 'who')} onClick={() => go({ t: 'tag', id: t.id })}>{t.name}<em>{t.n.toLocaleString()}</em></button>)}</div>
           {used.length > 300 && <p>These are the 300 most used. Search for any of the other {(used.length - 300).toLocaleString()}.</p>}</section>
           : <section><p>Tags show up here once your library has some.</p></section>}</div>
-        : list.length ? <Grid {...{ lib, list, size, mode, sort, picked }} seen={top.seen} place={key + (asked ? '?' : '')} acts={{ open, hold }} head={<p className="ph-count">{count(list)}</p>} />
+        : list.length ? <Grid {...{ lib, list, size, mode, sort, picked, wall, calm }} seen={top.seen} place={key + (asked ? '?' : '')} acts={{ open, hold }} head={<p className="ph-count">{count(list)}</p>} />
         : <div className="hz-none"><p>{asked ? 'Nothing here fits that.' : v.t === 'favorites' ? 'What you give a heart ends up here.' : v.t === 'continue' ? 'Videos you stop halfway wait here.' : more ? 'Nothing in here yet. Select photos or videos in your other folders, then tap “To vault”.' : 'There is nothing here.'}</p></div>}
     </div>
   );
@@ -66,7 +67,7 @@ function Shelf({ lib, go }: { lib: Library; go: (v: Place) => void }) {
   return <section className="ph-shelf">{list.map(([to, icon, name]) => <button key={viewKey(to as View)} type="button" onClick={() => go(to)}><Icon name={icon} /><span>{name}</span></button>)}</section>;
 }
 
-export function Tools({ lib, sort, setSort, mode, setMode, size, setSize, filter, setFilter, count }: { lib: Library; sort: Sort; setSort: (s: Sort) => void; mode: Mode; setMode: (m: Mode) => void; size: number; setSize: (n: number) => void; filter: Filter; setFilter: (f: Filter) => void; count: number }) {
+export function Tools({ lib, sort, setSort, mode, setMode, size, setSize, wall, setWall, filter, setFilter, count }: { lib: Library; sort: Sort; setSort: (s: Sort) => void; mode: Mode; setMode: (m: Mode) => void; size: number; setSize: (n: number) => void; wall: boolean; setWall: (on: boolean) => void; filter: Filter; setFilter: (f: Filter) => void; count: number }) {
   const set = (c: Partial<Filter>) => setFilter(tidy({ ...filter, ...c }));
   const pick = (by: SortKey) => setSort({ by, desc: sort.by === by ? !sort.desc : by !== 'name', seed: Date.now() % 1e9 });
   const looks = useMemo(() => lib.rows.some((r) => r.real != null), [lib.rows]);
@@ -74,6 +75,7 @@ export function Tools({ lib, sort, setSort, mode, setMode, size, setSize, filter
     <><div className="ph-choice"><span>Sort by</span><div>{(Object.keys(SORTS) as SortKey[]).map((k) => <button key={k} type="button" aria-pressed={sort.by === k} onClick={() => pick(k)}>{SORTS[k]}{sort.by === k && k !== 'random' && <Icon name={sort.desc ? 'downward' : 'up'} size={14} />}</button>)}</div></div>
       <Choice label="Pictures" value={mode === 'flow' ? 'flow' : 'grid'} options={[['grid', 'All the same size'], ['flow', 'In their own shape']]} onChange={setMode} />
       <Choice label="Size" value={size} options={SIZES} onChange={setSize} />
+      <Choice label="Videos" value={wall ? 1 : 0} options={[[0, 'Show their cover'], [1, 'All move at once']]} onChange={(v) => setWall(!!v)} />
       <Choice label="Show" value={filter.kind} options={[['all', 'Everything'], ['video', 'Videos'], ['image', 'Images']]} onChange={(kind) => set({ kind })} />
       {looks && <Choice label="Look" value={filter.look} options={[['all', 'Any'], ['drawn', 'Drawn'], ['real', 'Real']]} onChange={(look) => set({ look })} />}
       <Choice label="Played" value={filter.played} options={[['all', 'Any'], ['no', 'Not yet'], ['yes', 'Played']]} onChange={(played) => set({ played })} />

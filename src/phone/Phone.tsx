@@ -46,7 +46,9 @@ export default function Phone() {
   const [pages, setPages] = useState<Page[]>(HALL);
   const [theme, saveTheme] = useSaved('theme', 'dark'), [look, setLook] = useState(() => startLook(theme)), [gateLook, setGateLook] = useState('');
   const [sort, setSort] = useSaved<Sort>('sort', { by: 'added', desc: true, seed: 1 }), [mode, setMode] = useSaved<Mode>('mode', 'grid'), [size, setSize] = useSaved('cell', 112);
-  const [autoTurn, setAutoTurn] = useSaved('turn', true), [film, setFilm] = useSaved('film', true);
+  const [autoTurn, setAutoTurn] = useSaved('turn', true), [film, setFilm] = useSaved('film', true), [scenes, setScenes] = useSaved('scenes', true);
+  /** Every video in sight moves (../Wall.tsx). */
+  const [wall, setWall] = useSaved('wall', false);
   const [patience, setPatience] = useState(1);
   const [sheet, setSheet] = useState<'' | 'sort' | 'worlds' | 'pin'>(''), [detail, setDetail] = useState<number | null>(null);
   /** What's open full screen: everything you can swipe to, and where you are in it. A video in front is played on top. */
@@ -308,7 +310,7 @@ export default function Phone() {
               : v.t === 'bin' ? <div className="ph-page"><Bin phone has={start?.bin} Frame={InSheet} say={say} locked={lib?.locked} changed={() => { load().catch(say); invoke('phone_look').catch(say); }}
                 title={(n, clear) => <header className="ph-bar">{n ? <IconButton icon="close" label="Stop selecting" onClick={clear} /> : <IconButton icon="back" label="Back" onClick={back} />}<b>{n ? `${n.toLocaleString()} selected` : 'Bin'}</b></header>} /></div>
               : v.t === 'settings' && start ? <Settings unlock={() => setSheet('pin')} {...{ lib, job, vault, patience, setPatience, shots, setShots, theme, setTheme, autoTurn, setAutoTurn, film, setFilm, back, say }} openBin={() => go({ t: 'bin' })} start={start!} away={lib?.away ?? 0} from={start?.from ?? null} shut={closeGate} reload={() => load().catch(say)} bring={setBringing} />
-              : lib ? <Wall more={v.t === 'folder' && lib.folders.get(v.id)?.safe === 1 ? () => setMenu(lib.folders.get(v.id)!) : null} {...{ lib, top, change, back, go, list, sort, mode, size, asked, picked, setPicked }} deep={!BAR.some(([b]) => b.t === v.t)} tools={() => setSheet('sort')}
+              : lib ? <Wall more={v.t === 'folder' && lib.folders.get(v.id)?.safe === 1 ? () => setMenu(lib.folders.get(v.id)!) : null} {...{ lib, top, change, back, go, list, sort, mode, size, asked, picked, setPicked, wall }} calm={!video && !viewer && !shown && !sheet && !editing && !cutting && !joining.length} deep={!BAR.some(([b]) => b.t === v.t)} tools={() => setSheet('sort')}
                 open={(i) => { const e = list[i]; if (picked.size) { if (e?.row) pick(e.row.id); } else if (e?.folder) go({ t: 'folder', id: e.folder.id }); else if (e) openRow(e.row); }} hold={(i) => { const r = list[i]?.row; if (r) pick(r.id); }} />
               : <div className="hz-none"><p role="status">Opening your library…</p></div>}</div>}
         {!setup && !shut && !readying && picked.size > 0 ? <div className="ph-nav ph-picked" role="toolbar" aria-label="With what's selected">
@@ -324,7 +326,7 @@ export default function Phone() {
       {cutting && <Cutter phone row={cutting} onClose={() => setCutting(null)} onSaving={savingCut} say={say} />}
       {joining.length > 1 && lib && <Sheet title="Join videos" tall onClose={() => setJoining([])}>{(close) => <Join phone {...{ lib, say }} rows={joining} onClose={close} onSaving={() => { savingCut(); setPicked(NONE); }} />}</Sheet>}
       {opening && !playing && <div className={cx('ph-opening', viewer && 'over')}><div className="ph-spin" role="status" aria-label="Loading" /></div>}
-      {playing && lib && <Player {...{ lib, rows, film, favorite }} info={playing} row={byId.get(file)} i={at} go={turnTo} turns={autoTurn && tapped.current} hush={!!shown || !!asking} details={(r) => setDetail(r.id)} del={byId.get(file) && mine(byId.get(file)!) ? (r) => del([r]) : null} />}
+      {playing && lib && <Player {...{ lib, rows, film, scenes, setScenes, favorite }} info={playing} row={byId.get(file)} i={at} go={turnTo} turns={autoTurn && tapped.current} hush={!!shown || !!asking} details={(r) => setDetail(r.id)} del={byId.get(file) && mine(byId.get(file)!) ? (r) => del([r]) : null} />}
       {asking && <Ask {...asking} bin={!!start?.bin} say={say} onClose={() => setAsking(null)} after={() => {
         setPicked(NONE); setDetail(null);
         // A video that's playing is closed first, and with it what's open.
@@ -342,7 +344,7 @@ export default function Phone() {
       {pinning && <PinSheet has={false} say={say} done={() => load().catch(say)} onClose={() => setPinning(false)} />}
       {sheet === 'worlds' && <Sheet title="Change world" onClose={() => setSheet('')}>{(close) => <Worlds theme={theme} setTheme={(t) => { close(); setTimeout(() => travel(t), still() ? 0 : 240); }} />}</Sheet>}
       {sheet === 'pin' && <Sheet title="Private folders" onClose={() => setSheet('')}>{(close) => <Pin done={() => { close(); load().catch(say); }} />}</Sheet>}
-      {sheet === 'sort' && lib && <Sheet title="Sort and filter" onClose={() => setSheet('')}><Tools {...{ lib, sort, setSort, mode, setMode, size, setSize }} filter={top.filter} setFilter={(filter) => change({ filter })} count={list.length} /></Sheet>}
+      {sheet === 'sort' && lib && <Sheet title="Sort and filter" onClose={() => setSheet('')}><Tools {...{ lib, sort, setSort, mode, setMode, size, setSize, wall, setWall }} filter={top.filter} setFilter={(filter) => change({ filter })} count={list.length} /></Sheet>}
       {trouble && <Sheet title={`${many(trouble.sum!.failed, 'file')} couldn't be done`} tall onClose={() => setTrouble(null)}>{(close) => <div className="ph-ask"><p>{vaultNews(trouble)} Here's why:</p>
         {trouble.sum!.why.map((w) => <p key={w} className="hz-path">{w}</p>)}{trouble.sum!.failed > trouble.sum!.why.length && <p>and {trouble.sum!.failed - trouble.sum!.why.length} more</p>}<Button variant="primary" onClick={close}>OK</Button></div>}</Sheet>}
       {toast && <div className="hz-toast ph-toast" role="status">{toast}</div>}

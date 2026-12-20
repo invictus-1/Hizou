@@ -6,12 +6,14 @@ local overlay = mp.create_osd_overlay('ass-events')
 
 local C = { ink = 'e9efee', muted = 'a3b3b5', line = '45585d', accent = '3fd6b0', back = '0a1012', raised = '1a2629' }
 local ICON = { back = '\u{E72B}', play = '\u{E768}', pause = '\u{E769}', next = '\u{E893}', prev = '\u{E892}', vol = '\u{E767}', mute = '\u{E74F}',
-  full = '\u{E740}', window = '\u{E73F}', subs = '\u{ED1E}', audio = '\u{E8D6}', open = '\u{E8A7}', cross = '\u{E711}' }
+  full = '\u{E740}', window = '\u{E73F}', subs = '\u{ED1E}', audio = '\u{E8D6}', open = '\u{E8A7}', cross = '\u{E711}', library = '\u{E8A9}', strip = '\u{E786}' }
 
-local info = { title = '', plays = 0, o = 0, index = 1, total = 1, marks = {}, tabs = {}, tab = 1 }
+local info = { title = '', plays = 0, o = 0, index = 1, total = 1, marks = {}, tabs = {}, tab = 1, closed = 0 }
 local st = { w = 0, h = 0, s = 1, x = -1, y = -1, shown = false, drag = nil, toast = nil }
 local zones, out = {}, {}
 local thumbs = { map = {}, shown = nil, asked = nil, path = nil }
+-- The strip of little pictures under the video. `x` is how far it's scrolled, `hand` until when it stays where it was put.
+local strip = { x = 0, hand = 0, shown = nil }
 local hide_timer, toast_timer
 local render
 
@@ -96,35 +98,199 @@ mp.register_script_message('hz-thumb-ready', function(path, key, addr, w, h)
   render()
 end)
 
+---------------------------------------------------------------- the strip
+local function drop_strip()
+  strip.jump = true
+  if strip.shown then mp.command_native({ 'overlay-remove', 8 }); strip.shown = nil end
+end
+
+-- How it's laid out, or nothing if there's no room or no length yet.
+local function strip_plan()
+  local vw, vh, dur, s = num('video-params/dw', 0), num('video-params/dh', 0), num('duration', 0), st.s
+  if info.strip == false or vw <= 0 or vh <= 0 or dur < 2 or st.h < 420 * s or st.w < 320 * s then return nil end
+  local h = math.floor(math.min(84, st.h / s * 0.14) * s)
+  local w = math.max(2, math.min(math.floor(h * vw / vh), math.floor(h * 2.4)))
+  local gap = math.floor(6 * s)
+  -- A moment every six seconds, but never too few to look through, or more than anyone would.
+  local n = math.max(10, math.min(120, math.ceil(dur / 6)))
+  return { w = w, h = h, gap = gap, n = n, dur = dur, all = n * (w + gap) - gap, tall = h + math.floor(26 * s) }
+end
+
+-- Where the strip wants to be: the moment that plays in the middle, unless it was just scrolled by hand.
+local function strip_goal(p)
+  local most = p.all - st.w
+  if most <= 0 then return most / 2 end
+  if st.drag == 'strip' or mp.get_time() < strip.hand then return math.max(0, math.min(most, strip.goal or strip.x)) end
+  local t = st.drag == 'seek' and st.seek_at or num('time-pos', 0)
+  strip.goal = nil
+  return math.max(0, math.min(most, t / p.dur * p.all - st.w / 2))
+end
+
+local glide
+local function draw_strip(p, y)
+  local s, path = st.s, mp.get_property('path')
+  local sig = table.concat({ path, p.n, p.w, p.h, p.gap }, '|')
+  if strip.sig ~= sig then
+    strip.sig, strip.path, strip.addr, strip.look = sig, path, nil, nil
+    strip.n, strip.w, strip.h = p.n, p.w, p.h
+    strip.jump = true
+    host('hz-strip', path, tostring(p.n), tostring(p.gap), tostring(p.w), tostring(p.h), string.format('%.3f', p.dur))
+  end
+  local goal = strip_goal(p)
+  if strip.jump or st.drag == 'strip' then strip.x, strip.jump = goal, false end
+  if math.abs(goal - strip.x) > 0.5 then glide:resume() else strip.x = goal; glide:kill() end
+  local x0, step = math.floor(strip.x + 0.5), p.w + p.gap
+  local now, over = math.floor(num('time-pos', 0) / p.dur * p.n), nil
+  zone('strip', 0, y - 6 * s, st.w, p.tall)
+  local first, last = math.max(0, math.floor(x0 / step)), math.min(p.n - 1, math.floor((x0 + st.w) / step))
+  local look = math.floor((first + last) / 2)
+  if strip.look ~= look then strip.look = look; host('hz-strip-look', tostring(look)) end
+  -- The pictures are see-through between them, and lie over what's drawn: what's around one shows.
+  for i = first, last do
+    local x = i * step - x0
+    local here = { x = x - p.gap / 2, y = y, w = step, h = p.h }
+    if inside(here) and st.drag ~= 'strip' then over = i end
+    local ring = i == now and C.accent or over == i and C.ink or nil
+    local b = math.floor(3 * s)
+    if ring then box(x - b, y - b, p.w + 2 * b, p.h + 2 * b, ring) elseif not strip.addr then box(x, y, p.w, p.h, C.raised) end
+    local mark
+    for _, m in ipairs(info.marks) do if math.floor(m.t / p.dur * p.n) == i then mark = true end end
+    if p.w >= 52 * s or i % 2 == 0 then
+      text(x + p.w / 2, y + p.h + 12 * s, clock((i + 0.5) * p.dur / p.n), 12 * s, (i == now or mark) and C.accent or over == i and C.ink or C.muted, 5)
+    end
+  end
+  strip.over = over
+  if not strip.addr then return drop_strip() end
+  local left, from = math.max(0, -x0), math.max(0, x0)
+  local wide = math.min(st.w - left, p.all - from)
+  if wide < 1 then return drop_strip() end
+  local shown = strip.addr .. '@' .. left .. ',' .. from .. ',' .. y .. ',' .. wide .. '#' .. (strip.version or 0)
+  if strip.shown ~= shown then
+    mp.command_native({ 'overlay-add', 8, left, math.floor(y), '&' .. strip.addr, from * 4, 'bgra', wide, p.h, p.all * 4 })
+    strip.shown = shown
+  end
+end
+
+mp.register_script_message('hz-strip-ready', function(path, n, w, h, addr)
+  if path ~= strip.path or tonumber(n) ~= strip.n or tonumber(w) ~= strip.w or tonumber(h) ~= strip.h then return end
+  strip.addr, strip.version = addr, (strip.version or 0) + 1
+  if st.shown then render() end
+end)
+
+-- Scrolls by so much, and stays there for a moment before it follows the video again.
+local function scroll_strip(by)
+  local p = strip_plan()
+  if not p or p.all <= st.w then return end
+  strip.goal = math.max(0, math.min(p.all - st.w, (strip.goal or strip.x) + by))
+  strip.hand = mp.get_time() + 4
+end
+
+glide = mp.add_periodic_timer(1 / 60, function()
+  local p = st.shown and strip_plan()
+  if not p then return glide:kill() end
+  local goal = strip_goal(p)
+  strip.x = strip.x + (goal - strip.x) * 0.22
+  render()
+end)
+glide:kill()
+
 ---------------------------------------------------------------- the open tabs
--- Only with more than one. Returns how far down the rest starts.
-local function draw_tabs()
+-- The library is the first one, always there: the way back for adding more. Returns how far down the rest starts.
+local function tab_plan()
   local n, s = #info.tabs, st.s
-  if n < 2 then return 0 end
-  local high, pad = 36 * s, 8 * s
+  local x0 = 8 * s + 112 * s
+  local room = math.max(60 * s, st.w - x0 - 8 * s)
+  local fit = math.max(1, math.min(n, math.floor(room / (110 * s))))
+  return { n = n, x = x0, fit = fit, wide = math.min(230 * s, room / fit) }
+end
+
+local function draw_tabs()
+  local s = st.s
+  local p = tab_plan()
+  if p.n < 1 then return 0 end
+  local high, wide = 36 * s, p.wide
   box(0, 0, st.w, high, C.back, 0x18)
   zone('bar', 0, 0, st.w, high)
-  local room = st.w - 2 * pad
-  -- Too many to read: the ones around the one in front.
-  local fit = math.max(1, math.min(n, math.floor(room / (110 * s))))
-  local wide = math.min(230 * s, room / fit)
-  local first = math.max(1, math.min(n - fit + 1, info.tab - math.floor(fit / 2)))
-  for i = first, first + fit - 1 do
-    local t, x = info.tabs[i], pad + (i - first) * wide
-    local z = { x = x, y = 0, w = wide, h = high }
-    local over, on = inside(z), i == info.tab
-    zone('tab:' .. t.id, z.x, z.y, z.w, z.h)
-    if on or over then box(x, 4 * s, wide - 4 * s, high - 4 * s, C.raised, on and 0 or 0x50) end
+  zone('tabs', 0, 0, st.w, high)
+  local lib = { x = 8 * s, y = 0, w = 104 * s, h = high }
+  zone('close', lib.x, lib.y, lib.w, lib.h)
+  if inside(lib) then box(lib.x, 4 * s, lib.w, high - 4 * s, C.raised, 0x50) end
+  text(lib.x + 10 * s, high / 2 + 1 * s, ICON.library, 14 * s, C.accent, 4, 'Segoe MDL2 Assets')
+  text(lib.x + 34 * s, high / 2 + 1 * s, 'Library', 15 * s, C.ink, 4)
+  box(lib.x + lib.w + 3 * s, 10 * s, 1 * s, high - 20 * s, C.line)
+  -- Too many to read: the ones around the one in front, or where the wheel went.
+  local which = info.tab .. ':' .. p.n
+  if st.tabs_for ~= which then
+    st.tabs_for = which
+    if st.drag ~= 'tab' then st.tabs_at = nil end -- (what's held stays under the mouse)
+  end
+  local first = math.max(1, math.min(p.n - p.fit + 1, st.tabs_at or info.tab - math.floor(p.fit / 2)))
+  st.tabs_first = first
+  -- While one is dragged, the others make room where it would land.
+  local d = st.drag == 'tab' and st.held and st.held.moved and st.held or nil
+  local order = {}
+  for i, t in ipairs(info.tabs) do if not (d and t.id == d.id) then order[#order + 1] = { t = t, i = i } end end
+  if d then
+    local at = math.floor((st.x - d.grab - p.x) / wide + 0.5) + first
+    d.to = math.max(1, math.min(p.n, at))
+    table.insert(order, d.to, { gap = true })
+  end
+  local function tab(t, x, on, over, up)
+    if on or over or up then box(x, 4 * s, wide - 4 * s, high - 4 * s, up and C.line or C.raised, (on or up) and 0 or 0x50) end
     if on then box(x, high - 2 * s, wide - 4 * s, 2 * s, C.accent) end
-    text(x + 12 * s, high / 2 + 1 * s, t.name, 15 * s, on and C.ink or C.muted, 4, nil, x + wide - 34 * s)
-    if on or over then
-      local c = { x = x + wide - 32 * s, y = 6 * s, w = 24 * s, h = 24 * s }
-      zone('tabx:' .. t.id, c.x, c.y, c.w, c.h)
-      if inside(c) then box(c.x, c.y, c.w, c.h, C.line) end
-      text(c.x + c.w / 2, c.y + c.h / 2, ICON.cross, 11 * s, C.ink, 5, 'Segoe MDL2 Assets')
+    text(x + 12 * s, high / 2 + 1 * s, t.name, 15 * s, (on or up) and C.ink or C.muted, 4, nil, x + wide - 34 * s)
+  end
+  for k = first, math.min(p.n, first + p.fit - 1) do
+    local o, x = order[k], p.x + (k - first) * wide
+    if o and not o.gap then
+      local z = { x = x, y = 0, w = wide, h = high }
+      local over, on = not d and inside(z), o.i == info.tab
+      zone('tab:' .. o.t.id, z.x, z.y, z.w, z.h)
+      tab(o.t, x, on, over)
+      if (on or over) and not d then
+        local c = { x = x + wide - 32 * s, y = 6 * s, w = 24 * s, h = 24 * s }
+        zone('tabx:' .. o.t.id, c.x, c.y, c.w, c.h)
+        if inside(c) then box(c.x, c.y, c.w, c.h, C.line) end
+        text(c.x + c.w / 2, c.y + c.h / 2, ICON.cross, 11 * s, C.ink, 5, 'Segoe MDL2 Assets')
+      end
+    end
+  end
+  if d then
+    for i, t in ipairs(info.tabs) do
+      if t.id == d.id then tab(t, math.max(p.x, math.min(st.w - wide, st.x - d.grab)), i == info.tab, false, true) end
     end
   end
   return high
+end
+
+-- What a right-click on a tab offers.
+local function open_menu(id)
+  local at
+  for i, t in ipairs(info.tabs) do if t.id == id then at = i end end
+  if not at then return end
+  local items = { { 'Close', 'Ctrl+W', function() host('hz-tab-close', tostring(id)) end } }
+  if #info.tabs > 1 then items[#items + 1] = { 'Close the others', '', function() host('hz-tab-others', tostring(id)) end } end
+  if at < #info.tabs then items[#items + 1] = { 'Close those to the right', '', function() host('hz-tab-after', tostring(id)) end } end
+  if at > 1 then items[#items + 1] = { 'Move to the start', '', function() host('hz-tab-move', tostring(id), '0') end } end
+  if (info.closed or 0) > 0 then items[#items + 1] = { 'Open the last closed again', 'Ctrl+Shift+T', function() host('hz-tab-reopen') end } end
+  st.menu = { x = st.x, y = st.y, items = items }
+end
+
+local function draw_menu()
+  local m, s = st.menu, st.s
+  local w, row, pad = 290 * s, 34 * s, 6 * s
+  local h = #m.items * row + 2 * pad
+  local x, y = math.max(4 * s, math.min(st.w - w - 4 * s, m.x)), math.max(4 * s, math.min(st.h - h - 4 * s, m.y))
+  box(x - 1 * s, y - 1 * s, w + 2 * s, h + 2 * s, C.line)
+  box(x, y, w, h, C.back)
+  zone('menu', x, y, w, h)
+  for i, it in ipairs(m.items) do
+    local z = { x = x, y = y + pad + (i - 1) * row, w = w, h = row }
+    zone('menu:' .. i, z.x, z.y, z.w, z.h)
+    if inside(z) then box(z.x + 4 * s, z.y, z.w - 8 * s, z.h, C.raised) end
+    text(x + 16 * s, z.y + row / 2, it[1], 15 * s, C.ink, 4)
+    if it[2] ~= '' then text(x + w - 16 * s, z.y + row / 2, it[2], 13 * s, C.muted, 6) end
+  end
 end
 
 ---------------------------------------------------------------- the controls
@@ -144,9 +310,11 @@ local function draw_controls()
   text(60 * s, down + 26 * s, info.title, 17 * s, C.ink, 4, nil, w - 110 * s)
   if info.total > 1 then text(w - 20 * s, down + 26 * s, info.index .. ' / ' .. info.total, 15 * s, C.muted, 6) end
 
-  local top = h - 84 * s
-  box(0, top, w, 84 * s, C.back, 0x38)
-  zone('bar', 0, top, w, 84 * s)
+  local plan = strip_plan()
+  local low = plan and plan.tall or 0
+  local top = h - 84 * s - low
+  box(0, top, w, 84 * s + low, C.back, 0x38)
+  zone('bar', 0, top, w, 84 * s + low)
 
   local pad, sy = 20 * s, top + 18 * s
   local sw = w - 2 * pad
@@ -187,6 +355,7 @@ local function draw_controls()
   x = w - 12 * s
   local function right(id, width, ...) x = x - width * s; button(id, x, y, width * s, ...) end
   right('full', 40, st.full and ICON.window or ICON.full, true)
+  right('strip', 40, ICON.strip, true, info.strip ~= false and C.accent or C.ink)
   if info.doga then right('doga', 40, ICON.open, true) end
   local audio, subs = 0, 0
   for _, t in ipairs(mp.get_property_native('track-list') or {}) do
@@ -199,6 +368,8 @@ local function draw_controls()
   right('o', 64, 'O  ' .. info.o, false, C.accent)
   x = x - 12 * s
   text(x, vy, info.plays == 1 and '1 play' or info.plays .. ' plays', 15 * s, C.muted, 6)
+  if plan then draw_strip(plan, math.floor(h - low + 2 * s)) else drop_strip() end
+  if st.menu then draw_menu() end
 end
 
 render = function()
@@ -206,13 +377,13 @@ render = function()
   if st.w == 0 then return end
   -- While a video is cut, the page has the controls.
   if st.cutting then
-    drop_thumb()
+    drop_thumb(); drop_strip()
     return overlay:remove()
   end
-  if st.shown and mp.get_property('path') then draw_controls() else drop_thumb() end
+  if st.shown and mp.get_property('path') then draw_controls() else drop_thumb(); drop_strip() end
   if st.toast then
     local w = (#st.toast * 8.5 + 32) * st.s
-    local y = (#info.tabs > 1 and 106 or 70) * st.s
+    local y = (#info.tabs > 0 and 106 or 70) * st.s
     box(st.w / 2 - w / 2, y, w, 36 * st.s, C.back, 0x30)
     text(st.w / 2, y + 18 * st.s, st.toast, 16 * st.s, C.ink, 5)
   end
@@ -232,7 +403,7 @@ local function wake()
   st.shown = true
   if hide_timer then hide_timer:kill() end
   hide_timer = mp.add_timeout(1.6, function()
-    local held = st.drag
+    local held = st.drag or st.menu
     for _, z in ipairs(zones) do held = held or (z.id == 'bar' and inside(z)) end
     if held or mp.get_property_bool('pause') then return wake() end
     st.shown = false
@@ -266,6 +437,12 @@ local function drag_volume() mp.set_property_number('volume', math.max(0, math.m
 
 local act = {
   close = function() host('hz-close') end,
+  strip = function()
+    info.strip = info.strip == false
+    strip.jump = true
+    host('hz-strip-on', info.strip and 'yes' or 'no')
+    toast(info.strip and 'Little pictures under the video: on' or 'Little pictures under the video: off')
+  end,
   next = function() host('hz-next') end,
   prev = function() host('hz-prev') end,
   o = function() host('hz-o'); toast('Counted') end,
@@ -289,23 +466,58 @@ local act = {
 local function hit()
   for i = #zones, 1, -1 do if inside(zones[i]) then return zones[i].id end end
 end
+-- On any of these, whatever lies over it.
+local function within(id)
+  for _, z in ipairs(zones) do if z.id == id and inside(z) then return true end end
+end
 
 local click_timer
 mp.add_forced_key_binding('MBTN_LEFT', 'hz-left', function(e)
   if e.event == 'down' then
     local id = st.shown and hit() or nil
-    if id == 'seek' then st.drag = 'seek'
+    if st.menu then
+      local it = st.menu.items[tonumber(id and id:match('^menu:(%d+)') or 0)]
+      if it then st.menu = nil; it[3]() elseif id ~= 'menu' then st.menu = nil end
+      return wake()
+    end
+    if id == 'seek' then st.drag, st.seek_at = 'seek', seek_time()
+    elseif id == 'strip' then
+      st.drag, st.held = 'strip', { x = st.x, from = strip.x, over = strip.over, moved = false }
+      strip.goal = strip.x
+    elseif id and id:match('^tab:') then
+      -- Like in a browser: it comes to the front as it's pressed, and can be dragged along from there.
+      local n, p = tonumber(id:match('%d+')), tab_plan()
+      st.tabs_at = st.tabs_first
+      for i, t in ipairs(info.tabs) do
+        if t.id == n then st.drag, st.held = 'tab', { id = n, i = i, x = st.x, grab = st.x - (p.x + (i - st.tabs_first) * p.wide), moved = false } end
+      end
+      host('hz-tab', tostring(n))
     elseif id == 'volume' then st.drag = 'volume'; drag_volume()
     elseif act[id] then act[id]()
-    elseif id and id:match('^tabx?:') then host(id:match('^tabx') and 'hz-tab-close' or 'hz-tab', id:match('%d+'))
+    elseif id and id:match('^tabx:') then host('hz-tab-close', id:match('%d+'))
     elseif not id then
       -- wait a moment, so a double-click doesn't also pause
       if click_timer then click_timer:kill() end
       click_timer = mp.add_timeout(0.22, function() click_timer = nil; play_pause() end)
     end
   elseif e.event == 'up' then
-    if st.drag == 'seek' then mp.commandv('seek', seek_time(), 'absolute+exact') end
-    st.drag = nil
+    local p = st.drag == 'strip' and not st.held.moved and st.held.over and strip_plan()
+    if st.drag == 'seek' then mp.commandv('seek', seek_time(), 'absolute+exact')
+    -- The very picture that was clicked.
+    elseif p then strip.hand = 0; mp.commandv('seek', (st.held.over + 0.5) * p.dur / p.n, 'absolute+keyframes')
+    elseif st.drag == 'strip' then strip.hand = mp.get_time() + 4
+    elseif st.drag == 'tab' and st.held.moved and st.held.to and st.held.to ~= st.held.i then
+      for i, t in ipairs(info.tabs) do
+        if t.id == st.held.id then
+          local front = info.tabs[info.tab]
+          table.insert(info.tabs, math.min(st.held.to, #info.tabs), table.remove(info.tabs, i))
+          for k, o in ipairs(info.tabs) do if o == front then info.tab = k end end
+          break
+        end
+      end
+      host('hz-tab-move', tostring(st.held.id), tostring(st.held.to - 1))
+    end
+    st.drag, st.held = nil, nil
   end
   wake()
 end, { complex = true })
@@ -323,12 +535,27 @@ bind('MBTN_MID', function()
   local id = st.shown and hit()
   if id and id:match('^tabx?:') then host('hz-tab-close', id:match('%d+')) end
 end)
-bind('Ctrl+TAB', function() host('hz-tab-next') end)
-bind('Ctrl+Shift+TAB', function() host('hz-tab-prev') end)
-bind('Ctrl+w', function() host('hz-tab-close') end)
+bind('MBTN_RIGHT', function()
+  local id = st.shown and not st.drag and hit()
+  st.menu = nil
+  if id and id:match('^tabx?:') then open_menu(tonumber(id:match('%d+'))) end
+  wake()
+end)
+-- As in a browser. (With Caps Lock on, a letter arrives as a capital.)
+bind({ 'Ctrl+TAB', 'Ctrl+PGDWN', 'Alt+RIGHT' }, function() host('hz-tab-next') end)
+bind({ 'Ctrl+Shift+TAB', 'Ctrl+PGUP', 'Alt+LEFT' }, function() host('hz-tab-prev') end)
+bind({ 'Alt+Shift+RIGHT', 'Ctrl+Shift+PGDWN' }, function() host('hz-tab-right'); wake() end, again)
+bind({ 'Alt+Shift+LEFT', 'Ctrl+Shift+PGUP' }, function() host('hz-tab-left'); wake() end, again)
+bind({ 'Ctrl+w', 'Ctrl+W', 'Ctrl+F4' }, function() host('hz-tab-close') end)
+bind('Ctrl+t', act.close)
+bind('Ctrl+T', function() host('hz-tab-reopen') end)
+for i = 1, 9 do bind('Ctrl+' .. i, function() host('hz-tab-nth', tostring(i)) end) end
+bind('t', act.strip)
 bind('a', act.autoplay)
 bind({ 'MBTN_BACK', 'BS' }, act.close)
-bind('ESC', function() if st.full then act.full() else act.close() end end)
+bind('ESC', function()
+  if st.menu then st.menu = nil; render() elseif st.full then act.full() else act.close() end
+end)
 bind({ 'SPACE', 'k', 'PLAYPAUSE' }, play_pause)
 bind({ 'f', 'ENTER', 'F11' }, act.full)
 bind('LEFT', function() seek(-5) end, again)
@@ -337,8 +564,18 @@ bind('Ctrl+LEFT', function() seek(-60) end, again)
 bind('Ctrl+RIGHT', function() seek(60) end, again)
 bind({ ',', 'Shift+LEFT' }, function() mp.commandv('frame-back-step') end, again)
 bind({ '.', 'Shift+RIGHT' }, function() mp.commandv('frame-step') end, again)
-bind({ 'UP', 'WHEEL_UP' }, function() volume(5) end, again)
-bind({ 'DOWN', 'WHEEL_DOWN' }, function() volume(-5) end, again)
+bind('UP', function() volume(5) end, again)
+bind('DOWN', function() volume(-5) end, again)
+-- The wheel is the volume, but over the strip or the tabs it goes along them.
+local function wheel(by)
+  if st.shown and within('strip') then
+    scroll_strip(by * 150 * st.s); wake()
+  elseif st.shown and within('tabs') then
+    st.tabs_at = math.max(1, math.min(#info.tabs, (st.tabs_first or 1) + by)); wake()
+  else volume(-5 * by) end
+end
+bind({ 'WHEEL_UP', 'WHEEL_LEFT' }, function() wheel(-1) end, again)
+bind({ 'WHEEL_DOWN', 'WHEEL_RIGHT' }, function() wheel(1) end, again)
 bind('m', act.mute)
 bind({ 'PGDWN', 'n', 'NEXT' }, act.next)
 bind({ 'PGUP', 'p', 'PREV' }, act.prev)
@@ -361,6 +598,9 @@ mp.observe_property('mouse-pos', 'native', function(_, m)
   if m.x == st.x and m.y == st.y then return end
   st.x, st.y = m.x, m.y
   if st.drag == 'volume' then drag_volume() end
+  if st.held and math.abs(st.x - st.held.x) > 5 * st.s then st.held.moved = true end
+  if st.drag == 'strip' and st.held.moved then strip.goal = st.held.from - (st.x - st.held.x) end
+  if st.drag == 'seek' then st.seek_at = seek_time() end
   if st.drag == 'seek' then mp.commandv('seek', seek_time(), 'absolute+keyframes') end
   wake()
 end)
@@ -379,6 +619,12 @@ end)
 for _, p in ipairs({ 'pause', 'duration', 'speed', 'mute', 'volume', 'track-list' }) do
   mp.observe_property(p, 'native', function() if st.shown then render() end end)
 end
+-- Its pictures belong to the engine's other side, which lets go of them a while after the video is gone.
+mp.observe_property('path', 'string', function(_, path)
+  if strip.path == path then return end
+  strip.sig, strip.path, strip.addr = nil, nil, nil
+  drop_strip()
+end)
 mp.observe_property('eof-reached', 'bool', function(_, v)
   -- Not while the bar is held at the very end.
   if v and not st.drag then host('hz-ended', mp.get_property('path') or '') end
@@ -388,6 +634,7 @@ mp.add_periodic_timer(0.25, function() if st.shown and mp.get_property('path') t
 mp.register_script_message('hz-info', function(json)
   local v = utils.parse_json(json)
   if not v then return end
+  if v.title ~= info.title or v.tab ~= info.tab then strip.hand = 0 end
   local fresh = v.title ~= info.title or v.index ~= info.index or v.tab ~= info.tab or #v.tabs ~= #info.tabs
   info = v
   if v.resumed then toast('Picked up where you left off. Home starts over.') end
@@ -396,7 +643,7 @@ end)
 
 mp.register_script_message('hz-cutting', function(v)
   st.cutting = v == 'yes'
-  st.toast = nil
+  st.toast, st.menu, st.drag, st.held = nil, nil, nil, nil
   render()
 end)
 
