@@ -473,6 +473,13 @@ end
 
 local click_timer
 mp.add_forced_key_binding('MBTN_LEFT', 'hz-left', function(e)
+  -- Where the mouse is now: on a busy PC the last place heard of can be an old one, and a click would count as a drag.
+  local m = mp.get_property_native('mouse-pos')
+  if m and (m.x ~= st.x or m.y ~= st.y) then
+    st.x, st.y = m.x, m.y
+    if st.held and math.abs(st.x - st.held.x) > 5 * st.s then st.held.moved = true end
+    if e.event == 'down' then render() end
+  end
   if e.event == 'down' then
     local id = st.shown and hit() or nil
     if st.menu then
