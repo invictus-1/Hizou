@@ -1,14 +1,15 @@
-// The Bin and the strip of small pictures on the PC, on a copy of a demo library: node tests/bin.mjs <demo library folder> <work folder>
+// The Bin and the strip of small pictures on the PC, on a copy of a demo library: node tests/bin.mjs <demo library folder> <work folder> [page | stops]
 // The program is stopped in the middle of restoring and of deleting too. Needs `npx tauri build --no-bundle` first.
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { launch, sleep, soon } from './drive.mjs';
 
-const [demo, root] = process.argv.slice(2);
+const [demo, root, only] = process.argv.slice(2), part = (p) => !only || only === p;
 const work = join(root, 'b' + Date.now()), data = join(work, 'data'), lib = join(work, 'lib'), vault = join(work, 'vault'), out = join(work, 'out');
 for (const d of [data, vault, out]) mkdirSync(d, { recursive: true });
-cpSync(demo, lib, { recursive: true, filter: () => true }); // (without the filter, Node stops without a word on folders with Japanese names)
+// (The part about stopping has one video: covers of more only take time.)
+cpSync(demo, lib, { recursive: true, filter: (f) => only !== 'stops' || !/Travel|Clips[\\/](?!Waves)/.test(relative(demo, f)) }); // (without the filter, Node stops without a word on folders with Japanese names)
 // More pictures, so that stopping lands in the middle.
 for (let i = 1; i <= 120; i++) cpSync(join(demo, 'Sketchbook', 'Fox.png'), join(lib, 'Many', `Copy ${i}.png`));
 const PASSWORD = 'moon rabbit 12';
@@ -31,8 +32,8 @@ const shot = (n) => h.shot(join(work, n + '.png'));
 try {
   await h.until(`document.querySelector('.hz-welcome')`);
   await h.invoke('add_root', { path: lib });
-  await h.remap(`localStorage.setItem('hizou.home','false')`);
-  await h.until(`document.querySelectorAll('.hz-card').length >= 5`); await h.until(`!document.querySelector('.hz-job')`, 120000); await h.calm();
+  await h.remap(`localStorage.setItem('hizou.home','false'); localStorage.setItem('hizou.view','{"t":"images"}')`);
+  await h.until(`document.querySelectorAll('.hz-card').length >= 5`); await h.until(`!document.querySelector('.hz-job')`, 200000); await h.calm();
   await page('bin'); await shot('1-empty');
   check('an empty Bin says what it is for', /stays here for 30 days/.test(await h.run(`return document.querySelector('.hz-bin').textContent`)));
 
@@ -46,6 +47,7 @@ try {
   check('everything is only in Hizou', now.every((r) => r[23] === 2) && !walk(lib).length, `${all} files, ${walk(lib).length} left outside`);
   const of = (n) => now.find((r) => r[5] === n);
 
+  if (part('page')) {
   // One picture, one video, through the page
   await h.invoke('delete_files', { files: [of('Moth.jpg')[0], of('Waves.mp4')[0], of('Fox.png')[0]] });
   let b = await bin();
@@ -68,6 +70,8 @@ try {
   check('a made-up key reaches nothing', r1.done === 0 && r1.failed === made.length && existsSync(join(data, 'library.vdb')) && walk(vault).length === size && (await rows()).filter((r) => !r[11]).length === live && names(await bin()) === 'Waves.mp4');
   await h.invoke('bin_restore', { keys: (await bin()).map((x) => x.key) });
 
+  }
+  if (part('stops')) {
   // Stopped in the middle
   now = await rows(); const many = now.filter((r) => /^Copy /.test(r[5])).map((r) => r[0]), whole = now.filter((r) => !r[11]).length;
   const count = async () => { now = await rows(); const l = now.filter((r) => !r[11]).length, t = (await bin()).filter((x) => !x.older).length; return [l, t]; };
@@ -85,13 +89,16 @@ try {
   h.invoke('bin_delete', { keys }).catch(() => {}); await sleep(25); await h.close(); h = await launch(data); await enter(); await idle();
   const left = await bin(), back = await h.invoke('bin_restore', { keys: left.map((x) => x.key) });
   check('stopped while deleting for good: the rest comes back', back.done === left.length && !back.failed, `${left.length} of ${many.length} were left, ${JSON.stringify(back)}`);
-  const alive = (await rows()).filter((r) => !r[11]).length; check('nothing else is missing', alive === whole - many.length + left.length, `${alive}`);
+  const live = (await rows()).filter((r) => !r[11]).length; check('nothing else is missing', live === whole - many.length + left.length, `${live}`);
+  }
 
   // Every byte
+  const alive = (await rows()).filter((r) => !r[11]).length;
   await h.invoke('vault_export', { files: (await rows()).filter((r) => !r[11]).map((r) => r[0]), to: out }); await idle();
   const right = new Set(was.values()), wrong = walk(out).filter((f) => !right.has(hash(f)));
   check('what came back is the same to the byte', walk(out).length === alive && !wrong.length, `${walk(out).length} copies, ${wrong.length} wrong`);
 
+  if (part('page')) {
   // The strip
   await page('images'); await h.until(`document.querySelectorAll('.hz-card').length>5`);
   await h.reload(`localStorage.setItem('hizou.taps','{"image":"open","video":"details"}')`); await h.until(`document.querySelectorAll('.hz-card').length>5`); await h.calm();
@@ -103,6 +110,7 @@ try {
   check('a small picture opens it', await soon(async () => parseInt(await spot()) === parseInt(first) + 1), `${first} → ${await spot()}`);
   await h.key('t', 'KeyT', 84); await h.calm(); check('T hides the strip', !(await h.run(`return !!document.querySelector('.hz-film')`))); await h.key('t', 'KeyT', 84); await h.calm();
   check('and shows it again', await h.run(`return !!document.querySelector('.hz-film button.on')`));
+  }
   const odd = h.errors.filter((e) => !/Failed to load resource|vault\.localhost|favicon/.test(e)); check('no errors on the page', !odd.length, odd.slice(0, 3).join(' | '));
 } catch (e) { fails++; console.log('FAIL stopped: ' + (e.stack ?? e)); await shot('x').catch(() => {}); }
 await h.close();

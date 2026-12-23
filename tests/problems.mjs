@@ -34,7 +34,7 @@ try {
   check('it starts empty and is on', (await h.invoke('problem_log')).on && !(await entries()).length);
   await h.run(`localStorage.setItem('hizou.home','false')`);
   await h.invoke('add_root', { path: vids }); await h.remap();
-  await h.until(`document.querySelectorAll('.hz-card').length >= 1 && !document.querySelector('.hz-job')`, 60000); await h.calm();
+  await h.until(`document.querySelectorAll('.hz-card').length >= 1 && !document.querySelector('.hz-job')`, 200000); await h.calm();
   // (The file that is no video may not be in the library. Then one that has just gone away.)
   const listed = (await rows()).some((r) => r[5] === 'quartz heron.mp4');
   console.log('     the broken file is ' + (listed ? '' : 'not ') + 'in the library');

@@ -2,15 +2,20 @@
 // Used by the scripts beside it; never touches the real library.
 // Nothing here waits a fixed time for something to happen: a slow PC gets the time it needs, and a quick one goes on at once.
 import { spawn } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+import { existsSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
-import { resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 
 /**
  * A video or a picture that can be read in this file, by what always stands around its marks. Four letters alone come
  * up by chance in what's encrypted: about once in fifty runs with 80 MB of it (seen 2026-12-17).
  */
 export const readable = (b) => ['ftypisom', 'ftypiso5', 'ftypiso6', 'ftypmp42', 'WEBVTT', '\x00\x10JFIF\x00'].some((x) => b.includes(x, 0, 'latin1')) || [['moof', 'mfhd', 8], ['Lavc', '.', 6]].some(([x, next, at]) => { for (let i = b.indexOf(x, 0, 'latin1'); i >= 0; i = b.indexOf(x, i + 1, 'latin1')) if (b.toString('latin1', i + at, i + at + next.length) === next) return true; return false; });
+
+/** Every line says when it came, so a slow step can be found. */
+const began = Date.now(), print = console.log;
+console.log = (...a) => print(...a, `  +${((Date.now() - began) / 1000).toFixed(1)}`);
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -38,9 +43,15 @@ const RESTS = `return new Promise((ok) => {
 /** Work that goes on for long behind the page. */
 const LONG = /\/(scan|make_media|plugin%3Aevent)/;
 
+/**
+ * With HIZOU_TEST_NO_FFMPEG=1 Hizou finds no ffmpeg, like on most people's PCs, and makes covers and little pictures with the
+ * player instead. Much less work for tests that aren't about previews. The others run as on a PC that has it.
+ */
+const NO_FFMPEG = process.env.HIZOU_TEST_NO_FFMPEG ? { PATH: process.env.PATH.split(delimiter).filter((d) => d && !existsSync(join(d, 'ffmpeg.exe')) && !existsSync(join(d, 'ffprobe.exe'))).join(delimiter) } : {};
+
 export async function launch(data, { exe = 'src-tauri/target/release/hizou.exe', port = PORT, args = [], env = {} } = {}) {
   const started = performance.now();
-  const app = spawn(resolve(exe), args, { env: { ...process.env, ...env, HIZOU_DATA: resolve(data), HIZOU_E2E_PORT: String(port) }, stdio: 'ignore' });
+  const app = spawn(resolve(exe), args, { env: { ...process.env, ...NO_FFMPEG, ...env, HIZOU_DATA: resolve(data), HIZOU_E2E_PORT: String(port) }, stdio: 'ignore' });
   let page;
   for (let i = 0; i < 1200 && !page; i++) { // up to a minute: a busy PC can be slow
     await sleep(50);
@@ -97,8 +108,22 @@ export async function launch(data, { exe = 'src-tauri/target/release/hizou.exe',
   };
   /** Until this video is on and has begun: before that, its keys do nothing. Returns where it is, in seconds. */
   const plays = (name) => soon(async () => (String(await mpv('get_property', 'path')).includes(name) && (await mpv('get_property', 'time-pos'))) || 0, 30000);
+  /** One PowerShell (player-input.ps1) for the player's window and for pictures of the whole one, for as long as Hizou runs. */
+  let hands, answers, turn = Promise.resolve();
+  const input = (what) => (turn = turn.catch(() => {}).then(async () => {
+    if (!hands) {
+      hands = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', resolve(import.meta.dirname, 'player-input.ps1'), '-ProcessId', String(app.pid)], { stdio: ['pipe', 'pipe', 'inherit'] });
+      answers = createInterface({ input: hands.stdout })[Symbol.asyncIterator]();
+    }
+    hands.stdin.write(what + '\n');
+    const { value, done } = await answers.next();
+    if (done) throw new Error('the helper for the player is gone');
+    const said = value.slice(0, -1);
+    if (said.startsWith('!')) throw new Error(said.slice(1));
+    return said.split('|');
+  }));
   return {
-    app, send, run, errors, started, port, calm, mpv, plays,
+    app, send, input, run, errors, started, port, calm, mpv, plays,
     /** Asks Hizou. While it's busy with something else, it's asked again, as a person would. */
     invoke: async (cmd, args = {}) => {
       for (const t = Date.now(); ; await sleep(150)) try { return await run(`return await window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)})`); } catch (e) { if (!/still busy/.test(e.message) || Date.now() - t > 90000) throw e; }
@@ -108,12 +133,14 @@ export async function launch(data, { exe = 'src-tauri/target/release/hizou.exe',
     /** Loads it again so new library folders show. */
     remap: (code = '') => anew(`${code}; setTimeout(() => window.__TAURI_INTERNALS__.invoke('remap'), 0)`),
     until: async (code, ms = 30000) => { for (const t = Date.now(); Date.now() - t < ms; await sleep(50)) if (await run(`return !!(${code})`).catch(() => false)) return; throw new Error('Timed out waiting for: ' + code); },
+    /** The whole window as Windows has it, video included. */
+    photo: (file) => input('shot ' + resolve(file)),
     shot: async (file) => writeFileSync(file, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64')),
     key: async (key, code = key, vk = 0, modifiers = 0) => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, modifiers }); },
     /** Ends it, and waits until its browser part is gone too: that holds its files for a moment. */
     close: async () => {
       const gone = app.exitCode !== null || app.signalCode !== null ? null : new Promise((r) => app.once('exit', r));
-      app.kill(); await gone; ws.close(); line?.destroy();
+      app.kill(); await gone; ws.close(); line?.destroy(); hands?.stdin.end();
       await soon(() => fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(500) }).then(() => false, (e) => e.name !== 'TimeoutError'), 10000);
     },
   };

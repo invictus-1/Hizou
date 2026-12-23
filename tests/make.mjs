@@ -1,4 +1,4 @@
-// The slower tools for videos on the PC, on made-up ones only: node tests/make.mjs <empty work folder>
+// The slower tools for videos on the PC, on made-up ones only: node tests/make.mjs <empty work folder> [exact | others | vault]
 // Cuts at the exact picture, crops, changes the speed, the volume and the size, joins ones that don't match, takes
 // an old kind (AVI), and does it again with Maximum security on. Needs ffmpeg.
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -6,16 +6,18 @@ import { mkdirSync, readdirSync, readFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { launch, readable, sleep, soon } from './drive.mjs';
 
+const only = process.argv[3], part = (p) => !only || only === p;
 const work = resolve(process.argv[2]), data = join(work, 'data'), vids = join(work, 'vids'), vault = join(work, 'vault');
 for (const d of [data, vids, vault]) mkdirSync(d, { recursive: true });
 const ff = (...a) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...a]);
 const test = (s, d, hz) => ['-f', 'lavfi', '-i', `testsrc2=s=${s}:r=25:d=${d}`, '-f', 'lavfi', '-i', `sine=f=${hz}:r=48000:d=${d}`];
 const X264 = ['-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-g', '100', '-keyint_min', '100', '-sc_threshold', '0', '-bf', '3', '-c:a', 'aac'];
 ff(...test('1920x1080', 20, 440), ...X264, join(vids, 'coast.mp4'));
-ff(...test('480x640', 8, 660), ...X264, join(vids, 'tall.mp4'));
-ff(...test('640x480', 12, 550), '-c:v', 'mpeg4', '-q:v', '4', '-bf', '0', '-c:a', 'libmp3lame', join(vids, 'old.avi'));
+if (part('others')) ff(...test('480x640', 8, 660), ...X264, join(vids, 'tall.mp4'));
+if (part('others')) ff(...test('640x480', 12, 550), '-c:v', 'mpeg4', '-q:v', '4', '-bf', '0', '-c:a', 'libmp3lame', join(vids, 'old.avi'));
 const probe = (f, what, stream = 'v') => execFileSync('ffprobe', ['-v', 'error', '-select_streams', stream, '-show_entries', what, '-of', 'csv=p=0', join(vids, f)]).toString().trim().replace(/,+$/, '');
 const dur = (f) => Number(probe(f, 'format=duration'));
+const START = readdirSync(vids).length;
 /** How loud, in dB. */
 const loud = (f) => Number(/mean_volume: (-?[\d.]+)/.exec(spawnSync('ffmpeg', ['-hide_banner', '-i', join(vids, f), '-af', 'volumedetect', '-vn', '-f', 'null', '-'], { encoding: 'utf8' }).stderr)?.[1]);
 /** Where a video can be cut without making it again. (How ffmpeg places them depends on the PC's number of threads.) */
@@ -28,7 +30,7 @@ const apart = (a, b) => a.reduce((s, v, k) => s + Math.abs(v - b[k]), 0) / a.len
 let fails = 0;
 const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name} ${extra}`); if (!ok) fails++; };
 const h = await launch(data);
-const shot = (n) => execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'tests/window-shot.ps1', '-ProcessId', String(h.app.pid), '-Out', join(work, n + '.png')]);
+const shot = (n) => h.photo(join(work, n + '.png'));
 const has = (sel) => h.run(`return !!document.querySelector(${JSON.stringify(sel)})`);
 const text = (sel) => h.run(`return document.querySelector(${JSON.stringify(sel)})?.textContent ?? ''`);
 const button = (t, within = 'body') => h.run(`const b=[...document.querySelectorAll(${JSON.stringify(within + ' button')})].find(b=>b.textContent.trim().startsWith(${JSON.stringify(t)})||b.title===${JSON.stringify(t)}||b.getAttribute('aria-label')===${JSON.stringify(t)}); if(!b) throw new Error('no button '+${JSON.stringify(t)}); if(b.disabled) throw new Error('button off: '+${JSON.stringify(t)}); b.click()`);
@@ -60,9 +62,10 @@ try {
   await h.run(`localStorage.setItem('hizou.home','false'); localStorage.setItem('hizou.view','{"t":"videos"}'); localStorage.setItem('hizou.sort','{"by":"name","desc":false,"seed":1}')`);
   await h.invoke('add_root', { path: vids });
   await h.remap();
-  await h.until(`document.querySelectorAll('.hz-card').length === 3 && !document.querySelector('.hz-job')`, 90000); await h.calm();
+  await h.until(`document.querySelectorAll('.hz-card').length === ${START} && !document.querySelector('.hz-job')`, 200000); await h.calm();
   const before = Object.fromEntries(readdirSync(vids).map((f) => [f, readFileSync(join(vids, f))]));
 
+  if (part('exact')) {
   // At the exact picture
   const keys = places('coast.mp4');
   await open('coast'); await drag('a', 0.27);
@@ -75,7 +78,7 @@ try {
   check('with it, it stays where it is dropped', Math.abs(a - 5.4) < 0.15 && Math.abs(b - 12.2) < 0.15, `${a} ${b}`);
   check('an arrow goes one picture on', Math.abs(a - step - 0.04) < 0.011, a - step);
   check('it says that it takes longer', /made again/.test(await text('.hz-cut-note')), await text('.hz-cut-note'));
-  shot('1-exact');
+  await shot('1-exact');
   await button('Save as new clip'); await said('The new video is saved.', 180000);
   check('exactly that long', Math.abs(dur('coast clip.mp4') - (b - a)) < 0.06, `${dur('coast clip.mp4')} ${b - a}`);
   // Not the one before or after it. (ffmpeg takes the first one from that moment on, so ask for a little earlier.)
@@ -83,9 +86,9 @@ try {
   check('it begins with that picture', that < prev / 2 && that < next / 2, `${prev} ${that} ${next}`);
 
   // Everything else at once
-  await open('coast'); await button('Crop'); await h.until(`document.querySelector('.hz-cut-cropbox canvas')`); await h.calm(); shot('2-crop');
-  await chip('Square'); await h.calm(); await button('Use this part'); await h.calm(); shot('3-cropped');
-  await button('Turn'); await h.calm(); shot('4-turned');
+  await open('coast'); await button('Crop'); await h.until(`document.querySelector('.hz-cut-cropbox canvas')`); await h.calm(); await shot('2-crop');
+  await chip('Square'); await h.calm(); await button('Use this part'); await h.calm(); await shot('3-cropped');
+  await button('Turn'); await h.calm(); await shot('4-turned');
   await button('Speed'); await chip('2×'); await button('Volume');
   await h.run(`const i=document.querySelector('.hz-cut-loud input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'50'); i.dispatchEvent(new Event('input',{bubbles:true}))`); await h.calm();
   await button('Smaller'); await h.calm(); await chip('480p'); await h.calm();
@@ -95,7 +98,7 @@ try {
   const tick = async () => [secs((await text('.hz-cut-time')).split(' / ')[0]), performance.now() / 1000];
   await button('Play what stays (Space)'); await soon(async () => (await tick())[0] > 0.5); const one = await tick(); await sleep(2000); const two = await tick(); await h.key(' ', 'Space', 32);
   const went = (two[0] - one[0]) / (two[1] - one[1]);
-  check('it plays twice as fast', went > 1.5 && went < 2.5, went); shot('5-all');
+  check('it plays twice as fast', went > 1.5 && went < 2.5, went); await shot('5-all');
   await h.until(`!document.querySelector('.hz-toast')`); await button('Save as new clip'); await said('The new video is saved.', 180000);
   check('the right size and length', probe('coast clip (2).mp4', 'stream=width,height') === '480,480' && Math.abs(dur('coast clip (2).mp4') - 10) < 0.1, `${probe('coast clip (2).mp4', 'stream=width,height')} ${dur('coast clip (2).mp4')}`);
   check('the right part of the picture, turned', apart(gray('coast clip (2).mp4', 2), gray('coast.mp4', 4, 'crop=1080:1080,transpose=1,')) < 6, apart(gray('coast clip (2).mp4', 2), gray('coast.mp4', 4, 'crop=1080:1080,transpose=1,')));
@@ -107,8 +110,10 @@ try {
   const again = secs(await at(0)); check('off again, the handle goes to a place that can be cut', Math.abs(again - nearest(keys, 5.4)) < 0.02, again);
   await button('Start over'); await h.calm(); await h.key('Escape', 'Escape', 27); await h.calm();
 
+  }
+  if (part('others')) {
   // An old kind that can't be cut as it is
-  await open('old'); check('AVI opens, and is made again', /can't be cut as it is/.test(await text('.hz-cut-note')), await text('.hz-cut-note')); shot('6-avi');
+  await open('old'); check('AVI opens, and is made again', /can't be cut as it is/.test(await text('.hz-cut-note')), await text('.hz-cut-note')); await shot('6-avi');
   await drag('a', 0.4); await button('Replace'); await said('in the Bin for 30 days', 180000);
   const now = readdirSync(vids).find((f) => f.startsWith('old')); check('it became an ordinary video', now === 'old.mp4' && Math.abs(dur(now) - 7.2) < 0.2, files());
   const bin = (await h.invoke('bin_list')).all; check('the old one is in the Bin', bin.length === 1 && bin[0].older, JSON.stringify(bin));
@@ -118,7 +123,7 @@ try {
   // Joining ones that don't match
   const select = (names) => h.run(`for (const n of ${JSON.stringify(names)}) { const c=[...document.querySelectorAll('.hz-card')].find(c=>c.querySelector('.hz-name').textContent===n); c.querySelector('.hz-pic').dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true})); await new Promise(r=>setTimeout(r,120)); }`);
   await select(['coast', 'tall']); await button('Join', '.hz-picked'); await h.until(`document.querySelector('.hz-join .hz-wrong')`);
-  await h.run(`[...document.querySelectorAll('.hz-join .hz-check')].find(l=>/Make them again/.test(l.textContent)).querySelector('input').click()`); await h.calm(); shot('7-join');
+  await h.run(`[...document.querySelectorAll('.hz-join .hz-check')].find(l=>/Make them again/.test(l.textContent)).querySelector('input').click()`); await h.calm(); await shot('7-join');
   await button('Join', '.hz-join'); await said('The new video is saved.', 240000);
   check('joined, as big as the first', Math.abs(dur('coast joined.mp4') - 28) < 0.2 && probe('coast joined.mp4', 'stream=width,height') === '1920,1080', `${dur('coast joined.mp4')} ${probe('coast joined.mp4', 'stream=width,height')}`);
   if (await has('.hz-picked')) await button('Done', '.hz-picked'); await h.calm();
@@ -129,6 +134,8 @@ try {
   await h.invoke('cut_save', { wish }); check('it is at work', !!(await soon(async () => (await h.invoke('vault_status')).running))); await h.invoke('vault_stop'); await idle();
   check('stopped: nothing new, nothing gone', files() === n && readFileSync(join(vids, 'coast.mp4')).equals(before['coast.mp4']), files());
 
+  }
+  if (part('vault')) {
   // With Maximum security on
   const WORD = 'moon rabbit 12';
   await h.invoke('gate_set', { old: '', new: WORD });
@@ -138,7 +145,7 @@ try {
   await h.invoke('vault_folder', { path: vault });
   await h.invoke('vault_guard', { root: 1, guard: 2 }); await h.invoke('vault_encrypt'); await idle(240000);
   await h.invoke('vault_remove_originals', { password: WORD, forGood: true }); await idle();
-  await h.reload(); await h.until(`document.querySelectorAll('.hz-card').length >= 3`, 30000); await h.calm();
+  await h.reload(); await h.until(`document.querySelectorAll('.hz-card').length >= ${START}`, 30000); await h.calm();
   const walk = (dir) => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)])) : []);
   const bare = () => [...walk(vault), ...walk(vids), ...walk(join(data, 'media'))].filter((f) => { try { return readable(readFileSync(f)); } catch { return false; } });
   check('only Hizou has them now', !bare().length, bare().join());
@@ -146,10 +153,12 @@ try {
   await h.until(`!document.querySelector('.hz-toast')`); await button('Save as new clip'); let seen = [];
   for (let k = 0; k < 400; k++) { seen = bare(); if (seen.length || /is saved/.test(await text('.hz-toast'))) break; await sleep(120); }
   check('nothing of it can be read on the disk, not even meanwhile', !seen.length, seen.join()); await idle(180000);
-  const made = (await rows()).find((r) => /^coast clip/.test(r[5]) && r[23] === 2 && r[12] === 1440);
-  check('the new one is only in the vault', !!made && made[13] === 1080 && Math.abs(made[14] - 20) < 0.2, JSON.stringify(made)); shot('8-vault');
+  // (Its length is written down with its cover, a moment later.)
+  const made = await soon(async () => (await rows()).find((r) => /^coast clip/.test(r[5]) && r[23] === 2 && r[12] === 1440 && r[14]), 60000) ?? (await rows()).find((r) => /^coast clip/.test(r[5]));
+  check('the new one is only in the vault', !!made && made[13] === 1080 && Math.abs(made[14] - 20) < 0.2, JSON.stringify(made)); await shot('8-vault');
+  }
   const errors = h.errors.filter((e) => !/vault\.localhost|media\.hizou/.test(e));
   check('no errors in the page', !errors.length, errors.join(' | '));
-} catch (e) { console.log('FAIL', e.stack ?? e); shot('failed'); fails++; } finally { await h.close(); }
+} catch (e) { console.log('FAIL', e.stack ?? e); await shot('failed').catch(() => {}); fails++; } finally { await h.close(); }
 console.log(fails ? `${fails} failed` : 'all good');
 process.exit(fails ? 1 : 0);

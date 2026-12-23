@@ -7,7 +7,9 @@ const k = (key, ...m) => playerKey({ key, ctrlKey: m.includes('c'), altKey: m.in
 const want = { 'Ctrl+TAB': k('Tab', 'c'), 'Ctrl+Shift+TAB': k('Tab', 'c', 's'), 'Alt+Shift+LEFT': k('ArrowLeft', 'a', 's'), 'Ctrl+T': k('T', 'c', 's'), 'Ctrl+w': k('w', 'c'), 'Ctrl+3': k('3', 'c'), SPACE: k(' '), ESC: k('Escape'), O: k('O', 's'), PGDWN: k('PageDown'), ENTER: k('Enter'), 'Ctrl+F4': k('F4', 'c'), 'Shift+RIGHT': k('ArrowRight', 's') };
 for (const [a, b] of Object.entries(want)) assert.equal(b, a);
 assert.equal(k('Control', 'c'), null);
+console.log(`ok   ${Object.keys(want).length} keys have the player's names, Ctrl alone has none`);
 // Every key the player listens to has a name that can come out of this.
 const lua = readFileSync(new URL('../src-tauri/player/player.lua', import.meta.url), 'utf8');
 for (const key of ['Ctrl+TAB', 'Ctrl+Shift+TAB', 'Alt+Shift+LEFT', 'Ctrl+T', 'Ctrl+w', 'SPACE', 'ESC', 'PGDWN', 'ENTER', 'Shift+RIGHT']) assert.ok(lua.includes(`'${key}'`), key);
+console.log('ok   the player listens to those names');
 console.log('all good');

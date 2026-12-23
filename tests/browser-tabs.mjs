@@ -1,6 +1,6 @@
 // Tabs as in a browser, the strip of little pictures and the wall, with real keys and a real mouse. Only in a test PC,
 // on the library tests/tour.mjs left: node tests/browser-tabs.mjs <work folder>
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { launch, sleep, soon } from './drive.mjs';
 
@@ -8,14 +8,13 @@ const work = process.argv[2];
 let fails = 0;
 const check = (name, ok, extra = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name} ${extra}`); if (!ok) fails++; };
 const h = await launch(work + '/tour-data');
-const ps = (file, ...a) => execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', `tests/${file}`, '-ProcessId', String(h.app.pid), ...a]).toString().trim().split(/\r?\n/);
 // One helper for all of it: starting PowerShell for each key took a second or two.
 const hands = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'tests/real-input.ps1', '-ProcessId', String(h.app.pid)], { stdio: ['pipe', 'pipe', 'inherit'] });
 const answers = createInterface({ input: hands.stdout })[Symbol.asyncIterator]();
 /** Does it, and gives what it says, piece by piece. */
 const began = Date.now();
 const real = async (what) => { if (process.env.HZ_SAY) console.log(((Date.now() - began) / 1000).toFixed(1), what); hands.stdin.write(what + '\n'); for (;;) { const { value, done } = await answers.next(); if (done) throw Error('the helper for keys and mouse is gone'); if (value.endsWith('#')) return value.slice(0, -1).split('|'); } };
-const shot = (name) => ps('window-shot.ps1', '-Out', `${work}/${name}.png`);
+const shot = (name) => h.photo(`${work}/${name}.png`);
 const mpv = h.mpv, where = () => mpv('get_property', 'time-pos');
 const rows = () => h.run(`return (await window.__TAURI_INTERNALS__.invoke('library')).rows`);
 const tabs = async () => { const all = await rows(), t = await h.invoke('tabs_open'), name = (x) => all.find((r) => r[0] === x?.file)?.[5].replace('.mp4', '').replace('Coast drive ', ''); return { order: t.map(name).join(), on: name(t.find((x) => x.on)) }; };
@@ -68,6 +67,11 @@ try {
   // Ctrl held down, Tab again and again
   await real('down ctrl; key tab; wait 150; key tab; wait 150; key tab; wait 150; key tab; up ctrl');
   if (!(await on(ring[(at + 4) % 3]))) missed.push(`four quick ones gave ${(await tabs()).on}, not ${ring[(at + 4) % 3]}`); at = ring.indexOf((await tabs()).on);
+  if (missed.length) { // what the player is like then
+    const is = {}; for (const p of ['focused', 'mouse-pos', 'pause', 'idle-active', 'core-idle', 'vo-configured', 'estimated-display-fps', 'vo-delayed-frame-count', 'osd-dimensions']) is[p] = await mpv('get_property', p).catch((e) => e.message);
+    console.log('     the player: ' + JSON.stringify(is) + '\n     its keys: ' + JSON.stringify((await mpv('get_property', 'input-bindings').catch(() => [])).filter?.((b) => /TAB/i.test(b.key))));
+    await shot('b0-missed');
+  }
   check('Ctrl+Tab works every time', missed.length === 0, '\n     ' + missed.join('\n     '));
 
   // ---- the other ways there
@@ -83,20 +87,20 @@ try {
   await real(`move ${w >> 1} ${px(200)}; drag ${tab(0)} ${y} ${tab(2) + px(20)} ${y}`);
   check('dragging moves a tab', await order('2,10,1') && await on('1'), JSON.stringify(await tabs()));
   await real(`move ${w >> 1} ${px(200)}; click ${tab(1)} ${y}`); check('a click goes to one', await on('10')); await h.plays('drive 10.mp4'); await sleep(700);
-  await real(`move ${w >> 1} ${px(200)}; move ${tab(2)} ${y}`); shot('b1-player');
-  await mpv('keypress', 'MBTN_RIGHT'); await sleep(300); shot('b2-menu');
+  await real(`move ${w >> 1} ${px(200)}; move ${tab(2)} ${y}`); await shot('b1-player');
+  await mpv('keypress', 'MBTN_RIGHT'); await sleep(300); await shot('b2-menu');
   await real(`click ${tab(2) + px(40)} ${y + px(6 + 17)}`); check('its menu closes it', await order('2,10'), JSON.stringify(await tabs()));
   await real('key ctrl+shift+t'); check('Ctrl+Shift+T brings it back where it was', await order('2,10,1') && await on('1'), JSON.stringify(await tabs())); await h.plays('drive 1.mp4');
 
   // ---- the strip
   await mpv('set_property', 'pause', true); await mpv('seek', 2, 'absolute'); await sleep(2500);
-  await real(`move ${w >> 1} ${ht - px(60)}`); await sleep(1500); shot('b3-strip');
+  await real(`move ${w >> 1} ${ht - px(60)}`); await sleep(1500); await shot('b3-strip');
   const was = await where(); await real(`click ${(w >> 1) + px(400)} ${ht - px(60)}`); await sleep(900);
   const now = await where(); check('a click on a little picture goes there', now > was + 3, `${was} to ${now}`);
-  const loud = await mpv('get_property', 'volume'); await real(`wheel ${w >> 1} ${ht - px(60)} -240`); await sleep(500); shot('b4-scrolled');
+  const loud = await mpv('get_property', 'volume'); await real(`wheel ${w >> 1} ${ht - px(60)} -240`); await sleep(500); await shot('b4-scrolled');
   check('the wheel over it leaves the volume alone', loud === await mpv('get_property', 'volume'));
   await real(`wheel ${w >> 1} ${ht >> 1} -120`); await sleep(200); check('and is the volume on the picture', loud !== await mpv('get_property', 'volume'));
-  await real('key t'); await sleep(400); await real(`move ${w >> 1} ${ht >> 1}`); await sleep(300); shot('b5-no-strip');
+  await real('key t'); await sleep(400); await real(`move ${w >> 1} ${ht >> 1}`); await sleep(300); await shot('b5-no-strip');
   await real('key t'); await sleep(300);
 
   // ---- back for more, and on

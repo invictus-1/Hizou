@@ -19,10 +19,12 @@ assert.ok(moves(b([0, 0, 0, 24], 'ftypavis')) && !moves(b([0, 0, 0, 24], 'ftypav
 assert.ok(!moves(b([255, 216, 255, 224], Array(40).fill(0))) && !moves(new Uint8Array(0)) && !moves(png([0, 0])));
 assert.match(read('src/edit/Editor.tsx'), /edit_source[^\n]*\n\s*if \(moves\(/, 'the editor asks before it draws anything');
 
+console.log('ok   a picture that moves is not edited');
+
 // An older setup says so.
 const app = read('installer/ui/app.js');
 const { newer } = await load('export ' + app.match(/^const newer = .*$/m)[0]);
 assert.ok(newer('1.8.0', '1.7.1') && newer('1.10.0', '1.9.9') && newer('2.0.0', '1.9.9'));
 assert.ok(!newer('1.7.1', '1.7.1') && !newer('1.7.1', '1.8.0') && !newer('1.9.9', '1.10.0'));
-
+console.log('ok   an older setup says so');
 console.log('all good');

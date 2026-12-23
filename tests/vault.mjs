@@ -1,4 +1,6 @@
-// Maximum security from start to finish, on copies of a demo library: node tests/vault.mjs <demo library folder> <work folder>
+// Maximum security from start to finish, on copies of a demo library: node tests/vault.mjs <demo library folder> <work folder> [on | back]
+// on: turning it on, encrypting, looking and playing, and what a closed one gives away. back: opening it again, the check,
+// the backup, the rescue, and turning it off. Without a name all of it, one after the other.
 // The work folder gets a new folder of its own every time.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -6,7 +8,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, rea
 import { join, relative } from 'node:path';
 import { launch, sleep, soon } from './drive.mjs';
 
-const [demo, root] = process.argv.slice(2);
+const [demo, root, only] = process.argv.slice(2), part = (p) => !only || only === p;
 const work = join(root, 'v' + Date.now()), data = join(work, 'data'), lib = join(work, 'lib'), vault = join(work, 'vault'), saved = join(work, 'saved'), backup = join(work, 'backup'), out = join(work, 'rescued');
 for (const d of [data, vault, saved, backup, out]) mkdirSync(d, { recursive: true });
 cpSync(demo, lib, { recursive: true, filter: () => true }); // (without the filter, Node stops without a word on folders with Japanese names)
@@ -48,7 +50,7 @@ try {
   await h.invoke('add_root', { path: lib });
   await h.remap(`localStorage.setItem('hizou.home','false')`);
   await h.until(`document.querySelectorAll('.hz-card').length >= 5`);
-  await h.until(`!document.querySelector('.hz-job') && document.querySelectorAll('.hz-card img').length >= 5`, 90000);
+  await h.until(`!document.querySelector('.hz-job') && document.querySelectorAll('.hz-card img').length >= 5`, 240000); // (making previews lets everything else go first)
   await h.calm();
   const before = await rows();
   check('the library is in', before.length === media.length, before.length);
@@ -56,6 +58,9 @@ try {
   await h.invoke('set_favorite', { item: one('Fox.png')[1], on: true });
   await h.invoke('tag_items', { items: [one('Fox.png')[1]], name: 'redhead', on: true });
 
+  let key, s, p, left, now, foxy, id = one('Waves.mp4')[0];
+  const web = (f) => /EBWebView/i.test(f), note = (f) => web(f) || f === join(data, 'library.db'), exe = (f) => f.endsWith('.exe');
+  if (part('on')) {
   // Turning it on
   await page('settings');
   check('a password comes first', /Set a password on the gates first/.test(await h.run(`return document.querySelector('#vault').textContent`)));
@@ -67,7 +72,7 @@ try {
   check('the button opens the first step', await button('Turn on encryption')); await h.calm();
   await fill('Your password', 'not it at all'); await button('Go on'); await h.until(`document.querySelector('.hz-dialog .hz-wrong')`);
   await fill('Your password', PASSWORD); await button('Go on'); await h.until(`document.querySelector('.hz-recovery')`, 30000); await h.calm(); await shot('2-key');
-  const key = await h.run(`return document.querySelector('.hz-recovery').textContent`);
+  key = await h.run(`return document.querySelector('.hz-recovery').textContent`);
   check('nothing is encrypted yet', existsSync(join(data, 'library.db')) && !existsSync(join(data, 'library.vdb')));
   await button("I've kept it safe"); await h.calm();
   await fill('Recovery key', 'AAAA-BBBB-CCCC-DDDD-EEEE-FFFF'); await h.until(`[...document.querySelectorAll('.hz-dialog button')].some(b=>b.textContent==='Turn on encryption'&&!b.disabled)`);
@@ -76,11 +81,10 @@ try {
   await h.run(`[...document.querySelectorAll('.hz-dialog button')].find(b=>b.textContent==='Turn on encryption').click()`);
   await h.until(`!document.querySelector('.hz-dialog')&&/Encryption is on/.test(document.querySelector('#vault')?.textContent??'')`, 60000); await idle();
   check('the library is encrypted now', existsSync(join(data, 'library.vdb')) && statSync(join(data, 'library.db')).size <= 4096); // a note to older versions of Hizou, with nothing in it
-  const web = (f) => /EBWebView/i.test(f), note = (f) => web(f) || f === join(data, 'library.db');
   check('nothing in Hizou\'s folder can be read', !readable(data, note).length, readable(data, note).slice(0, 6).join(' | '));
-  const foxy = (await rows()).find((r) => r[5] === 'Fox.png');
+  foxy = (await rows()).find((r) => r[5] === 'Fox.png');
   check('history came along', (await rows()).length === before.length && foxy[18] === 1 && foxy[10] === one('Fox.png')[10]);
-  await page('images'); let p = await pictures();
+  await page('images'); p = await pictures();
   check('covers show from the vault', p.all > 5 && !p.broken.length && p.from.join() === 'http://vault.localhost', JSON.stringify(p).slice(0, 200));
 
   // Choosing a folder and encrypting
@@ -92,10 +96,9 @@ try {
   await h.run(`const s=document.querySelector('.hz-vault select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,'1'); s.dispatchEvent(new Event('change',{bubbles:true}))`); await h.calm();
   check('begin encrypting', await button('Begin encrypting')); await h.calm(); await shot('5-encrypting');
   await idle(); await h.calm(); console.log('     ' + await toast());
-  let s = await status();
+  s = await status();
   check('every file has a copy', s.roots[0].sealed === media.length && s.roots[0].originals === media.length, JSON.stringify(s.roots[0]));
   check('the originals are untouched', [...originals].every(([f, x]) => hash(join(lib, f)) === x));
-  const exe = (f) => f.endsWith('.exe');
   check('nothing in the vault can be read', !readable(vault, exe).length, readable(vault, exe).slice(0, 6).join(' | '));
   check('the rescue program is with it', existsSync(join(vault, 'Hizou Rescue.exe')) && existsSync(join(vault, 'vault.key')));
   check('the folder can\'t be taken out now', /Put it back/.test(await refused('remove_root', { id: s.roots[0].id }) ?? ''));
@@ -107,14 +110,14 @@ try {
   await page('settings'); await h.run(`document.querySelector('#vault').scrollIntoView()`); check('remove originals', await button('Remove ')); await h.calm(); await shot('6-remove');
   await h.run(`document.querySelectorAll('.hz-dialog input[type=radio]')[1].click()`); await sleep(100); await fill('Your password', PASSWORD); await sleep(100);
   await h.run(`document.querySelector('.hz-dialog .gz-btn-danger').click()`); await idle(); await h.calm(); await shot('7-removed'); console.log('     ' + await toast());
-  let left = walk(lib).map((f) => relative(lib, f)).sort();
+  left = walk(lib).map((f) => relative(lib, f)).sort();
   check('only the edited one and the subtitles stay', left.join() === ['Clips\\Waves.srt', 'Sketchbook\\Teacup.png'].join(), left.join());
   await h.invoke('scan'); await idle(); await h.invoke('vault_encrypt').catch(() => {}); await idle();
   await h.invoke('vault_remove_originals', { password: PASSWORD, forGood: true }); await idle();
   left = walk(lib).map((f) => relative(lib, f));
   check('after encrypting the edited one, it goes too', left.join() === 'Clips\\Waves.srt', left.join());
   originals.set('Sketchbook\\Teacup.png', null);
-  let now = await rows();
+  now = await rows();
   check('nothing is missing in Hizou', now.length === media.length && now.every((r) => r[23] === 2), now.map((r) => r[23]).join(''));
 
   // Looking at things
@@ -129,17 +132,17 @@ try {
   await h.key('Escape', 'Escape', 27); await h.calm();
   await sleep(500); await h.run(`const c=document.querySelector('.hz-card'); c.click()`); // (not a double-click) await h.calm();
   check('details say where it is', /Only in Hizou, encrypted/.test(await h.run(`return document.querySelector('.hz-details')?.textContent??''`)));
-  await h.invoke('copy_picture', { file: one('Fox.png')[0] }).then(() => check('copying the picture works', true), (e) => check('copying the picture works', false, e.message));
+  // (Copying the picture works too: that takes the clipboard, so it's in files.mjs.)
   check('copying the file says why not', /Save a copy/.test(await refused('copy_files', { files: [one('Fox.png')[0]] }) ?? ''));
 
   // Pieces, as the player and the previews ask for them
-  const id = one('Waves.mp4')[0], fid = one('Harbour.jpg')[0], piece = await h.run(`const r=await fetch('http://vault.localhost/file/${fid}',{headers:{range:'bytes=1000-1099'}}); return {s:r.status,n:(await r.arrayBuffer()).byteLength,c:r.headers.get('content-range'),k:r.headers.get('cache-control')}`).catch((e) => ({ e: e.message }));
+  const fid = one('Harbour.jpg')[0], piece = await h.run(`const r=await fetch('http://vault.localhost/file/${fid}',{headers:{range:'bytes=1000-1099'}}); return {s:r.status,n:(await r.arrayBuffer()).byteLength,c:r.headers.get('content-range'),k:r.headers.get('cache-control')}`).catch((e) => ({ e: e.message }));
   check('a piece of a picture', piece.s === 206 && piece.n === 100, JSON.stringify(piece));
 
   // Playing one for real
   await page('videos');
   await h.invoke('play', { queue: [id], at: 0, from: 0, place: 'front' }); await h.plays(''); await soon(async () => (await h.mpv('get_property', 'time-pos')) > 1); const first = String(await h.mpv('get_property', 'path'));
-  execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'tests/window-shot.ps1', '-ProcessId', String(h.app.pid), '-Out', join(work, '10-player.png')]);
+  await h.photo(join(work, '10-player.png'));
   await h.invoke('play', { queue: [one('Coast drive 1.mp4')[0]], at: 0, from: 12, place: 'front' });
   await soon(async () => { const t = await h.mpv('get_property', 'time-pos'); return t > 24.5 && String(await h.mpv('get_property', 'path')) !== first; }, 60000);
   await h.invoke('tab_close', { id: null }); await h.calm();
@@ -156,11 +159,28 @@ try {
 
   // After closing: what a nosy person with the disk sees. The browser part stops answering before it lets go of its files.
   await soon(() => walk(data).every((f) => { try { closeSync(openSync(f)); return true; } catch { return false; } }));
-  const seen = readable(work, (f) => exe(f) || f.startsWith(lib) || /\.png$/.test(f) && !f.includes('data') || note(f));
+  const seen = readable(work, (f) => exe(f) || f.startsWith(lib) || /\.png$/.test(f) && !f.startsWith(data) || note(f));
   check('closed, nothing can be read', !seen.length, seen.slice(0, 8).join(' | '));
   const trace = readable(data, (f) => !web(f)).filter((t) => !/SQLite format 3$/.test(t)); // its own databases, without our names in them
   check('nor in the browser part\'s own files', !trace.length, trace.slice(0, 12).join(' | '));
 
+  } else {
+    // The same start without the page, a play in the history, and one file changed after it was encrypted.
+    await h.invoke('play', { queue: [one('Coast drive 1.mp4')[0]], at: 0, from: 12, place: 'front' });
+    if (!(await soon(async () => (await rows()).find((r) => r[5] === 'Coast drive 1.mp4')[15] === 1, 60000))) throw new Error('No play was counted');
+    await h.invoke('tab_close', { id: null }); await h.calm();
+    await h.invoke('gate_set', { old: '', new: PASSWORD }); key = await h.invoke('vault_begin', { password: PASSWORD }); await h.invoke('vault_confirm', { recovery: key }); await idle();
+    await h.invoke('vault_folder', { path: vault }); const root = (await status()).roots[0].id; await h.invoke('vault_guard', { root, guard: 1 });
+    await h.invoke('vault_encrypt'); await idle();
+    writeFileSync(join(lib, 'Sketchbook', 'Teacup.png'), Buffer.concat([readFileSync(join(lib, 'Sketchbook', 'Teacup.png')), Buffer.from('edited')])); originals.set('Sketchbook\\Teacup.png', null);
+    await h.invoke('vault_guard', { root, guard: 2 }); await h.invoke('vault_remove_originals', { password: PASSWORD, forGood: true }); await idle(); // (the edited one stays, as above)
+    await h.invoke('scan'); await h.invoke('make_media'); await idle(); await h.invoke('vault_encrypt'); await idle(); // (its cover comes first, as when the page looks for changes)
+    await h.invoke('vault_remove_originals', { password: PASSWORD, forGood: true }); await idle();
+    left = walk(lib).map((f) => relative(lib, f)); check('only the subtitles stay outside', left.join() === 'Clips\\Waves.srt', left.join());
+    await h.close();
+  }
+
+  if (part('back')) {
   // Opening it again, with the key and with the password
   h = await launch(data);
   await h.until(`document.querySelector('#wl-field')`); check('it starts shut and knows nothing', /shut/.test(await refused('library')));
@@ -227,6 +247,7 @@ try {
   check('the library is ordinary again', existsSync(join(data, 'library.db')) && !existsSync(join(data, 'library.vdb')) && !(await h.run(`return (await window.__TAURI_INTERNALS__.invoke('library')).sealed`)));
   await page('images'); p = await pictures(); check('with its pictures', p.all > 5 && !p.broken.length && !p.from.join().includes('vault'), JSON.stringify(p).slice(0, 300));
   check('and its history', (await rows()).find((r) => r[5] === 'Coast drive 1.mp4')[15] === 1);
+  }
   const odd = h.errors.filter((e) => !/Failed to load resource|vault\.localhost|favicon/.test(e)); check('no errors on the page', !odd.length, odd.slice(0, 3).join(' | '));
 } catch (e) { fails++; console.log('FAIL', e.stack); await shot('x-failed').catch(() => {}); }
 await h.close();

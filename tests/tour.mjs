@@ -1,5 +1,4 @@
 // Walks through the app on a demo library: node tests/tour.mjs <demo library folder> <work folder>
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { launch, sleep, soon } from './drive.mjs';
 
@@ -17,8 +16,11 @@ try {
   await h.shot(work + '/1-welcome.png');
   await h.invoke('add_root', { path: lib.replaceAll('/', '\\') });
   await h.remap();
-  await h.until(`document.querySelectorAll('.hz-card').length >= 5`);
-  await h.until(`!document.querySelector('.hz-job') && document.querySelectorAll('.hz-card img').length >= 5`, 240000);
+  const some = only ? 3 : 5; // (the other scripts may get a library with fewer videos)
+  await h.until(`document.querySelectorAll('.hz-card').length >= ${some}`);
+  console.log('     the library is there');
+  await h.until(`!document.querySelector('.hz-job') && document.querySelectorAll('.hz-card img').length >= ${some}`, 240000);
+  console.log('     covers and previews are made');
   await h.calm();
   if (!only) {
   await h.shot(work + '/2-videos.png');
@@ -66,9 +68,26 @@ try {
   check('resume point saved', d[19] > 5 && d[19] < 14, d[19]);
   check('watched time saved', d[20] > 5 && d[20] < 14, d[20]);
   console.log('player-open', h.app.pid);
-  execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'tests/window-shot.ps1', '-ProcessId', String(h.app.pid), '-Out', work + '/5-player.png']);
+  await h.photo(work + '/5-player.png');
 
   await h.invoke('hide'); await soon(async () => !(await h.mpv('get_property', 'path')), 5000);
+
+  // The wall with films, without the hall in front. (browser-tabs.mjs looks at it with real keys, on a PC that can't make films.)
+  await h.reload(`localStorage.setItem('hizou.home','false'); localStorage.setItem('hizou.view','{"t":"videos"}')`);
+  await h.until(`document.querySelectorAll('.hz-card').length >= 5`); await h.calm();
+  const films = () => h.run(`return [...document.querySelectorAll('.hz-live')].map(v=>v.tagName==='VIDEO'?[v.paused,v.currentTime,v.classList.contains('on')]:null)`);
+  const cards = await h.run(`return [...document.querySelectorAll('.hz-card')].filter(c=>{const r=c.getBoundingClientRect(); return r.top<innerHeight&&r.bottom>0&&c.querySelector('.hz-badge')}).length`);
+  const each = async (what) => { const f = await films(); return f.length >= Math.max(3, cards) && f.every((v) => v && what(v)); };
+  check('no wall unless asked', (await films()).length === 0);
+  await h.key('w', 'KeyW', 87);
+  check('the wall: every video in sight plays, as a film', await soon(() => each((v) => !v[0] && v[1] > 0.2 && v[2]), 15000), `${cards} cards, ${JSON.stringify(await films())}`);
+  await h.shot(work + '/6-wall.png');
+  const other = await h.run(`return (await window.__TAURI_INTERNALS__.invoke('library')).rows.find(r=>r[5]==='Coast drive 2.mp4')[0]`);
+  await h.invoke('play', { queue: [other], at: 0, from: 0, place: 'front' }); await h.plays('Coast drive 2.mp4');
+  check('it rests behind a video', await soon(() => each((v) => v[0])));
+  await h.invoke('tab_close', { id: null });
+  check('and goes on after it', await soon(() => each((v) => !v[0])));
+  await h.key('w', 'KeyW', 87); check('W ends it', await soon(async () => (await films()).length === 0)); await h.calm();
 
   }
   // Private folders

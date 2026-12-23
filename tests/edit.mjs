@@ -19,14 +19,16 @@ const mouse = async (type, [x, y], buttons = 1) => h.send('Input.dispatchMouseEv
 const press = async (at, clickCount = 1) => { for (const type of ['mousePressed', 'mouseReleased']) await h.send('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', buttons: 1, clickCount }); };
 const button = (t, within = 'body') => h.run(`const b=[...document.querySelectorAll(${JSON.stringify(within + ' button')})].find(b=>b.textContent.trim()===${JSON.stringify(t)}||b.title===${JSON.stringify(t)}||b.getAttribute('aria-label')===${JSON.stringify(t)}); if(!b) throw new Error('no button '+${JSON.stringify(t)}); if(b.disabled) throw new Error('button off: '+${JSON.stringify(t)}); b.click()`);
 const idOf = (name) => h.run(`const l=await window.__TAURI_INTERNALS__.invoke('library'); return l.rows.find(r=>r[5]===${JSON.stringify(name)})?.[0]`);
-const open = async (name) => { const at = await spot(name); await press(at); await sleep(120); await press(at, 2); await h.until(`document.querySelector('.hz-viewer-name')?.textContent===${JSON.stringify(name.replace(/\.[^.]+$/, ''))} || document.querySelector('.hz-viewer-name')?.textContent===${JSON.stringify(name)}`); };
+// (first the card has to stand still: on a busy PC the wall still moves, and the click went beside it)
+const still = async (name) => { for (let was = '', i = 0; i < 50; i++) { const at = await spot(name); if (String(at) === was) return at; was = String(at); await sleep(200); } throw new Error('the wall never stands still'); };
+const open = async (name) => { const at = await still(name); await press(at); await sleep(120); await press(at, 2); await h.until(`document.querySelector('.hz-viewer-name')?.textContent===${JSON.stringify(name.replace(/\.[^.]+$/, ''))} || document.querySelector('.hz-viewer-name')?.textContent===${JSON.stringify(name)}`); };
 const editorReady = () => h.until(`document.querySelector('.hz-editor canvas.hz-editor-pic')?.width > 0`);
 try {
   await h.until(`document.querySelector('.hz-welcome')`);
   await h.run(`localStorage.setItem('hizou.home','false'); localStorage.setItem('hizou.view','{"t":"images"}'); localStorage.setItem('hizou.sort','{"by":"name","desc":false,"seed":1}')`);
   await h.invoke('add_root', { path: pics });
   await h.remap();
-  await h.until(`document.querySelectorAll('.hz-card').length >= 4 && !document.querySelector('.hz-job')`, 60000); await h.calm();
+  await h.until(`document.querySelectorAll('.hz-card').length >= 4 && !document.querySelector('.hz-job')`, 200000); await h.calm();
   const names = await h.run(`return [...document.querySelectorAll('.hz-card .hz-name')].map(n=>n.textContent)`);
   console.log('pictures:', names.join(', '));
   const sea = await idOf('sea.jpg');

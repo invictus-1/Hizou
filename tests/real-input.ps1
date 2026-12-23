@@ -64,7 +64,7 @@ function Act($line) { foreach ($step in $line -split ';') {
     'drag' {
       Put ([int]$a[1]) ([int]$a[2]); [K]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -m 120
       for ($i = 1; $i -le 12; $i++) { $p = New-Object K+P; $p.X = [int]$a[1] + ([int]$a[3] - [int]$a[1]) * $i / 12; $p.Y = [int]$a[2] + ([int]$a[4] - [int]$a[2]) * $i / 12; [void][K]::ClientToScreen($h, [ref]$p); [void][K]::SetCursorPos($p.X, $p.Y); Start-Sleep -m 25 }
-      [K]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -m 60
+      Start-Sleep -m 250; <# (a slow PC draws the last bit of the way a moment later, and a hand rests there too) #> [K]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -m 60
     }
     'wheel' { Put ([int]$a[1]) ([int]$a[2]); [K]::mouse_event(0x800, 0, 0, [int]$a[3], [UIntPtr]::Zero); Start-Sleep -m 60 }
     'wait' { Start-Sleep -m ([int]$a[1]) }
