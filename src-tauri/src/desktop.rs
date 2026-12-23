@@ -348,7 +348,7 @@ fn open_library(dir: &Path) -> Lib {
         Err(e) if db::damaged(&e) => {
             trouble::library(Problem::LibraryDamaged);
             let Some(day) = db::newest_backup(dir, false).and_then(|p| Some(p.file_stem()?.to_string_lossy().replace("library-", ""))) else { sorry(e) };
-            if !win::message(&format!("Hizou's library is damaged and can't be opened.\n\nPut back the backup from {day}? Plays, tags and other changes since then will be missing. Your videos and images aren't touched, and the damaged library is kept."), true) {
+            if !win::message(&format!("Hizou's library is damaged or missing.\n\nPut back the backup from {day}? Plays, tags and other changes since then will be missing. Your videos and images aren't touched, and a damaged library is kept."), true) {
                 problems::finish();
                 std::process::exit(1)
             }

@@ -151,6 +151,9 @@ pub extern "system" fn Java_app_hizou_library_Native_hush(_: jni::JNIEnv, _: jni
 
 /* ---------- commands ---------- */
 
+/// What happened to a damaged library when Hizou started (Lib::begin).
+static SAID: OnceLock<String> = OnceLock::new();
+
 /// What the first screen needs to know.
 #[tauri::command(async)]
 fn phone_start(lib: State<Lib>) -> Res<Value> {
@@ -163,7 +166,7 @@ fn phone_start(lib: State<Lib>) -> Res<Value> {
         p["free"] = json!(p["path"].as_str().and_then(|at| secure::free(Path::new(at))));
     }
     Ok(json!({ "access": files["on"], "places": places, "bin": files["bin"], "left": left.map(|p| p.to_string_lossy().into_owned()), "patience": patience(&lib), "new": library::is_empty(&lib) && from.is_none(),
-        "from": from.as_ref().map(|p| p.to_string_lossy().into_owned()), "there": from.is_none_or(|p| p.join("files").is_dir()), "own": own::any(&lib)?, "shots": lib.meta(library::SHOTS).as_deref() == Some("1") }))
+        "from": from.as_ref().map(|p| p.to_string_lossy().into_owned()), "there": from.is_none_or(|p| p.join("files").is_dir()), "own": own::any(&lib)?, "shots": lib.meta(library::SHOTS).as_deref() == Some("1"), "said": SAID.get() }))
 }
 
 /// Android's own screen, where Hizou is allowed to read folders.
@@ -343,18 +346,16 @@ pub fn run() {
             let dir = app.path().app_data_dir()?.join("library");
             bring::mend(&dir);
             trouble::early(&dir);
-            let lib = match Lib::open(&dir) {
-                Err(e) if db::damaged(&e) => {
-                    trouble::library(Problem::LibraryDamaged);
-                    Lib::restore(&dir)
-                }
-                lib => lib,
-            };
-            let lib = lib.inspect_err(|_| trouble::library(Problem::LibraryOpen))?;
+            let (lib, said) = Lib::begin(&dir).inspect_err(|_| trouble::library(Problem::LibraryOpen))?;
+            if let Some(said) = said {
+                trouble::library(Problem::LibraryDamaged);
+                let _ = SAID.set(said);
+            }
             trouble::as_chosen(&lib);
             if !lib.waiting() {
                 db::number_high(&lib.db())?;
                 edit::tidy_up(&lib);
+                std::thread::spawn(move || Lib::daily_backup(&dir, None).inspect_err(|_| trouble::library(Problem::Backup)));
             }
             app.manage(lib);
             secure::serve_from(app.handle());

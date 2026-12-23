@@ -83,7 +83,9 @@ export default function Phone() {
     invoke('phone_bars', { light: !dark, hidden: false }).catch(() => {});
   }, [look, v.t, !!viewer, video, !!gate]);
 
-  const begin = async () => { const s = await invoke<Start>('phone_start'); setStart(s); setPatience(s.patience); setShots(!!s.shots); return s; };
+  /** What came of a damaged library when Hizou started. Shown once. */
+  const [said, setSaid] = useState(''), told = useRef(false);
+  const begin = async () => { const s = await invoke<Start>('phone_start'); if (s.said && !told.current) { told.current = true; setSaid(s.said); } setStart(s); setPatience(s.patience); setShots(!!s.shots); return s; };
   const openGate = async () => {
     const now = era.current;
     setSlam(false); await frame(); setGate('open');
@@ -347,6 +349,7 @@ export default function Phone() {
       {sheet === 'sort' && lib && <Sheet title="Sort and filter" onClose={() => setSheet('')}><Tools {...{ lib, sort, setSort, mode, setMode, size, setSize, wall, setWall }} filter={top.filter} setFilter={(filter) => change({ filter })} count={list.length} /></Sheet>}
       {trouble && <Sheet title={`${many(trouble.sum!.failed, 'file')} couldn't be done`} tall onClose={() => setTrouble(null)}>{(close) => <div className="ph-ask"><p>{vaultNews(trouble)} Here's why:</p>
         {trouble.sum!.why.map((w) => <p key={w} className="hz-path">{w}</p>)}{trouble.sum!.failed > trouble.sum!.why.length && <p>and {trouble.sum!.failed - trouble.sum!.why.length} more</p>}<Button variant="primary" onClick={close}>OK</Button></div>}</Sheet>}
+      {said && <Sheet title="Your library was damaged" onClose={() => setSaid('')}>{(close) => <div className="ph-ask"><p>{said}</p><Button variant="primary" onClick={close}>OK</Button></div>}</Sheet>}
       {toast && <div className="hz-toast ph-toast" role="status">{toast}</div>}
       {gate && <Gate open={gate === 'open'} slam={slam} look={gateLook || look} />}
       {gate === 'shut' && shut && finger != null && <Lock look={look} finger={finger ? { now: !byHand.current } : undefined} enter={() => { byHand.current = false; comeIn().catch(say); }} />}

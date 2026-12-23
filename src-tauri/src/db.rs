@@ -140,6 +140,14 @@ create table collection_items(collection_id integer not null, item_id integer no
 
 impl Lib {
     pub fn open(dir: &Path) -> Result<Lib, String> {
+        // SQLite would make a new one, and nobody would hear that there are backups.
+        if !is_sealed(dir) && newest_backup(dir, false).is_some() && empty(&dir.join("library.db")) {
+            return Err(LOST.into());
+        }
+        Lib::start(dir)
+    }
+
+    fn start(dir: &Path) -> Result<Lib, String> {
         for d in ["backups", "archive", "media/cover", "media/art", "media/preview", "media/sprite", "media/marker"] {
             std::fs::create_dir_all(dir.join(d)).map_err(|e| format!("Couldn't create {}: {e}", dir.join(d).display()))?;
         }
@@ -264,11 +272,54 @@ impl Lib {
 
     /// `open`, after putting back the newest backup. The damaged library is kept beside it.
     pub fn restore(dir: &Path) -> Result<Lib, String> {
-        let newest = newest_backup(dir, false).ok_or("There is no backup.")?;
-        let file = dir.join("library.db");
+        Lib::put_back(dir, &newest_backup(dir, false).ok_or("There is no backup.")?)
+    }
+
+    /// The backup is whole and on the disk before it's the library. Cut off anywhere, the next start finds
+    /// the library as it was, or none and its backups.
+    fn put_back(dir: &Path, backup: &Path) -> Result<Lib, String> {
+        let (file, new) = (dir.join("library.db"), dir.join("library-back.db"));
+        for end in ["-wal", "-shm", ""] {
+            let _ = std::fs::remove_file(format!("{}{end}", new.display()));
+        }
+        let made = || {
+            std::fs::copy(backup, &new).map_err(|e| e.to_string())?;
+            {
+                let db = connect(&new, None)?;
+                db.execute_batch("pragma journal_mode=delete; pragma synchronous=full;").map_err(err)?;
+                let ok: String = db.query_row("pragma quick_check(1)", [], |r| r.get(0)).map_err(err)?;
+                if ok != "ok" || empty(&new) {
+                    return Err("The backup is malformed.".to_string());
+                }
+            }
+            std::fs::OpenOptions::new().write(true).open(&new).and_then(|f| f.sync_all()).map_err(|e| e.to_string())
+        };
+        made().inspect_err(|_| drop(std::fs::remove_file(&new)))?;
         set_aside(&file)?;
-        std::fs::copy(newest, file).map_err(|e| e.to_string())?;
+        vault::rename_flushed(&new, &file).map_err(|e| e.to_string())?;
         Lib::open(dir)
+    }
+
+    /// `open` on the phone, where nobody can get at this folder to put anything right. A damaged library is
+    /// put back from its newest backup that's whole, and without one Hizou begins with an empty library. The
+    /// damaged one is kept either way. Also says what happened, for whoever opens Hizou.
+    #[cfg(any(mobile, test))]
+    pub fn begin(dir: &Path) -> Result<(Lib, Option<String>), String> {
+        match Lib::open(dir) {
+            Err(e) if damaged(&e) => {}
+            lib => return lib.map(|l| (l, None)),
+        }
+        for b in backups(dir, false).iter().rev() {
+            match Lib::put_back(dir, b) {
+                Err(e) if damaged(&e) => {}
+                lib => {
+                    let day = b.file_stem().unwrap_or_default().to_string_lossy().replace("library-", "");
+                    return lib.map(|l| (l, Some(format!("Hizou's library was damaged, so the backup from {day} was put back. Plays, tags and other changes since then are missing. Your pictures and videos weren't touched."))));
+                }
+            }
+        }
+        set_aside(&dir.join("library.db"))?;
+        Lib::start(dir).map(|l| (l, Some("Hizou's library was damaged and there was no good backup of it, so Hizou starts with an empty one. Add your folders again. Your pictures and videos weren't touched.".into())))
     }
 
     /// A poisoned lock only means another thread panicked; SQLite itself rolled back.
@@ -383,6 +434,13 @@ pub const PICTURE: &str = "hzp";
 /// The folders of `media`: covers and the like, and older versions of edited pictures (edit.rs).
 pub const MEDIA: [&str; 6] = ["cover", "art", "preview", "sprite", "marker", "older"];
 pub const GONE: &str = "The encrypted library is missing.";
+/// Counts as damaged.
+const LOST: &str = "The library is missing, but there are backups of it.";
+
+/// Not there, or nothing in it.
+fn empty(file: &Path) -> bool {
+    file.metadata().map_or_else(|e| e.kind() == std::io::ErrorKind::NotFound, |m| m.len() == 0)
+}
 
 pub fn ext(sealed: bool) -> &'static str {
     if sealed { "vdb" } else { "db" }
@@ -562,7 +620,7 @@ fn surplus(all: &[PathBuf]) -> Vec<&PathBuf> {
 }
 
 pub fn damaged(e: &str) -> bool {
-    e.contains("malformed") || e.contains("not a database")
+    e.contains("malformed") || e.contains("not a database") || e == LOST
 }
 
 pub fn newest_backup(dir: &Path, sealed: bool) -> Option<PathBuf> {
@@ -582,13 +640,16 @@ fn backups(dir: &Path, sealed: bool) -> Vec<PathBuf> {
     all
 }
 
-/// Renames a database and its helper files out of the way.
+/// Renames a database and its helper files out of the way, never over one that was put there before.
 fn set_aside(file: &Path) -> Result<(), String> {
     let stamp = chrono::Local::now().format("%Y-%m-%d %H%M%S");
-    for end in ["-wal", "-shm", ""] {
+    let ends = ["-wal", "-shm", ""];
+    let to = |n: u32, end: &str| PathBuf::from(format!("{} damaged {stamp}{}{end}", file.display(), if n == 1 { String::new() } else { format!(" ({n})") }));
+    let n = (1..100).find(|n| ends.iter().all(|end| !to(*n, end).exists())).unwrap_or(100);
+    for end in ends {
         let from = PathBuf::from(format!("{}{end}", file.display()));
         if from.exists() {
-            std::fs::rename(&from, format!("{} damaged {stamp}{end}", file.display())).map_err(|e| format!("Couldn't move {}: {e}", from.display()))?;
+            std::fs::rename(&from, to(n, end)).map_err(|e| format!("Couldn't move {}: {e}", from.display()))?;
         }
     }
     Ok(())
@@ -719,6 +780,86 @@ mod tests {
         let lib = Lib::restore(&dir).unwrap();
         assert_eq!(lib.meta("mine").as_deref(), Some("yes"));
         drop(lib);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    /// The library as it was when it was damaged, kept beside the new one.
+    fn aside(dir: &Path) -> Vec<Vec<u8>> {
+        let all = std::fs::read_dir(dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("library.db damaged"));
+        all.map(|e| std::fs::read(e.path()).unwrap()).collect()
+    }
+    #[test]
+    fn a_library_that_is_gone_is_not_a_new_one() {
+        let dir = std::env::temp_dir().join(format!("hizou-lost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let lib = Lib::open(&dir).unwrap();
+        lib.set_meta("mine", Some("yes")).unwrap();
+        Lib::daily_backup(&dir, None).unwrap();
+        drop(lib);
+        // Cut off while the backup was being put back: moved away, or a file without anything in it.
+        for left in [None, Some("")] {
+            std::fs::remove_file(dir.join("library.db")).unwrap();
+            if let Some(b) = left {
+                std::fs::write(dir.join("library.db"), b).unwrap();
+            }
+            assert!(Lib::open(&dir).is_err_and(|e| damaged(&e)));
+            let lib = Lib::restore(&dir).unwrap();
+            assert_eq!(lib.meta("mine").as_deref(), Some("yes"));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn a_backup_only_takes_over_when_it_is_whole() {
+        let dir = std::env::temp_dir().join(format!("hizou-whole-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        drop(Lib::open(&dir).unwrap());
+        let mine = vec![7u8; 9000];
+        std::fs::write(dir.join("library.db"), &mine).unwrap();
+        let backup = dir.join("backups").join("library-2026-12-01.db");
+        for bad in [vec![8u8; 9000], vec![]] {
+            std::fs::write(&backup, bad).unwrap();
+            assert!(Lib::restore(&dir).is_err_and(|e| damaged(&e)));
+            assert_eq!((std::fs::read(dir.join("library.db")).unwrap(), aside(&dir).len()), (mine.clone(), 0), "nothing was moved");
+            assert!(!dir.join("library-back.db").exists());
+        }
+        // Twice in the same second: the first one isn't replaced by the second.
+        for n in 1..=3u8 {
+            std::fs::write(dir.join("library.db"), [n; 10]).unwrap();
+            set_aside(&dir.join("library.db")).unwrap();
+        }
+        let mut all = aside(&dir);
+        all.sort();
+        assert_eq!(all, [[1u8; 10], [2; 10], [3; 10]]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn the_phone_always_starts() {
+        let dir = std::env::temp_dir().join(format!("hizou-begin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (lib, said) = Lib::begin(&dir).unwrap();
+        assert!(said.is_none());
+        lib.set_meta("mine", Some("yes")).unwrap();
+        drop(lib);
+        // Without a backup: an empty one, and the damaged one is still there.
+        let good = std::fs::read(dir.join("library.db")).unwrap();
+        std::fs::write(dir.join("library.db"), vec![7u8; 9000]).unwrap();
+        let (lib, said) = Lib::begin(&dir).unwrap();
+        assert!(said.is_some_and(|s| s.contains("empty")) && lib.meta("mine").is_none());
+        assert_eq!(aside(&dir), [vec![7u8; 9000]]);
+        drop(lib);
+        assert!(Lib::begin(&dir).unwrap().1.is_none(), "it's only said once");
+        // The newest backup is damaged too, the one before isn't.
+        std::fs::write(dir.join("backups").join("library-2026-12-01.db"), good).unwrap();
+        std::fs::write(dir.join("backups").join("library-2026-12-02.db"), vec![9u8; 9000]).unwrap();
+        std::fs::write(dir.join("library.db"), vec![6u8; 9000]).unwrap();
+        let (lib, said) = Lib::begin(&dir).unwrap();
+        assert!(said.is_some_and(|s| s.contains("2026-12-01")));
+        assert_eq!(lib.meta("mine").as_deref(), Some("yes"));
+        drop(lib);
+        // None of them is whole.
+        std::fs::write(dir.join("backups").join("library-2026-12-01.db"), vec![9u8; 9000]).unwrap();
+        std::fs::remove_file(dir.join("library.db")).unwrap();
+        assert!(Lib::begin(&dir).unwrap().1.is_some_and(|s| s.contains("empty")));
+        assert_eq!(aside(&dir).len(), 2);
         let _ = std::fs::remove_dir_all(dir);
     }
     #[test]
