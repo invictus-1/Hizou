@@ -96,7 +96,7 @@ export function Vault({ lib, job, busy, say, reload, openBin }: { lib: Library; 
   const start = (cmd: string, args: object = {}) => invoke(cmd, args as any).then(look);
   const go = (cmd: string, args: object = {}) => { start(cmd, args).catch(say); };
   const folder = async (title: string) => { const d = await pickFolder({ directory: true, title }); return typeof d === 'string' ? d : null; };
-  const reminder = <p>Press F9 to hide the library when you step away. Encryption keys stay in memory until you close Hizou. Close it before sleep or hibernation.</p>;
+  const reminder = <p>Press F9 to hide the library when you step away. Encryption keys stay in memory until you close Hizou. {lib.hasGate ? 'Before sleep or hibernation, choose “Close and lock”: it waits until everything has a safe end.' : 'Close it before sleep or hibernation.'}</p>;
   if (!lib.hasGate) return <section id="vault"><h2>Maximum security</h2>{reminder}<p>Hizou can encrypt your library and your files, so that only Hizou can open them and only with your password. Set a password on the gates first.</p></section>;
   if (!s) return null;
   if (!s.on) return (

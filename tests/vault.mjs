@@ -180,6 +180,15 @@ try {
   await h.invoke('vault_check'); await idle(); const said = (await soon(async () => { const t = await toast(); return /came back/.test(t) && t; }, 5000)) || await toast(); console.log('     ' + said);
   check('a damaged file is found and mended', /came back from your backup/.test(said));
   await shot('11-safe');
+  // Practising a rescue with the real program: nothing is written, and only the password or the recovery key opens it.
+  const state = () => walk(backup).map((f) => `${f} ${statSync(f).size} ${statSync(f).mtimeMs}`).sort().join('\n'), was = state();
+  check('a practice with a wrong password says so', /doesn't open the backup/.test(await refused('vault_practise', { password: 'moon rabbit 13' }) ?? ''));
+  for (const password of [PASSWORD, key]) {
+    await h.invoke('vault_practise', { password });
+    const t = await soon(async () => { const t = await toast(); return /practice/i.test(t) && t; }, 60000);
+    check('a practised rescue reads every file', /The practice worked/.test(t), t); await idle(); await soon(async () => !(await toast()), 8000);
+  }
+  check('the practice changed nothing in the backup', state() === was);
 
   // A copy to give away, deleting and bringing back
   await h.invoke('vault_export', { files: [one('Fox.png')[0], id], to: saved }); await idle();

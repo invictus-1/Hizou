@@ -376,6 +376,13 @@ fn kept(lib: &Lib) -> bool {
     wrote
 }
 
+/// The same for a moment when Hizou closes: also true if there's nothing to write, or if the library says already
+/// that a list is waited for.
+#[cfg(desktop)]
+pub fn listed(lib: &Lib) -> bool {
+    lib.keys().is_none() || kept(lib) || waits(&lib.db()).unwrap_or(false)
+}
+
 /// The same for a backup of the vault.
 pub fn keep_in(lib: &Lib, backup: Option<&Path>) -> Res<()> {
     write_lists(lib, backup, &mut false)

@@ -11,6 +11,7 @@ import { sheetOf, shotsOf, type Shot } from '../Panels';
 import { useBack, useEdges } from '../phone/back';
 import { Button, cx, Dialog, Icon, IconButton } from '../ui';
 import type { Rect } from '../edit/edit';
+import { leaveNow, useUnsaved } from '../unsaved';
 import { exact, partsOf, settle, type Look, type Point } from './cut';
 import { Chips, Colours, CropPart, lostColours, SIZES, SPEEDS, stopped, times, turnRect, type Change, type Lost } from './Tools';
 
@@ -34,9 +35,10 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
   const [colours, setColours] = useState<{ replace: boolean; what: Lost } | null>(null);
   const [time, setTime] = useState<Time>({ pos: 0, paused: true, end: false, busy: true });
   const [shots, setShots] = useState<Shot[]>([]);
-  const [saving, setSaving] = useState(false), [leaving, setLeaving] = useState(false), [taking, setTaking] = useState(false);
+  const [saving, setSaving] = useState(false), [leaving, setLeaving] = useState<boolean | 'window'>(false), [taking, setTaking] = useState(false);
   const first = look?.points.find((p) => p.start)?.at ?? 0, dur = look?.dur ?? 0;
   const trimmed = a > first || b < dur, changed = !!crop || speed !== 1 || (loud !== 1 && !mute) || short !== null, again = !!look?.again || fine || changed, dirty = !!look && (changed || (out ? a > first || b < dur : trimmed || turn !== 0 || mute));
+  useUnsaved(dirty && !phone, () => setLeaving('window'));
   const parts = look ? partsOf(row.id, { first, dur, a, b, out }) : [];
   const left = parts.reduce((n, p) => n + (p.to ?? dur) - p.from, 0);
 
@@ -293,7 +295,7 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
       {leaving && (
         <Dialog title="Leave without saving?" onClose={() => setLeaving(false)}>
           <p>What you chose for {label(row)} will be lost. The video itself doesn't change.</p>
-          <div className="hz-row"><Button variant="primary" onClick={() => setLeaving(false)}>Go on cutting</Button><Button variant="danger" onClick={onClose}>Leave</Button></div>
+          <div className="hz-row"><Button variant="primary" onClick={() => setLeaving(false)}>Go on cutting</Button><Button variant="danger" onClick={leaving === 'window' ? leaveNow : onClose}>{leaving === 'window' ? 'Close Hizou' : 'Leave'}</Button></div>
         </Dialog>
       )}
     </div>

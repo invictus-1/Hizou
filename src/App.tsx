@@ -136,6 +136,8 @@ export default function App() {
   const [deleting, setDeleting] = useState<Row[]>([]);
   const tapped = useRef({ at: 0, x: 0, y: 0, id: 0 });
   const [asking, setAsking] = useState(false);
+  /** "Close and lock" waits for this. `may`: closing without waiting is possible. */
+  const [closing, setClosing] = useState<{ what: string; may: boolean } | null>(null);
   const [wrong, setWrong] = useState('');
   const find = useRef<HTMLInputElement>(null);
   const timer = useRef(0);
@@ -189,6 +191,10 @@ export default function App() {
     setHome(false); setView({ t: 'settings' });
   };
 
+  const closeAndLock = () => { invoke('close_lock').catch(say); };
+  /** Not closing after all. Covers go on where they were. */
+  const stay = async () => { await invoke('close_lock_answer', { now: false }); await new Promise((r) => setTimeout(r, 500)); if (await invoke<number>('make_media').catch(() => 0)) await reload(); };
+
   /** Checks the folders, then fills in covers and previews. */
   const scan = useCallback(async (loud: boolean) => {
     try {
@@ -227,10 +233,11 @@ export default function App() {
       listen<boolean>('player-open', (e) => setPlaying(e.payload)),
       // Closing: the gate falls shut first, unless there's nobody to see it. Hizou closes by itself if this hangs.
       listen('closing', async () => { if (!still() && localStorage.getItem('hizou.home') !== 'false' && !document.hidden && !document.querySelector('.wg')) await shutGate(); invoke('close_now'); }),
+      listen<{ what: string; may: boolean } | null>('leaving', (e) => setClosing(e.payload)),
       listen<string>('notice', (e) => say(e.payload)),
       // Asked while the gates are shut: it's looked at again once they open.
       listen('settings', () => askedForSettings().catch(() => {})),
-      listen<boolean>('locked', (e) => { era.current++; if (e.payload) { setShut(true); setAsking(false); setToast(''); } setLib((l) => (e.payload || l?.hasPin ? null : l)); setViewer(null); setEditing(null); setCutting(null); setJoining([]); setStoring([]); setOuting([]); setAsked(null); setFolderMenu(null); setSaving(null); setSmartMenu(null); setPlaces(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setCompare([]); setMoving([]); setDeleting([]); setTrouble(null); setPast([]); setView({ t: 'videos' }); setHome(localStorage.getItem('hizou.home') !== 'false'); if (!e.payload) reload(); }),
+      listen<boolean>('locked', (e) => { era.current++; if (e.payload) { setShut(true); setAsking(false); setToast(''); } setLib((l) => (e.payload || l?.hasPin ? null : l)); setViewer(null); setEditing(null); setCutting(null); setJoining([]); setStoring([]); setOuting([]); setAsked(null); setFolderMenu(null); setSaving(null); setSmartMenu(null); setPlaces(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setCompare([]); setMoving([]); setDeleting([]); setTrouble(null); setClosing(null); setPast([]); setView({ t: 'videos' }); setHome(localStorage.getItem('hizou.home') !== 'false'); if (!e.payload) reload(); }),
     ];
     (async () => {
       const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -464,6 +471,7 @@ export default function App() {
       { icon: 'plus', label: 'Add folders…', run: addFolder }, '-',
       update?.ready ? { icon: 'downward', label: `Update to ${update.ready}`, run: () => invoke('install_update').catch(say) } : { icon: 'downward', label: 'Check for updates', run: checkUpdate },
       ...(lib?.hasGate ? [{ icon: 'gate', label: 'Shut the gates', run: () => invoke('gate_close') }] as MenuItem[] : []),
+      ...(lib?.hasGate || lib?.hasPin ? [{ icon: 'close', label: 'Close and lock', run: closeAndLock }] as MenuItem[] : []),
       ...(lib?.hasPin ? [{ icon: 'lock', label: lib.locked ? 'Unlock private folders' : 'Lock', run: lock }] as MenuItem[] : []),
     ];
   };
@@ -565,6 +573,7 @@ export default function App() {
           <button type="button" className={cx('hz-nav', view.t === 'settings' && 'on')} onClick={() => go({ t: 'settings' })}><Icon name="settings" /><span>Settings</span></button>
           {lib.hasGate && <button type="button" className="hz-nav" title="Closes everything and asks for the password again" onClick={() => invoke('gate_close')}><Icon name="gate" /><span>Shut the gates</span></button>}
           {lib.hasPin && <button type="button" className="hz-nav" onClick={lock}><Icon name="lock" /><span>{lib.locked ? 'Unlock' : 'Lock'}</span></button>}
+          {(lib.hasGate || lib.hasPin) && <button type="button" className="hz-nav" title="Waits for a safe end of what's running, locks the library and closes Hizou" onClick={closeAndLock}><Icon name="close" /><span>Close and lock</span></button>}
         </div>
       </nav>
       <main className="hz-main">
@@ -635,6 +644,8 @@ export default function App() {
       {joining.length > 1 && <Dialog title="Join videos" onClose={() => setJoining([])}><Join {...{ lib, say }} rows={joining} onClose={() => setJoining([])} onSaving={() => { savingCut(); setPicked(new Set()); }} /></Dialog>}
     </div>
     {trouble && <VaultTrouble done={trouble} close={() => setTrouble(null)} />}
+    {closing && <Dialog title="Hizou closes in a moment" onClose={() => {}}><p role="status">{closing.what}</p><p>Then it locks and closes.{closing.may && " If you don't want to wait, close it now. What isn't done has to be done again."}</p>
+      <div className="hz-row"><Button variant="primary" onClick={() => stay()}>Go back</Button>{closing.may && <Button variant="danger" onClick={() => invoke('close_lock_answer', { now: true })}>Close now</Button>}</div></Dialog>}
     {places && <Menu key={String(!!places.worlds)} x={places.x} y={places.y} items={placeItems(places)} onDone={() => setPlaces(null)} />}
       {asking && <Dialog title="Unlock private folders" onClose={() => { setAsking(false); setWrong(''); }}>
         <form onSubmit={(e) => { e.preventDefault(); const pin = String(new FormData(e.currentTarget).get('pin')); invoke('unlock', { pin }).then(() => { setAsking(false); setWrong(''); reload(); }, (x) => setWrong(String(x))); }}>

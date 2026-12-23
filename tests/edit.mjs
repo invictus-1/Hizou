@@ -147,8 +147,18 @@ try {
   await button('Leave'); await h.calm();
   check('leave closes it and the viewer is still there', !(await has('.hz-editor')) && (await has('.hz-viewer')));
   check('nothing was saved', (await h.invoke('edit_older', { id: await idOf('plant.png') })).length === 0);
-  await h.key('Escape', 'Escape', 27); await h.calm();
+  // Closing the window with changes asks too, and an update doesn't begin.
+  const shutWindow = () => execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Process -Id ${h.app.pid}).CloseMainWindow()`]);
+  await h.key('e', 'KeyE', 69); await editorReady(); await h.key('r', 'KeyR', 82); await h.calm();
+  shutWindow(); await h.until(`document.querySelector('.hz-editor [role=dialog]')`);
+  await new Promise((r) => setTimeout(r, 2500));
+  check('closing the window asks first', h.app.exitCode === null && (await h.run(`return document.querySelector('.hz-editor [role=dialog]').textContent.includes('Close Hizou')`)));
+  check('an update waits too', /Save or leave/.test(await h.invoke('install_update').then(() => '', (e) => e.message)));
+  await button('Keep editing'); await h.calm(); check('and it can go on', (await has('.hz-editor')) && h.app.exitCode === null);
   check('no errors on the page', h.errors.length === 0, h.errors.join(' | '));
+  shutWindow(); await h.until(`document.querySelector('.hz-editor [role=dialog]')`);
+  const gone = new Promise((r) => h.app.once('exit', r)); await button('Close Hizou').catch(() => {});
+  check('Close Hizou closes it', await Promise.race([gone.then(() => true), new Promise((r) => setTimeout(r, 15000, false))]));
 } catch (e) { console.log('FAIL', e.message); fails++; await h.shot(work + '/failed.png').catch(() => {}); }
 await h.close();
 console.log(fails ? `${fails} failed` : 'all ok');

@@ -267,6 +267,9 @@ pub fn install_update(app: AppHandle) -> Result<(), String> {
     if crate::files::WORKING.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(crate::files::WAIT.into());
     }
+    if crate::leave::unsaved_now() {
+        return Err(crate::leave::SAVE_FIRST.into());
+    }
     let v = ready(&lib).ok_or_else(gone)?;
     let setup = setup_file(&lib, &v);
     let checked = || {

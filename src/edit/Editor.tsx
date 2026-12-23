@@ -10,6 +10,7 @@ import { Button, cx, Dialog, Icon, IconButton, type IconName } from '../ui';
 import { centredRect, CropOverlay } from './Crop';
 import { Adjust, adjustParams, encode, Edits, hasAdjust, isDirty, NO_ADJUST, NO_EDITS, Rect, renderGeometry } from './edit';
 import { moves } from './moving';
+import { leaveNow, useUnsaved } from '../unsaved';
 import { geometryMatrix, ImageRect, Mark, Tool } from './marks';
 import { MarkupBar, MarksLayer } from './Markup';
 
@@ -53,9 +54,11 @@ export function Editor({ row, phone, onClose, onSaved, say }: { row: Row; phone?
   const [color, setColor] = useState('#ff3b30');
   const [step, setStep] = useState<0 | 1 | 2>(1);
   const [saving, setSaving] = useState(false);
-  const [leaving, setLeaving] = useState(false);
+  /** 'window': Hizou itself was asked to close. */
+  const [leaving, setLeaving] = useState<boolean | 'window'>(false);
   const cropping = tab === 'crop';
   const dirty = isDirty(edits);
+  useUnsaved(dirty && !phone, () => setLeaving('window'));
 
   // The picture itself, whole: through edit.rs, so encrypted ones work too and the canvas may read it.
   useEffect(() => {
@@ -267,7 +270,7 @@ export function Editor({ row, phone, onClose, onSaved, say }: { row: Row; phone?
       {leaving && (
         <Dialog title="Leave without saving?" onClose={() => setLeaving(false)}>
           <p>Your changes to {label(row)} will be lost.</p>
-          <div className="hz-row"><Button variant="primary" onClick={() => setLeaving(false)}>Keep editing</Button><Button variant="danger" onClick={onClose}>Leave</Button></div>
+          <div className="hz-row"><Button variant="primary" onClick={() => setLeaving(false)}>Keep editing</Button><Button variant="danger" onClick={leaving === 'window' ? leaveNow : onClose}>{leaving === 'window' ? 'Close Hizou' : 'Leave'}</Button></div>
         </Dialog>
       )}
     </div>

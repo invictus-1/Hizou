@@ -1,6 +1,6 @@
 //! Hizou on the PC: the window, the commands and starting up.
 
-use crate::{ai, clip, db, dupes, edit, files, folderhost, gate, import, library, media, player, safe, scan, secure, tagger, tags, trash, trouble, update, vault, win, winstate};
+use crate::{ai, clip, db, dupes, edit, files, folderhost, gate, import, leave, library, media, player, safe, scan, secure, tagger, tags, trash, trouble, update, vault, win, winstate};
 use crate::db::Lib;
 use crate::problem_list::Problem;
 use crate::problems::{self, note, Detail};
@@ -280,6 +280,7 @@ pub fn hide_now(app: &AppHandle) {
 
 /// Locks, and closes what's open. Whatever is on screen goes first.
 pub fn put_away(app: &AppHandle) {
+    leave::forget_unsaved(); // the page puts it away too
     if let Some(w) = app.get_webview_window("main").filter(|_| PICTURE.swap(false, Ordering::SeqCst)) {
         leave_full(&w);
     }
@@ -531,6 +532,11 @@ pub fn run() {
                 api.prevent_close();
                 let _ = win.emit("notice", files::WAIT);
             }
+            tauri::WindowEvent::CloseRequested { api, .. } if leave::unsaved_now() => {
+                win::close_asked();
+                api.prevent_close();
+                leave::ask(win);
+            }
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 quit(win::close_asked());
                 media::STOP.store(true, Ordering::Relaxed);
@@ -629,6 +635,11 @@ pub fn run() {
             player_keys,
             warm_player,
             close_now,
+            leave::unsaved,
+            leave::leave_asked,
+            leave::leave_now,
+            leave::close_lock,
+            leave::close_lock_answer,
             title_bar,
             picture_full,
             wants_settings,

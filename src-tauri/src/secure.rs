@@ -2124,6 +2124,26 @@ fn held<T>(m: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// What runs now (`start`).
+static WHAT: Mutex<&str> = Mutex::new("");
+/// These go on where they were the next time, so nothing is lost if they stop.
+const GOES_ON: [&str; 7] = ["encrypt", "remove", "back", "check", "backup", "practise", "tidy"];
+
+/// Hizou is about to close (leave.rs): a job that can go on another time stops where it's safe, any other one goes
+/// on to its end. Says what it is, or None if nothing runs.
+#[cfg(desktop)]
+pub fn winding_down() -> Option<String> {
+    if !running() {
+        return None;
+    }
+    let stops = GOES_ON.contains(&*held(&WHAT));
+    if stops {
+        STOP.store(true, Ordering::SeqCst);
+    }
+    let what = held(&NOW).as_ref().and_then(|n| n["what"].as_str().map(str::to_string)).unwrap_or_else(|| "Your encrypted files".into());
+    Some(if stops { format!("{what}: Hizou stops at a safe place. It can go on the next time.") } else { format!("{what}: Hizou finishes this first.") })
+}
+
 /// Was the job that's running told to stop?
 pub fn stopped() -> bool {
     RUNNING.load(Ordering::SeqCst) && STOP.load(Ordering::SeqCst)
@@ -2158,6 +2178,7 @@ pub fn start(app: &AppHandle, what: &'static str, work: impl FnOnce(&Lib, &Go) -
         return Err(BUSY.into());
     }
     STOP.store(false, Ordering::SeqCst);
+    *held(&WHAT) = what;
     *held(&NOW) = Some(json!({ "what": "Starting", "done": 0, "total": 0, "bytes": 0, "all": 0 }));
     #[cfg(mobile)]
     crate::phone::own::hold(app);

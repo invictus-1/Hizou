@@ -39,6 +39,8 @@ mod files;
 #[cfg(desktop)]
 mod folderhost;
 #[cfg(desktop)]
+mod leave;
+#[cfg(desktop)]
 mod tagger;
 #[cfg(desktop)]
 mod update;
