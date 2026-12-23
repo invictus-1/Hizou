@@ -1,7 +1,7 @@
 // Run as: node tests/edit-phone.mjs <folder with the phone helpers pd.mjs and own2.mjs>
 // Editing on the phone, with real taps and swipes, on a made-up picture in "Hizou test photos/Edit".
 import { execFileSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path'; import { pathToFileURL } from 'node:url';
+import { mkdirSync, readFileSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path'; import { pathToFileURL } from 'node:url';
 const at = (f) => import(pathToFileURL(join(process.argv[2], f)));
 const { ready, look, ok, end, T, sleep, adb, open, stop } = await at('own2.mjs'), { OUT, front, shot, swipe, key, raw } = await at('pd.mjs');
 await ready(); console.log('the phone is ready');
@@ -65,7 +65,9 @@ try {
   swipe(r[0] + r[2] * 0.5, r[1] + r[3] * 0.3, r[0] + r[2] * 0.5, r[1] + r[3] * 0.7, 400); await sleep(400);
   ok('a finger rubs part of it out', (await p.run(`return document.querySelectorAll('.hz-marks-svg [data-rub]').length`)) === 1);
   shot('e4b-rub');
-  const px = (x, y) => execFileSync('python', ['-I', PY, '--pixel', OUT + 'e4b-rub.png', x / 1440, y / 3088]).toString().trim().split(' ').map(Number);
+  // The screen's own size: phones differ.
+  const png = readFileSync(OUT + 'e4b-rub.png'), pw = png.readUInt32BE(16), ph = png.readUInt32BE(20);
+  const px = (x, y) => execFileSync('python', ['-I', PY, '--pixel', OUT + 'e4b-rub.png', x / pw, y / ph]).toString().trim().split(' ').map(Number);
   const isRed = (c) => c[0] > 180 && c[1] < 110 && c[2] < 110;
   const gap = px(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
   // The line is thin: look a little above and below where it should cross.
