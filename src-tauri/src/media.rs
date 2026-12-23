@@ -6,6 +6,7 @@
 
 use crate::db::{err, Lib, HAS_COVER, HAS_PREVIEW, HAS_SPRITE, IMAGE, TRIED, VIDEO};
 use crate::import::Progress;
+use crate::vault::LARGEST;
 use image::{imageops::FilterType, metadata::Orientation, DynamicImage, ImageDecoder, ImageReader, RgbImage};
 use rayon::prelude::*;
 use rusqlite::params;
@@ -15,9 +16,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-/// The most memory one picture may take. A tiny file can claim to be a picture of any size. All that
-/// are open at once get twice this.
-const LARGEST: u64 = if cfg!(mobile) { 1 << 28 } else { 1 << 30 };
+/// What a PNG's reader may use beside the picture itself: for its texts, its colour profile and one row. All of
+/// that is unpacked while the file is only being opened, before it waits for its share of the memory (`Room`).
+const BESIDE: u64 = 64 << 20;
 
 /// A picture's file. Anything can call itself a picture, so one that would fill the memory isn't read.
 pub fn whole(path: &Path) -> Option<Vec<u8>> {
@@ -58,7 +59,7 @@ fn reader(path: &Path) -> Result<(impl ImageDecoder, Orientation), String> {
 fn decoder<'a, R: std::io::BufRead + std::io::Seek + 'a>(from: R) -> Result<(impl ImageDecoder + 'a, Orientation), String> {
     let mut r = ImageReader::new(from).with_guessed_format().map_err(|e| e.to_string())?;
     let mut most = image::Limits::default();
-    most.max_alloc = Some(LARGEST);
+    most.max_alloc = Some(if r.format() == Some(image::ImageFormat::Png) { LARGEST.min(BESIDE) } else { LARGEST });
     // A picture a billion pixels wide and one high is small until it's resized.
     (most.max_image_width, most.max_image_height) = (Some(65_535), Some(65_535));
     r.limits(most);
@@ -67,7 +68,8 @@ fn decoder<'a, R: std::io::BufRead + std::io::Seek + 'a>(from: R) -> Result<(imp
     Ok((d, turn))
 }
 
-/// A picture's share of the memory. Others wait until there's room.
+/// A picture's share of the memory: `LARGEST` at most, and all that are open at once get twice that. Others wait until
+/// there's room.
 struct Room(u64);
 static OPEN: Mutex<u64> = Mutex::new(0);
 static LEFT: Condvar = Condvar::new();
@@ -425,7 +427,7 @@ fn sprite(look: impl Fn(f64) -> Option<DynamicImage>, j: &Job, dur: f64, lib: &L
 }
 
 /// Something that was made of a video or picture. With a vault, it's never on the disk as it is, not even
-/// for a moment.
+/// for a moment. (Only the preview of an ordinary video is, until it's encrypted: ffmpeg needs a file. See `seal`.)
 fn store(lib: &Lib, bytes: &[u8], rel: &str) -> Result<(), String> {
     match lib.keys() {
         Some(keys) => crate::vault::write_whole(&lib.media(&format!("{rel}.{}", crate::db::PICTURE)), &crate::vault::seal_picture(&keys, rel, bytes)?),
@@ -437,6 +439,12 @@ fn store_jpg(lib: &Lib, img: &RgbImage, rel: &str) -> Result<(), String> {
     let mut jpg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 84).encode_image(img).map_err(|e| e.to_string())?;
     store(lib, &jpg, rel)
+}
+
+/// The cover of an ordinary file.
+fn store_cover(lib: &Lib, img: &RgbImage, item: i64) -> Result<(), String> {
+    let rel = format!("cover/{item}.jpg");
+    if lib.keys().is_some() { store_jpg(lib, img, &rel) } else { save_jpg(img, &lib.media(&rel)) }
 }
 
 /// What there is for an item now: file, item, width, height (0 if they were known) and `media`.
@@ -463,7 +471,11 @@ fn seal(lib: &Lib, item: i64) {
 
 /// A picture that's only in the vault. Its details were lost with the library, or never made.
 fn make_sealed(lib: &Lib, j: &Job) -> Option<Made> {
-    let bytes = crate::secure::open(lib, j.file).ok()?.all().ok()?;
+    let mut file = crate::secure::open(lib, j.file).ok()?;
+    if file.meta.size > LARGEST {
+        return Some([j.file, j.item, 0, 0, j.media | TRIED]);
+    }
+    let bytes = file.all().ok()?;
     let from = || decoder(std::io::Cursor::new(&bytes[..]));
     let (mut w, mut h) = from().and_then(dimensions).unwrap_or((0, 0));
     // Never on the disk as it is, not even for a moment.
@@ -495,7 +507,6 @@ fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) -
     }
     let mut has = j.media;
     let mut size = (0, 0);
-    let cover = lib.media(&format!("cover/{}.jpg", j.item));
     if j.kind == IMAGE {
         if j.wide.is_none() {
             if let Ok((w, h)) = reader(&j.path).and_then(dimensions) {
@@ -503,11 +514,11 @@ fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) -
             }
         }
         if has & HAS_COVER == 0 {
-            let made = shrink(&j.path, &cover).is_ok()
-                || ffmpeg.and_then(|f| frame(f, &j.path, 0.0, COVER_WIDTH)).is_some_and(|f| save_jpg(&f.to_rgb8(), &cover).is_ok())
+            let made = reader(&j.path).and_then(decode).and_then(|p| store_cover(lib, &shrunk(p), j.item)).is_ok()
+                || ffmpeg.and_then(|f| frame(f, &j.path, 0.0, COVER_WIDTH)).is_some_and(|f| store_cover(lib, &f.to_rgb8(), j.item).is_ok())
                 || whole(&j.path).and_then(|b| by_android(&b, FOR_COVERS)).is_some_and(|(jpg, w, h)| {
                     size = (w as i64, h as i64);
-                    load_small(&jpg).and_then(|p| save_jpg(&shrunk(p), &cover)).is_ok()
+                    load_small(&jpg).and_then(|p| store_cover(lib, &shrunk(p), j.item)).is_ok()
                 });
             has |= if made { HAS_COVER } else { 0 };
         }
@@ -521,7 +532,7 @@ fn make(lib: &Lib, j: &mut Job, ffmpeg: Option<&Path>, ffprobe: Option<&Path>) -
             let _ = probe(ffprobe, j, lib);
         }
         let dur = j.dur.unwrap_or(0.0);
-        if has & HAS_COVER == 0 && frame(ffmpeg, &j.path, dur * 0.2, COVER_WIDTH).is_some_and(|f| save_jpg(&f.to_rgb8(), &cover).is_ok()) {
+        if has & HAS_COVER == 0 && frame(ffmpeg, &j.path, dur * 0.2, COVER_WIDTH).is_some_and(|f| store_cover(lib, &f.to_rgb8(), j.item).is_ok()) {
             has |= HAS_COVER;
         }
         if dur > 0.0 {
@@ -608,6 +619,67 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture that's small itself, with a colour profile that isn't.
+    fn heavy(w: u32, h: u32, profile: usize) -> Vec<u8> {
+        use image::ImageEncoder;
+        let mut out = Vec::new();
+        let mut e = image::codecs::png::PngEncoder::new(&mut out);
+        if profile > 0 {
+            e.set_icc_profile(vec![0; profile]).unwrap();
+        }
+        e.write_image(&vec![7; w as usize * h as usize * 8], w, h, image::ExtendedColorType::Rgba16).unwrap();
+        out
+    }
+
+    #[test]
+    fn a_small_picture_cant_take_all_the_memory() {
+        let bomb = heavy(1, 1, 100 << 20);
+        assert!(bomb.len() < 1 << 20, "{}", bomb.len());
+        let long = decoder(std::io::Cursor::new(&bomb[..])).map(|(mut d, _)| d.icc_profile().ok().flatten().map_or(0, |p| p.len()));
+        assert!(long.is_err() || long.is_ok_and(|n| n == 0), "the profile was unpacked");
+        // An ordinary profile stays, and big pictures open as before: very wide ones, and more than 64 MB of pixels.
+        let (mut d, _) = decoder(std::io::Cursor::new(heavy(1, 1, 3 << 20))).unwrap();
+        assert_eq!(d.icc_profile().unwrap().unwrap().len(), 3 << 20);
+        for (w, h) in [(65_535, 3), (4000, 3000)] {
+            let img = load_bytes(&heavy(w, h, 0)).unwrap();
+            assert_eq!((img.width(), img.height()), (w, h));
+        }
+    }
+
+    /// An encrypted library with one ordinary picture and one that's only in the vault.
+    #[test]
+    fn covers_are_never_readable_with_a_vault() {
+        let base = std::env::temp_dir().join(format!("hizou-covers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("pics")).unwrap();
+        let lib = Lib::open(&base.join("data")).unwrap();
+        let (file, keys) = crate::vault::KeyFile::create("a good password", "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01").unwrap();
+        crate::secure::encrypt_library(&lib, &file, std::sync::Arc::new(keys)).unwrap();
+        let path = base.join("pics").join("sea.png");
+        std::fs::write(&path, heavy(30, 20, 0)).unwrap();
+        // Where it would be written readably, nothing can be.
+        for p in ["cover/7.jpg", "cover/7.partial"] {
+            std::fs::create_dir_all(lib.media(p)).unwrap();
+        }
+        let mut j = Job { item: 7, file: 1, kind: IMAGE, path, media: 0, dur: None, wide: None, sealed: false };
+        assert_eq!(make(&lib, &mut j, None, None), Some([1, 7, 30, 20, HAS_COVER | TRIED]));
+        assert!(load_bytes(&lib.picture("cover/7.jpg").unwrap()).is_ok());
+
+        // One that's only in the vault and says it's larger than any picture: it isn't read, and not tried again.
+        crate::secure::use_dir(&lib, &base.join("vault")).unwrap();
+        lib.db().execute("insert into roots(path,guard) values(?1,2)", [base.join("pics").to_string_lossy()]).unwrap();
+        let says = crate::vault::Meta { path: base.join("pics").join("huge.png").to_string_lossy().into_owned(), root: base.join("pics").to_string_lossy().into_owned(), size: LARGEST + 1, mtime: 5, btime: None, sha256: "0".repeat(64) };
+        let (id, dir) = crate::secure::vault_dir(&lib).unwrap();
+        let name = crate::vault::seal_nothing(&lib.keys().unwrap(), &says, &dir).unwrap();
+        assert!(crate::secure::take_in(&mut lib.db(), &format!("{id}/{name}"), &says).unwrap());
+        let (file, item): (i64, i64) = lib.db().query_row("select id,item_id from files where name='huge.png'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert!(crate::secure::open(&lib, file).unwrap().all().unwrap_err().to_string().contains("too big"));
+        let mut j = Job { item, file, kind: IMAGE, path: base.join("pics").join("huge.png"), media: 0, dur: None, wide: None, sealed: true };
+        assert_eq!(make(&lib, &mut j, None, None), Some([file, item, 0, 0, TRIED]));
+        drop(lib);
+        let _ = std::fs::remove_dir_all(base);
+    }
 
     #[test]
     fn lists_are_not_videos() {

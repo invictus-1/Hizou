@@ -362,6 +362,9 @@ impl KeyFile {
     }
 }
 
+/// The most memory one picture may take. A tiny file can claim to be a picture of any size.
+pub const LARGEST: u64 = if cfg!(mobile) { 1 << 28 } else { 1 << 30 };
+
 fn partial(path: &Path) -> PathBuf {
     path.with_file_name(format!("{}.partial", path.file_name().unwrap_or_default().to_string_lossy()))
 }
@@ -726,6 +729,19 @@ fn seal_into(keys: &Keys, id: &[u8; 16], src: &mut dyn Read, mut meta: Meta, fro
     Ok(meta)
 }
 
+/// An encrypted file that's as long as it says, with nothing in it.
+#[cfg(test)]
+pub fn seal_nothing(keys: &Keys, meta: &Meta, dir: &Path) -> Res<String> {
+    let id: [u8; 16] = random()?;
+    let name = format!("{}.{EXT}", hex(&id));
+    let to = place(dir, &name);
+    std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+    let mut f = File::create(&to).unwrap();
+    f.write_all(&header(keys, &id, meta, BLOCK)?).unwrap();
+    f.set_len(BLOCK as u64 + sealed_len(meta.size)).unwrap();
+    Ok(name)
+}
+
 fn sealed_len(size: u64) -> u64 {
     size + size.div_ceil(CHUNK as u64) * TAG as u64
 }
@@ -837,8 +853,11 @@ impl Sealed {
         Ok(())
     }
 
-    /// All of it, for pictures.
+    /// All of it, for pictures. Anything can call itself one, so what would fill the memory isn't read.
     pub fn all(&mut self) -> io::Result<Vec<u8>> {
+        if self.meta.size > LARGEST {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "this file is too big for a picture"));
+        }
         let mut out = Vec::with_capacity(self.meta.size as usize);
         self.at = 0;
         self.read_to_end(&mut out)?;
