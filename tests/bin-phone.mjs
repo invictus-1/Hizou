@@ -22,7 +22,8 @@ if (!(await p.invoke('phone_own')).folders.some((f) => f.path === D)) await p.in
 for (const f of (await p.invoke('phone_own')).folders.filter((f) => f.path !== D && f.path.startsWith(T + '/'))) await p.invoke('phone_remove', { id: f.id });
 await look(p);
 const rows = async () => (await p.invoke('library')).rows, live = async () => (await rows()).filter((r) => !r[11]);
-const bin = async () => (await p.invoke('bin_list')).all;
+// Other tests may have left something in the Bin: only what comes from this folder counts.
+const bin = async () => (await p.invoke('bin_list')).all.filter((x) => !x.place || x.place === D || x.place.startsWith(D + '/'));
 // An earlier run that stopped half way left the folder encrypted
 { const v = await p.invoke('vault_status'), x = v.roots.find((r) => r.path === D); if (x && (x.guard || x.sealed)) { const l = await bin(); if (l.length) await p.invoke('bin_restore', { keys: l.map((b) => b.key) }); await job(p, 'vault_put_back', { root: x.id }, 200000); await p.invoke('vault_guard', { root: x.id, guard: 0 }); await look(p); } }
 // What an earlier run left in the bin

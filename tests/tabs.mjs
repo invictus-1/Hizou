@@ -108,7 +108,7 @@ try {
   await h.run(`const l=await window.__TAURI_INTERNALS__.invoke('library'), q=l.rows.filter(r=>/^Coast drive/.test(r[5])).map(r=>r[0]); await window.__TAURI_INTERNALS__.invoke('play',{queue:q,at:q.indexOf(l.rows.find(r=>r[5]==='Coast drive 1.mp4')[0]),from:null})`);
   check('but a video opened from the library plays', await soon(async () => !(await mpv('get_property', 'pause'))) && await h.plays('Coast drive 1.mp4'));
   // Repeat: it starts over, and stays on for the next one.
-  await key('r'); await key('9'); const near = await where(); check('Repeat starts it again', await soon(async () => (await where()) < near - 3, 60000) && await on('Coast drive 1'));
+  await key('r'); await key('9'); check('close to the end', await soon(async () => (await where()) > 25), await where()); check('Repeat starts it again', await soon(async () => { const t = await where(); return t !== null && t < 10; }, 60000) && await on('Coast drive 1'), await where());
   await key('r');
   input('key 0x78');
   check('F9 closes every tab', await soon(async () => (await h.invoke('tabs_open')).length === 0 && (await strip()) === ''));

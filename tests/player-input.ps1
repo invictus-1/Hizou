@@ -26,7 +26,10 @@ public static class P {
 }
 '@
 [void][P]::SetProcessDPIAware()
-$h = [P]::Find((Get-Process -Id $ProcessId).MainWindowHandle)
+$top = (Get-Process -Id $ProcessId).MainWindowHandle
+# Out of the taskbar again. Once Hizou is locked there is no player window to look for.
+if ($Do -eq 'restore') { [void][P]::ShowWindow($top, 9); [void][P]::SetForegroundWindow($top); exit 0 }
+$h = [P]::Find($top)
 if ($h -eq [IntPtr]::Zero) { 'no player window'; exit 1 }
 foreach ($step in $Do -split ';') {
   $a = $step.Trim() -split ' '
@@ -38,7 +41,6 @@ foreach ($step in $Do -split ';') {
     'wait' { Start-Sleep -Milliseconds $a[1] }
     'focus' { [P]::Focus($h) }
     'enabled' { [P]::IsWindowEnabled($h) }
-    'restore' { $top = [P]::GetParent([P]::GetParent($h)); [void][P]::ShowWindow($top, 9); [void][P]::SetForegroundWindow($top) }
     'visible' { [P]::IsWindowVisible($h) }
     'size' { $r = New-Object P+R; [void][P]::GetClientRect($h, [ref]$r); "$($r.Rt) $($r.B)" }
   }

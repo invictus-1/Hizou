@@ -33,6 +33,8 @@ for (const f of (await p.invoke('phone_own')).folders.filter((f) => f.path.start
 }
 { const old = (await p.invoke('bin_list')).all.filter((x) => x.place.startsWith(T + '/Cut')); if (old.length) await p.invoke('bin_delete', { keys: old.map((x) => x.key) }); }
 clip('lake.mp4', 440); clip('hill.mp4', 660);
+// The folders of earlier tests go out of the list first (their files stay): they hold videos of the same names.
+for (const f of (await p.invoke('phone_own')).folders.filter((f) => /\/(Cut|Make|Next|Wall) \d+$/.test(f.path) && f.path !== D)) await p.invoke('phone_remove', { id: f.id });
 if (!(await p.invoke('phone_own')).folders.some((f) => f.path === D || D.startsWith(f.path + '/'))) await p.invoke('phone_add', { paths: [D] });
 await look(p); p.close(); p = await open(); await look(p);
 const said = async (what, ms = 60000) => { await p.until(`document.querySelector('.hz-toast')?.textContent.includes(${JSON.stringify(what)})`, ms); await sleep(900); };
@@ -99,7 +101,7 @@ try {
   // Only in Hizou: nothing of it is ever readable
   const root = (await p.invoke('phone_own')).folders.find((x) => D === x.path || D.startsWith(x.path + '/'));
   if (root.path === D) {
-    if (!(await p.invoke('vault_status')).on) { const k = await p.invoke('vault_begin', { password: PW }); await p.invoke('vault_confirm', { recovery: k }); await sleep(3000); p.close(); p = await open(); }
+    if (!(await p.invoke('vault_status')).on) { const k = await p.invoke('vault_begin', { password: PW }); for (let i = 0; ; i++) { try { await p.invoke('vault_confirm', { recovery: k }); break; } catch (e) { if (i > 60 || !/still busy/.test(String(e))) throw e; await sleep(1000); } } await sleep(3000); p.close(); p = await open(); }
     if (!(await p.invoke('vault_status')).dirs.length) await p.invoke('phone_vault', { place: '/storage/emulated/0' });
     await p.invoke('vault_guard', { root: root.id, guard: 2 }); await job(p, 'vault_encrypt'); await job(p, 'vault_remove_originals', { password: PW, forGood: true });
     ok('only Hizou has them', !Object.keys(sums(D)).length, Object.keys(sums(D)).join());

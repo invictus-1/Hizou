@@ -38,6 +38,8 @@ put('tall.mp4', '-f', 'lavfi', '-i', 'testsrc2=s=480x640:r=25:d=6', '-c:v', 'lib
 put('old.avi', '-f', 'lavfi', '-i', 'testsrc2=s=640x480:r=25:d=8', '-f', 'lavfi', '-i', 'sine=f=500:r=48000:d=8', '-c:v', 'mpeg4', '-q:v', '4', '-c:a', 'libmp3lame');
 put('bright.mp4', '-f', 'lavfi', '-i', 'testsrc2=s=1920x1080:r=30:d=6,format=yuv420p10le', '-f', 'lavfi', '-i', 'sine=f=500:r=48000:d=6', '-c:v', 'libx265', '-preset', 'veryfast', '-x265-params', 'log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:hdr10=1', '-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc', '-tag:v', 'hvc1', '-c:a', 'aac');
 put('long.mp4', '-f', 'lavfi', '-i', 'testsrc2=s=1920x1080:r=30:d=90', '-f', 'lavfi', '-i', 'sine=f=500:r=48000:d=90', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac');
+// The folders of earlier tests go out of the list first (their files stay): they hold videos of the same names.
+for (const f of (await p.invoke('phone_own')).folders.filter((f) => /\/(Cut|Make|Next|Wall) \d+$/.test(f.path) && f.path !== D)) await p.invoke('phone_remove', { id: f.id });
 if (!(await p.invoke('phone_own')).folders.some((f) => f.path === D || D.startsWith(f.path + '/'))) await p.invoke('phone_add', { paths: [D] });
 await look(p); p.close(); p = await open(); await look(p);
 const said = async (what, ms = 60000) => { await p.until(`document.querySelector('.hz-toast')?.textContent.includes(${JSON.stringify(what)})`, ms); await sleep(900); };
