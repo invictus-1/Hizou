@@ -157,6 +157,10 @@ pub(crate) fn put(lib: &Lib, id: i64, bytes: Vec<u8>, ext: &str, back: Option<Da
     let p = pic(lib, id)?;
     may(lib, &p)?;
     let (path, sealed) = library::reach(lib, id)?;
+    // Its drive may only be away. The old one would be back with it, and nobody would see the edited one.
+    if sealed.is_some() && secure::has_original(lib, id)? && !library::emptied(lib, id) {
+        return Err("The original of this picture can't be reached right now. Connect its drive first.".into());
+    }
     // A JPEG keeps its camera, date taken and so on.
     let bytes = if back.is_none() && jpeg(ext) && jpeg(&ext_of(&p.name)) {
         let old = if sealed.is_some() { secure::open(lib, id).ok().and_then(|mut s| s.all().ok()) } else { std::fs::read(&path).ok() };
@@ -258,6 +262,7 @@ fn in_vault(lib: &Lib, p: &Pic, bytes: &[u8], name: &str, back: Option<Dates>) -
     let saved = vault::check(&keys, &at, &mut |_| true).and_then(|m| if m == meta { Ok(()) } else { Err("The edited picture couldn't be encrypted properly, so nothing was saved.".into()) }).and_then(|_| {
         let mut db = lib.db();
         let tx = db.transaction().map_err(err)?;
+        secure::newer(&tx)?;
         secure::retire(&tx, p.id, true)?;
         tx.execute("update files set blob=?2,name=?3,size=?4,mtime=?5,btime=?6,original=0,missing=0 where id=?1", params![p.id, blob, name, bytes.len() as i64, when.mtime, when.btime]).map_err(err)?;
         made_again(&tx, p)?;
@@ -840,6 +845,51 @@ mod tests {
             assert_eq!(Dates { mtime: meta.mtime, btime: meta.btime }, then);
             assert_eq!(secure::put_back(&s.lib, 1, &QUIET).unwrap().failed, 0);
             assert_eq!(Dates::of(&s.pics.join("sea.png").metadata().unwrap()).mtime, then.mtime);
+        }
+    }
+
+    #[test]
+    fn while_the_original_is_away_nothing_is_edited() {
+        let s = set("away");
+        on(&s, COPY);
+        assert_eq!(secure::encrypt(&s.lib, &QUIET).unwrap().done, 3);
+        let sea = id(&s.lib, "sea.png");
+        let (blob, before) = (|| s.lib.db().query_row("select blob from files where id=?1", [sea], |r| r.get::<_, String>(0)).unwrap(), source(&s.lib, sea).unwrap());
+        let was = blob();
+        // The drive isn't connected.
+        std::fs::rename(&s.pics, s.base.join("away")).unwrap();
+        assert!(save(&s.lib, sea, picture("png", 55, 30), "png").unwrap_err().contains("can't be reached"));
+        assert_eq!((blob(), source(&s.lib, sea).unwrap()), (was, before.clone()));
+        // Connected again, it's edited there.
+        std::fs::rename(s.base.join("away"), &s.pics).unwrap();
+        let after = picture("png", 55, 30);
+        save(&s.lib, sea, after.clone(), "png").unwrap();
+        assert_eq!(std::fs::read(s.pics.join("sea.png")).unwrap(), after);
+        // Somebody emptied the folder: there's nothing to wait for.
+        for f in std::fs::read_dir(&s.pics).unwrap().flatten() {
+            std::fs::remove_file(f.path()).unwrap();
+        }
+        save(&s.lib, sea, before, "png").unwrap();
+    }
+
+    #[test]
+    fn after_an_edit_the_backup_is_behind() {
+        for guard in [COPY, ONLY] {
+            let s = set(&format!("behind-{guard}"));
+            on(&s, guard);
+            assert_eq!(secure::encrypt(&s.lib, &QUIET).unwrap().done, 3);
+            if guard == ONLY {
+                assert_eq!(secure::remove_originals(&s.lib, 0, true, &QUIET).unwrap().done, 3);
+            }
+            secure::back_up(&s.lib, &s.base.join("spare"), &QUIET).unwrap();
+            assert!(s.lib.meta("vault_newer").is_none());
+            save(&s.lib, id(&s.lib, "sea.png"), picture("png", 55, 30), "png").unwrap();
+            assert_eq!(s.lib.meta("vault_newer").as_deref(), Some("1"));
+            // The same for one that's new in there.
+            secure::back_up(&s.lib, &s.base.join("spare"), &QUIET).unwrap();
+            assert!(s.lib.meta("vault_newer").is_none());
+            secure::seal_new(&s.lib, &s.pics.join("new.png"), &s.pics.to_string_lossy(), &picture("png", 77, 30), Dates::now()).unwrap();
+            assert_eq!(s.lib.meta("vault_newer").as_deref(), Some("1"));
         }
     }
 

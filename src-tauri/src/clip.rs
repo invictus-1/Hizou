@@ -735,6 +735,7 @@ impl Save<'_> {
                 tx.execute("delete from files where id=?1", [file]).map_err(err)?;
                 tx.execute("delete from items where id=?1 and not exists(select 1 from files where item_id=?1)", [item]).map_err(err)?;
             }
+            secure::newer(&tx)?;
             secure::retire(&tx, p.id, true)?;
             tx.execute("update files set blob=?2,name=?3,size=?4,mtime=?5,btime=?5,original=0,missing=0 where id=?1", params![p.id, blob, name, meta.size as i64, meta.mtime]).map_err(err)?;
             let item = self.changed(&tx)?;

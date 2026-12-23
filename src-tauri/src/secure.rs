@@ -986,9 +986,6 @@ pub fn encrypt(lib: &Lib, go: &Go) -> Res<Sum> {
             };
             match encrypt_one(lib, &keys, vault_id, &dir, &f, &mut tell) {
                 Ok(()) => {
-                    if sum.done == 0 {
-                        lib.set_meta("vault_newer", Some("1"))?; // than the backup
-                    }
                     sum.done += 1;
                     sum.bytes += f.size as u64;
                 }
@@ -1005,6 +1002,11 @@ pub fn encrypt(lib: &Lib, go: &Go) -> Res<Sum> {
     Ok(sum)
 }
 
+/// Something comes into the vault that its backup doesn't have.
+pub fn newer(db: &Connection) -> Res<()> {
+    db.execute("insert or ignore into meta values('vault_newer','1')", []).map(|_| ()).map_err(err)
+}
+
 fn encrypt_one(lib: &Lib, keys: &Keys, vault_id: i64, dir: &Path, f: &File, go: &mut dyn FnMut(u64) -> bool) -> Res<()> {
     let (name, meta) = vault::seal_file(keys, &f.path, &f.root, dir, &mut |n| go(n / 2))?;
     let at = vault::place(dir, &name);
@@ -1017,6 +1019,7 @@ fn encrypt_one(lib: &Lib, keys: &Keys, vault_id: i64, dir: &Path, f: &File, go: 
         if db.query_row("select exists(select 1 from files where id=?1 and blob=?2)", params![f.id, blob], |r| r.get(0)).map_err(err)? {
             return Ok(());
         }
+        newer(&db)?;
         // Only if the library still says the same about it: it may have been deleted or changed meanwhile.
         let n = db
             .execute("update files set blob=?2,original=1 where id=?1 and blob is null and missing=0 and size=?3 and mtime=?4", params![f.id, blob, f.size, f.mtime])
@@ -1762,6 +1765,7 @@ pub fn take_in(db: &mut Connection, blob: &str, m: &Meta) -> Res<bool> {
     if in_use(&tx, blob)? || tx.query_row("select exists(select 1 from vault_trash where substr(blob,instr(blob,'/')+1)=substr(?1,instr(?1,'/')+1)) or exists(select 1 from moving where substr(blob,instr(blob,'/')+1)=substr(?1,instr(?1,'/')+1))", [blob], |r| r.get(0)).map_err(err)? {
         return Ok(false);
     }
+    newer(&tx)?;
     // What has its name now may be another picture. Only the same one counts as its original: one that's
     // taken for an edited version would send this, maybe the only copy, to the older versions.
     let now_there = stamp(path).filter(|_| path.is_file());
