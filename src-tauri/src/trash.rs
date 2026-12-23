@@ -624,9 +624,10 @@ fn write_back(lib: &Lib, e: &Entry) -> Res<()> {
         return write_video_back(lib, e, name);
     }
     let bytes = lib.picture(&format!("{}/{name}", edit::OLDER)).ok_or_else(gone)?;
+    let when = edit::kept_dates(lib, name);
     let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(root) = shut_folder(lib, &e.place) {
-        secure::seal_new(lib, &Path::new(&e.place).join(&e.name), &root, &bytes)?;
+        secure::seal_new(lib, &Path::new(&e.place).join(&e.name), &root, &bytes, when)?;
         kept_files(lib, name).iter().for_each(|p| drop(std::fs::remove_file(p)));
         return Ok(());
     }
@@ -637,6 +638,7 @@ fn write_back(lib: &Lib, e: &Entry) -> Res<()> {
         use std::io::Write;
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         f.write_all(&bytes)?;
+        when.give(&f);
         f.sync_all()?;
         drop(f);
         vault::move_new(&tmp, &to)
@@ -693,7 +695,10 @@ fn write_video_back(lib: &Lib, e: &Entry, name: &str) -> Res<()> {
         }
         let tmp = vault::unfinished(&to)?;
         let _writing = crate::clip::Writing::to(lib, Path::new(&e.place))?;
-        let made = crate::clip::copy_proven(&from, &tmp, &mut |_| true).and_then(|_| vault::move_new(&tmp, &to).map_err(|why| format!("Couldn't write {}: {why}", to.display())));
+        let made = crate::clip::copy_proven(&from, &tmp, &mut |_| true).and_then(|_| {
+            edit::kept_dates(lib, name).give_to(&tmp);
+            vault::move_new(&tmp, &to).map_err(|why| format!("Couldn't write {}: {why}", to.display()))
+        });
         let _ = std::fs::remove_file(&tmp);
         made?;
         let _ = std::fs::remove_file(&from);

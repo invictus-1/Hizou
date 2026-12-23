@@ -10,7 +10,7 @@
 use crate::db::{self, err, Lib, FROM_PC, PHONE};
 use crate::library::Res;
 use crate::vault::{KeyFile, Keys, KEY_FILE};
-use crate::{gate, secure, vfs};
+use crate::{edit, gate, secure, vault, vfs};
 use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
@@ -105,6 +105,18 @@ fn copy(from: &Connection, to: &Connection, table: &str, which: &str, skip: &str
 fn has_own(db: &Connection) -> Res<bool> {
     let sql = "select exists(select 1 from files where blob is not null and blob not like ?1||'/%') or exists(select 1 from vault_trash where blob not like ?1||'/%')";
     db.query_row(sql, [FROM_PC], |r| r.get(0)).map_err(err)
+}
+
+/// Does the bin have earlier versions of pictures that only open with the keys the phone has now?
+fn has_older(lib: &Lib) -> bool {
+    let Some(keys) = lib.keys() else { return false };
+    edit::kept(lib).iter().filter(|(name, at, _)| name.split('.').next().and_then(|i| i.parse().ok()).is_some_and(|id| edit::is_of(lib, id, *at))).any(|(name, ..)| {
+        let rel = format!("{}/{name}", edit::OLDER);
+        match std::fs::read(lib.media(&format!("{rel}.{}", db::PICTURE))) {
+            Ok(b) => vault::open_picture(&keys, &rel, &b).is_some(),
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        }
+    })
 }
 
 /// The phone's folders go along into the library that just arrived, with everything known about what's
@@ -234,6 +246,10 @@ pub fn bring(lib: &Lib, from: &Path, secret: &str) -> Res<()> {
     }
     let done = made.and_then(|(file, keys)| {
         let same = lib.keys().is_some_and(|k| *k == *keys);
+        // (Nobody can edit anything while this runs.)
+        if !same && has_older(lib) {
+            return Err("This is a different vault, and the bin has earlier versions of pictures you edited that only open with the one the phone has now. Bring them back or delete them first, then open this one. Nothing was changed.".into());
+        }
         // Held until the new one has taken over, so nothing that's written meanwhile gets lost.
         let now = lib.db();
         if !same && has_own(&now)? {

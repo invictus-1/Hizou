@@ -143,12 +143,12 @@ fn proper(bytes: &[u8], ext: &str) -> Res<()> {
 pub fn save(lib: &Lib, id: i64, bytes: Vec<u8>, ext: &str) -> Res<i64> {
     let ext = ext.to_ascii_lowercase();
     proper(&bytes, &ext)?;
-    put(lib, id, bytes, &ext, true)
+    put(lib, id, bytes, &ext, None)
 }
 
 /// Puts `bytes` in the place of picture `id`. An edited one gets the photo information of the one it
-/// replaces; one brought back is written exactly as it was kept.
-pub(crate) fn put(lib: &Lib, id: i64, bytes: Vec<u8>, ext: &str, edited: bool) -> Res<i64> {
+/// replaces; one brought back (`back`: its dates) is written exactly as it was kept.
+pub(crate) fn put(lib: &Lib, id: i64, bytes: Vec<u8>, ext: &str, back: Option<Dates>) -> Res<i64> {
     lib.expires_before(); // keeps an eye on the clock
     let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
     if secure::running() {
@@ -158,7 +158,7 @@ pub(crate) fn put(lib: &Lib, id: i64, bytes: Vec<u8>, ext: &str, edited: bool) -
     may(lib, &p)?;
     let (path, sealed) = library::reach(lib, id)?;
     // A JPEG keeps its camera, date taken and so on.
-    let bytes = if edited && jpeg(ext) && jpeg(&ext_of(&p.name)) {
+    let bytes = if back.is_none() && jpeg(ext) && jpeg(&ext_of(&p.name)) {
         let old = if sealed.is_some() { secure::open(lib, id).ok().and_then(|mut s| s.all().ok()) } else { std::fs::read(&path).ok() };
         let size = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok()).unwrap_or((0, 0));
         exif::carry(old.as_deref().and_then(exif::jpeg_exif), bytes, exif::Keep::All, size.0, size.1)
@@ -166,7 +166,7 @@ pub(crate) fn put(lib: &Lib, id: i64, bytes: Vec<u8>, ext: &str, edited: bool) -
         bytes
     };
     let name = new_name(lib, &p, ext)?;
-    if sealed.is_some() { in_vault(lib, &p, &bytes, &name) } else { in_place(lib, &p, &path, &bytes, &name) }
+    if sealed.is_some() { in_vault(lib, &p, &bytes, &name, back) } else { in_place(lib, &p, &path, &bytes, &name, back) }
 }
 
 /// The same name, unless the kind of file changes. Then another one if that's taken.
@@ -186,7 +186,7 @@ fn new_name(lib: &Lib, p: &Pic, ext: &str) -> Res<String> {
 }
 
 /// A picture in a folder: the old one is put away, the new one takes its place.
-fn in_place(lib: &Lib, p: &Pic, path: &Path, bytes: &[u8], name: &str) -> Res<i64> {
+fn in_place(lib: &Lib, p: &Pic, path: &Path, bytes: &[u8], name: &str, back: Option<Dates>) -> Res<i64> {
     // Through a link, the real file is changed and the link stays.
     let real = if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink()) { std::fs::canonicalize(path).map_err(err)? } else { path.to_path_buf() };
     // Its encrypted copy is the older version, if it's exactly this picture. Otherwise a copy of it is kept.
@@ -205,6 +205,9 @@ fn in_place(lib: &Lib, p: &Pic, path: &Path, bytes: &[u8], name: &str) -> Res<i6
         use std::io::Write;
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         f.write_all(bytes)?;
+        if let Some(d) = back {
+            d.give(&f);
+        }
         f.sync_all()?;
         drop(f);
         // Over the old one, in one step.
@@ -241,14 +244,14 @@ fn in_place(lib: &Lib, p: &Pic, path: &Path, bytes: &[u8], name: &str) -> Res<i6
 }
 
 /// A picture only Hizou has: the new one is encrypted, the old encrypted one goes to the vault's bin.
-fn in_vault(lib: &Lib, p: &Pic, bytes: &[u8], name: &str) -> Res<i64> {
+fn in_vault(lib: &Lib, p: &Pic, bytes: &[u8], name: &str, back: Option<Dates>) -> Res<i64> {
     let keys = lib.keys().ok_or("The vault is shut.")?;
     let (vault_id, dir) = secure::vault_dir(lib)?;
     if secure::free(&dir).is_some_and(|n| n < bytes.len() as u64 + (64 << 20)) {
         return Err("The drive with the vault is full.".into());
     }
-    let now = db::now();
-    let meta = vault::Meta { path: p.dir.join(name).to_string_lossy().into_owned(), root: p.root.clone(), size: 0, mtime: now, btime: Some(now), sha256: String::new() };
+    let when = back.unwrap_or_else(Dates::now);
+    let meta = vault::Meta { path: p.dir.join(name).to_string_lossy().into_owned(), root: p.root.clone(), size: 0, mtime: when.mtime, btime: when.btime, sha256: String::new() };
     let (made, meta) = vault::seal_bytes(&keys, bytes, meta, &dir)?;
     let at = vault::place(&dir, &made);
     let blob = format!("{vault_id}/{made}");
@@ -256,7 +259,7 @@ fn in_vault(lib: &Lib, p: &Pic, bytes: &[u8], name: &str) -> Res<i64> {
         let mut db = lib.db();
         let tx = db.transaction().map_err(err)?;
         secure::retire(&tx, p.id, true)?;
-        tx.execute("update files set blob=?2,name=?3,size=?4,mtime=?5,btime=?5,original=0,missing=0 where id=?1", params![p.id, blob, name, bytes.len() as i64, now]).map_err(err)?;
+        tx.execute("update files set blob=?2,name=?3,size=?4,mtime=?5,btime=?6,original=0,missing=0 where id=?1", params![p.id, blob, name, bytes.len() as i64, when.mtime, when.btime]).map_err(err)?;
         made_again(&tx, p)?;
         tx.commit().map_err(err)
     });
@@ -266,7 +269,7 @@ fn in_vault(lib: &Lib, p: &Pic, bytes: &[u8], name: &str) -> Res<i64> {
         return Err(e);
     }
     crate::safe::keep(lib);
-    Ok(now)
+    Ok(when.mtime)
 }
 
 /// Its details, cover and automatic tags are made again. Its own tags, favorite and history stay. When
@@ -326,17 +329,57 @@ pub fn created(m: &std::fs::Metadata) -> Option<i64> {
     m.created().ok().map(|t| ms(Ok(t)))
 }
 
+/// When a file was changed and made, so that it can say the same after it was kept and brought back.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dates {
+    pub mtime: i64,
+    pub btime: Option<i64>,
+}
+
+impl Dates {
+    pub fn now() -> Dates {
+        let now = db::now();
+        Dates { mtime: now, btime: Some(now) }
+    }
+
+    pub fn of(m: &std::fs::Metadata) -> Dates {
+        Dates { mtime: ms(m.modified()), btime: created(m) }
+    }
+
+    /// Gives them to a file. If that doesn't work, it only looks newer than it is.
+    pub fn give(&self, f: &std::fs::File) {
+        let at = |ms: i64| std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms.max(0) as u64);
+        #[allow(unused_mut)]
+        let mut all = std::fs::FileTimes::new().set_modified(at(self.mtime));
+        #[cfg(windows)]
+        if let Some(b) = self.btime {
+            all = std::os::windows::fs::FileTimesExt::set_created(all, at(b));
+        }
+        let _ = f.set_times(all);
+    }
+
+    /// The same for a file that's there already.
+    pub fn give_to(&self, path: &Path) {
+        if let Ok(f) = std::fs::OpenOptions::new().write(true).open(path) {
+            self.give(&f);
+        }
+    }
+}
+
 /* ---------- older versions ---------- */
 
 /// Keeps a copy of the picture at `path` as an older version of file `id`, and reads it back.
 fn keep(lib: &Lib, id: i64, path: &Path) -> Res<()> {
-    let plain = std::fs::read(path).map_err(|e| format!("Couldn't read {}: {e}", path.display()))?;
+    let read = |e| format!("Couldn't read {}: {e}", path.display());
+    let when = Dates::of(&path.metadata().map_err(read)?);
+    let plain = std::fs::read(path).map_err(read)?;
     let ext = ext_of(&path.file_name().unwrap_or_default().to_string_lossy());
     let ext = if ext.is_empty() || !ext.bytes().all(|b| b.is_ascii_alphanumeric()) { "bin".to_string() } else { ext };
-    keep_this(lib, id, &ext, &plain)
+    keep_this(lib, id, &ext, &plain, when)
 }
 
-fn keep_this(lib: &Lib, id: i64, ext: &str, plain: &[u8]) -> Res<()> {
+/// The kept file has the dates of the picture, encrypted or not.
+fn keep_this(lib: &Lib, id: i64, ext: &str, plain: &[u8], when: Dates) -> Res<()> {
     std::fs::create_dir_all(lib.media(OLDER)).map_err(err)?;
     let mut at = db::now();
     let rel = loop {
@@ -348,13 +391,21 @@ fn keep_this(lib: &Lib, id: i64, ext: &str, plain: &[u8]) -> Res<()> {
         at += 1;
     };
     // With Maximum security on, it's never on the disk as it is.
-    match lib.keys() {
-        Some(k) => vault::write_whole(&lib.media(&format!("{rel}.{}", db::PICTURE)), &vault::seal_picture(&k, &rel, plain)?)?,
-        None => vault::write_whole(&lib.media(&rel), plain)?,
-    }
+    let to = match lib.keys() {
+        Some(k) => {
+            let to = lib.media(&format!("{rel}.{}", db::PICTURE));
+            vault::write_whole(&to, &vault::seal_picture(&k, &rel, plain)?)?;
+            to
+        }
+        None => {
+            vault::write_whole(&lib.media(&rel), plain)?;
+            lib.media(&rel)
+        }
+    };
     if lib.picture(&rel).as_deref() != Some(plain) {
         return Err("The picture as it was couldn't be kept, so nothing was changed.".into());
     }
+    when.give_to(&to);
     Ok(())
 }
 
@@ -422,8 +473,15 @@ pub fn kept(lib: &Lib) -> Vec<(String, i64, String)> {
     out
 }
 
-/// An older version's picture, and its kind.
-pub fn older_bytes(lib: &Lib, id: i64, key: &str) -> Res<(Vec<u8>, String)> {
+/// The dates of the picture that's kept as this in `media/older`.
+pub fn kept_dates(lib: &Lib, name: &str) -> Dates {
+    let at = lib.media(&format!("{OLDER}/{name}"));
+    let sealed = lib.media(&format!("{OLDER}/{name}.{}", db::PICTURE));
+    at.metadata().or_else(|_| sealed.metadata()).map_or_else(|_| Dates::now(), |m| Dates::of(&m))
+}
+
+/// An older version's picture, its kind and its dates.
+pub fn older_bytes(lib: &Lib, id: i64, key: &str) -> Res<(Vec<u8>, String, Dates)> {
     let p = pic(lib, id)?;
     may(lib, &p)?;
     let gone = || "That older version isn't there any more.".to_string();
@@ -439,18 +497,18 @@ pub fn older_bytes(lib: &Lib, id: i64, key: &str) -> Res<(Vec<u8>, String)> {
         };
         let mut s = vault::Sealed::open(&keys, &at)?;
         let ext = ext_of(&s.meta.path);
-        return Ok((s.all().map_err(err)?, ext));
+        return Ok((s.all().map_err(err)?, ext, Dates { mtime: s.meta.mtime, btime: s.meta.btime }));
     }
     let name = key.strip_prefix("k:").ok_or_else(gone)?;
     let (_, _, ext) = kept(lib).into_iter().find(|k| k.0 == name && name.starts_with(&format!("{id}.")) && is_of(lib, id, k.1)).ok_or_else(gone)?;
-    Ok((lib.picture(&format!("{OLDER}/{name}")).ok_or_else(gone)?, ext))
+    Ok((lib.picture(&format!("{OLDER}/{name}")).ok_or_else(gone)?, ext, kept_dates(lib, name)))
 }
 
 /// Brings an older version back. The picture as it is now becomes an older version itself.
 pub fn bring_back(lib: &Lib, id: i64, key: &str) -> Res<i64> {
-    let (bytes, ext) = older_bytes(lib, id, key)?;
+    let (bytes, ext, when) = older_bytes(lib, id, key)?;
     // Exactly as it was kept: any kind of picture, with its own photo information.
-    let mtime = put(lib, id, bytes, &ext.to_ascii_lowercase(), false)?;
+    let mtime = put(lib, id, bytes, &ext.to_ascii_lowercase(), Some(when))?;
     // It's the picture now, so its older copy can go.
     if let Some(name) = key.strip_prefix("k:") {
         let _ = std::fs::remove_file(lib.media(&format!("{OLDER}/{name}")));
@@ -492,7 +550,7 @@ pub fn forget_old(lib: &Lib) {
                 continue;
             }
             if let (&[id, _, ext], Some(b)) = (&part[..], lib.picture(&format!("{OLDER}/{name}"))) {
-                if id.parse().is_ok_and(|id| keep_this(lib, id, ext, &b).is_ok()) {
+                if id.parse().is_ok_and(|id| keep_this(lib, id, ext, &b, kept_dates(lib, name)).is_ok()) {
                     let _ = std::fs::remove_file(e.path());
                 }
             }
@@ -625,7 +683,8 @@ mod tests {
         assert_eq!(n(&s.lib, &format!("select size from files where id={sea}")), after.len() as i64);
         let old = older(&s.lib, sea).unwrap();
         assert_eq!(old.len(), 1);
-        assert_eq!(older_bytes(&s.lib, sea, &old[0].key).unwrap(), (before.clone(), "png".into()));
+        let was = older_bytes(&s.lib, sea, &old[0].key).unwrap();
+        assert_eq!((was.0, was.1.as_str()), (before.clone(), "png"));
         // Nothing left over, and looking through the folders finds nothing new.
         assert_eq!(std::fs::read_dir(&s.pics).unwrap().count(), 3);
         assert_eq!(scan(&s.lib), crate::scan::Summary::default());
@@ -651,7 +710,8 @@ mod tests {
         assert!(s.pics.join("old (2).jpg").is_file());
         assert_eq!(n(&s.lib, &format!("select count(*) from files where id={bmp} and name='old (2).jpg'")), 1);
         let old = older(&s.lib, bmp).unwrap();
-        assert_eq!(older_bytes(&s.lib, bmp, &old[0].key).unwrap(), (before.clone(), "bmp".into()));
+        let was = older_bytes(&s.lib, bmp, &old[0].key).unwrap();
+        assert_eq!((was.0, was.1.as_str()), (before.clone(), "bmp"));
         assert_eq!(scan(&s.lib), crate::scan::Summary::default());
         // It comes back exactly as it was, as a BMP again.
         bring_back(&s.lib, bmp, &old[0].key).unwrap();
@@ -713,6 +773,76 @@ mod tests {
         assert!(secure::same_as(&s.lib, sea, &s.pics.join("sea.png")));
     }
 
+    /// `sea.png` was changed and made years ago, and the library knows.
+    fn long_ago(s: &Set) -> (i64, Dates) {
+        let at = s.pics.join("sea.png");
+        Dates { mtime: 1_577_880_000_123, btime: Some(1_546_344_000_456) }.give_to(&at);
+        scan(&s.lib);
+        s.lib.db().execute(&format!("update items set media={TRIED}|1"), []).unwrap();
+        let sea = id(&s.lib, "sea.png");
+        let then = Dates::of(&at.metadata().unwrap());
+        assert_eq!((then.mtime, known(&s.lib, sea)), (1_577_880_000_123, then));
+        #[cfg(windows)]
+        assert_eq!(then.btime, Some(1_546_344_000_456));
+        (sea, then)
+    }
+    fn known(lib: &Lib, id: i64) -> Dates {
+        lib.db().query_row("select mtime,btime from files where id=?1", [id], |r| Ok(Dates { mtime: r.get(0)?, btime: r.get(1)? })).unwrap()
+    }
+
+    #[test]
+    fn what_comes_back_has_its_dates_again() {
+        let s = set("dates");
+        let (sea, then) = long_ago(&s);
+        let at = s.pics.join("sea.png");
+        let now = |s: &Set| (Dates::of(&at.metadata().unwrap()), known(&s.lib, sea));
+        save(&s.lib, sea, picture("png", 55, 30), "png").unwrap();
+        assert!(now(&s).0.mtime > then.mtime, "the edited one is new");
+        bring_back(&s.lib, sea, &older(&s.lib, sea).unwrap()[0].key).unwrap();
+        assert_eq!(now(&s), (then, then));
+        assert_eq!(scan(&s.lib), Default::default());
+        // Kept, then encrypted with the library, kept again, and decrypted with it.
+        save(&s.lib, sea, picture("png", 56, 30), "png").unwrap();
+        let first = |s: &Set| older(&s.lib, sea).unwrap().into_iter().map(|o| o.key).find(|k| kept_dates(&s.lib, &k[2..]) == then);
+        assert!(first(&s).is_some());
+        on(&s, 0);
+        assert!(kept_files(&s).iter().all(|n| n.ends_with(".hzp")) && first(&s).is_some(), "{:?}", kept_files(&s));
+        bring_back(&s.lib, sea, &first(&s).unwrap()).unwrap();
+        assert_eq!(now(&s), (then, then));
+        save(&s.lib, sea, picture("png", 57, 30), "png").unwrap();
+        assert_eq!(secure::decrypt_library(&s.lib, &|_, _, _| {}).unwrap(), 0);
+        assert!(kept_files(&s).iter().all(|n| n.ends_with(".png")));
+        // The file is gone, so it comes back out of the bin as one of its own.
+        let key = first(&s).unwrap();
+        std::fs::remove_file(&at).unwrap();
+        scan(&s.lib);
+        assert_eq!(crate::trash::restore(&s.lib, &[key], &|_| Vec::new()).unwrap().done, 1);
+        // (Windows gives a name that was free for a moment its old date of creation again.)
+        assert_eq!(Dates::of(&at.metadata().unwrap()).mtime, then.mtime);
+    }
+
+    #[test]
+    fn what_comes_back_in_the_vault_has_its_dates_again() {
+        for guard in [COPY, ONLY] {
+            let s = set(&format!("dates-{guard}"));
+            let (sea, then) = long_ago(&s);
+            on(&s, guard);
+            assert_eq!(secure::encrypt(&s.lib, &QUIET).unwrap().done, 3);
+            if guard == ONLY {
+                let sum = secure::remove_originals(&s.lib, 0, true, &QUIET).unwrap();
+                assert_eq!(sum.done, 3, "{:?}", sum.why);
+            }
+            save(&s.lib, sea, picture("png", 55, 30), "png").unwrap();
+            assert!(known(&s.lib, sea).mtime > then.mtime);
+            bring_back(&s.lib, sea, &older(&s.lib, sea).unwrap()[0].key).unwrap();
+            assert_eq!(known(&s.lib, sea), then);
+            let meta = secure::open(&s.lib, sea).unwrap().meta;
+            assert_eq!(Dates { mtime: meta.mtime, btime: meta.btime }, then);
+            assert_eq!(secure::put_back(&s.lib, 1, &QUIET).unwrap().failed, 0);
+            assert_eq!(Dates::of(&s.pics.join("sea.png").metadata().unwrap()).mtime, then.mtime);
+        }
+    }
+
     #[test]
     fn a_picture_only_hizou_has_stays_that_way() {
         let s = set("only");
@@ -729,7 +859,8 @@ mod tests {
         assert_eq!(source(&s.lib, sea).unwrap(), after);
         assert!(kept_files(&s).is_empty());
         let old = older(&s.lib, sea).unwrap();
-        assert_eq!(older_bytes(&s.lib, sea, &old[0].key).unwrap(), (before.clone(), "png".into()));
+        let was = older_bytes(&s.lib, sea, &old[0].key).unwrap();
+        assert_eq!((was.0, was.1.as_str()), (before.clone(), "png"));
         bring_back(&s.lib, sea, &old[0].key).unwrap();
         assert_eq!(source(&s.lib, sea).unwrap(), before);
         assert_eq!(older(&s.lib, sea).unwrap().len(), 2);

@@ -352,6 +352,10 @@ impl Lib {
         if std::fs::read(&to).ok().and_then(|b| vault::open_picture(&k, rel, &b)).as_deref() != Some(&plain[..]) {
             return Err(format!("{} wasn't saved properly.", to.display()));
         }
+        // An older version says when its picture was changed (edit.rs).
+        if let (true, Ok(m)) = (rel.starts_with(crate::edit::OLDER), from.metadata()) {
+            crate::edit::Dates::of(&m).give_to(&to);
+        }
         match std::fs::remove_file(&from) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("Couldn't delete {}: {e}", from.display())),
             _ => Ok(()),

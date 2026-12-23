@@ -833,6 +833,7 @@ fn put_away(lib: &Lib, p: &Pic, real: &Path, tell: Tell) -> Res<Old> {
     if !link(real, &to) {
         let tmp = to.with_extension("partial");
         copy_proven(real, &tmp, &mut |n| tell(n, size))?;
+        edit::Dates::of(&real.metadata().map_err(err)?).give_to(&tmp);
         vault::move_new(&tmp, &to).map_err(err).inspect_err(|_| drop(std::fs::remove_file(&tmp)))?;
     }
     if to.metadata().map(|m| m.len()).ok() != Some(size) {
@@ -914,7 +915,7 @@ pub fn save_frame(lib: &Lib, id: i64, at: f64, jpg: &[u8]) -> Res<i64> {
     let name = free_name(&lib.db(), &p, &format!("{} at {clock}.jpg", stem(&p.name)))?;
     let to = p.dir.join(&name);
     if sealed || p.guard == secure::ONLY {
-        secure::seal_new(lib, &to, &p.root, jpg)?;
+        secure::seal_new(lib, &to, &p.root, jpg, edit::Dates::now())?;
         return lib.db().query_row("select id from files where folder_id=?1 and name=?2", params![p.folder, name], |r| r.get(0)).map_err(err);
     }
     let _writing = Writing::to(lib, &p.dir)?;

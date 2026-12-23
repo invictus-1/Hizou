@@ -2012,7 +2012,7 @@ fn an_older_version_stays_with_its_own_picture() {
     std::fs::write(s.pics.join("aaa.png"), png(10)).unwrap();
     look_again(&s.lib);
     let a = id(&s.lib, "aaa.png");
-    crate::edit::put(&s.lib, a, png(200), "png", false).unwrap();
+    crate::edit::put(&s.lib, a, png(200), "png", Some(crate::edit::Dates::now())).unwrap();
     assert_eq!(crate::edit::older(&s.lib, a).unwrap().len(), 1, "its own is there");
     let secret = make(&s.lib, None, "Secret").unwrap();
     hide(&s.lib, secret, true).unwrap();
@@ -2356,7 +2356,7 @@ fn a_number_thats_given_again_has_no_older_versions() {
     std::fs::write(s.pics.join("aaa.png"), png(10)).unwrap();
     look_again(&s.lib);
     let a = id(&s.lib, "aaa.png");
-    crate::edit::put(&s.lib, a, png(200), "png", false).unwrap();
+    crate::edit::put(&s.lib, a, png(200), "png", Some(crate::edit::Dates::now())).unwrap();
     let s = s.back(&then);
     std::fs::write(s.pics.join("zzz.png"), png(99)).unwrap();
     std::fs::remove_file(s.pics.join("aaa.png")).unwrap();
@@ -2367,7 +2367,7 @@ fn a_number_thats_given_again_has_no_older_versions() {
     assert!(crate::edit::older(&s.lib, z).unwrap().is_empty());
     // Its own are there.
     std::thread::sleep(std::time::Duration::from_millis(5));
-    crate::edit::put(&s.lib, z, png(50), "png", false).unwrap();
+    crate::edit::put(&s.lib, z, png(50), "png", Some(crate::edit::Dates::now())).unwrap();
     assert_eq!(crate::edit::older(&s.lib, z).unwrap().len(), 1);
     done(s);
 }

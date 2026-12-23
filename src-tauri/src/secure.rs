@@ -692,7 +692,7 @@ fn older_is_in(lib: &Lib, id: i64, at: &Path) -> bool {
 }
 
 /// Turns encryption off. If that doesn't work out, nothing readable stays behind.
-fn turn_off(lib: &Lib, say: &dyn Fn(&str, u64, u64)) -> Res<()> {
+fn turn_off(lib: &Lib, say: &dyn Fn(&str, u64, u64)) -> Res<usize> {
     let done = decrypt_library(lib, say);
     if done.is_err() && lib.keys().is_some() {
         let _ = tidy(lib, say, &|| false);
@@ -700,8 +700,9 @@ fn turn_off(lib: &Lib, say: &dyn Fn(&str, u64, u64)) -> Res<()> {
     done
 }
 
-/// Only once every file is back: then the library follows.
-pub fn decrypt_library(lib: &Lib, say: &dyn Fn(&str, u64, u64)) -> Res<()> {
+/// Only once every file is back: then the library follows. Says how many earlier versions of pictures
+/// couldn't be opened, and stayed as they are.
+pub fn decrypt_library(lib: &Lib, say: &dyn Fn(&str, u64, u64)) -> Res<usize> {
     let Some(keys) = lib.keys() else { return Err("Encryption isn't on.".into()) };
     if vault_dirs(&lib.db()).iter().any(|d| d.0 == db::FROM_PC) {
         return Err("The library from your PC is encrypted, so encryption stays on.".into());
@@ -733,15 +734,29 @@ pub fn decrypt_library(lib: &Lib, say: &dyn Fn(&str, u64, u64)) -> Res<()> {
         }
     }
     let vfs = vfs::register(&keys)?;
+    let mut shut = 0;
     for kind in db::MEDIA {
         let all: Vec<PathBuf> = std::fs::read_dir(lib.dir.join("media").join(kind)).into_iter().flatten().flatten().map(|e| e.path()).collect();
         for (n, p) in all.iter().enumerate() {
             let Some(name) = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(&format!(".{}", db::PICTURE))) else { continue };
             let rel = format!("{kind}/{name}");
-            let open = std::fs::read(p).ok().and_then(|b| vault::open_picture(&keys, &rel, &b));
+            let older = kind == crate::edit::OLDER;
+            let read = safe::patiently(|| std::fs::read(p));
+            // Nobody can make an earlier version again, and the keys are gone after this.
+            if let (true, Err(e)) = (older, &read) {
+                return Err(format!("Couldn't read {}: {e}", p.display()));
+            }
+            let open = read.ok().and_then(|b| vault::open_picture(&keys, &rel, &b));
+            if older && open.is_none() {
+                shut += 1;
+                continue;
+            }
             match open {
                 Some(b) if !lib.media(&rel).exists() => vault::write_whole(&lib.media(&rel), &b)?,
                 _ => {} // damaged: it's made again
+            }
+            if let (true, Ok(m)) = (older, p.metadata()) {
+                crate::edit::Dates::of(&m).give_to(&lib.media(&rel));
             }
             let _ = std::fs::remove_file(p);
             if n % 100 == 0 {
@@ -809,7 +824,7 @@ pub fn decrypt_library(lib: &Lib, say: &dyn Fn(&str, u64, u64)) -> Res<()> {
     for n in [safe::BESIDE, safe::BESIDE_OLD] {
         let _ = std::fs::remove_file(lib.dir.join(n));
     }
-    Ok(())
+    Ok(shut)
 }
 
 /* ---------- the files ---------- */
@@ -1806,8 +1821,8 @@ pub fn take_in(db: &mut Connection, blob: &str, m: &Meta) -> Res<bool> {
 }
 
 /// A picture that comes into a folder only Hizou keeps: it's never written there as an ordinary file.
-pub fn seal_new(lib: &Lib, home: &Path, root: &str, bytes: &[u8]) -> Res<()> {
-    let meta = Meta { path: home.to_string_lossy().into_owned(), root: root.into(), size: 0, mtime: now(), btime: Some(now()), sha256: String::new() };
+pub fn seal_new(lib: &Lib, home: &Path, root: &str, bytes: &[u8], when: crate::edit::Dates) -> Res<()> {
+    let meta = Meta { path: home.to_string_lossy().into_owned(), root: root.into(), size: 0, mtime: when.mtime, btime: when.btime, sha256: String::new() };
     bring_in(lib, bytes.len() as u64, &|keys, dir| vault::seal_bytes(keys, bytes, meta.clone(), dir))
 }
 
@@ -2375,10 +2390,13 @@ pub fn vault_off(app: AppHandle, lib: State<Lib>, password: String) -> Res<()> {
         }
         let _done = Done(lib);
         let _turn = lib.files.lock().unwrap_or_else(|e| e.into_inner());
+        let mut sum = Sum::default();
         {
             // Not decrypted with the rest: nobody could take it out of there again for good.
             let Some(_log) = crate::trouble::Held::new(lib) else { return Err("Hizou is still busy with your library. Try again in a moment.".into()) };
-            turn_off(lib, &|w, a, b| (go.say)(w, [a, b, 0, 0]))?;
+            for _ in 0..turn_off(lib, &|w, a, b| (go.say)(w, [a, b, 0, 0]))? {
+                sum.sorry("An earlier version of a picture couldn't be opened. It's damaged, or was encrypted with other keys, so it stays as it is.".into());
+            }
         }
         // Pictures come from their folders again, which the page has to be loaded for.
         if let Some(w) = window {
@@ -2387,7 +2405,7 @@ pub fn vault_off(app: AppHandle, lib: State<Lib>, password: String) -> Res<()> {
             #[cfg(mobile)]
             drop(w);
         }
-        Ok(Sum::default())
+        Ok(sum)
     });
     if begun.is_err() {
         lib.busy.store(false, Ordering::SeqCst);
@@ -2590,6 +2608,67 @@ mod tests {
         assert_eq!(state(&copy), left, "the folder from the PC is as it was");
         drop(phone);
         done(t);
+        done(s);
+    }
+
+    /// Earlier versions in Hizou's folder only open with the keys they were kept with.
+    #[test]
+    fn another_vault_waits_for_earlier_versions() {
+        use crate::bring::bring;
+        let png = |c: u8| {
+            let mut o = std::io::Cursor::new(Vec::new());
+            image::RgbImage::from_pixel(8, 8, image::Rgb([c, c, c])).write_to(&mut o, image::ImageFormat::Png).unwrap();
+            o.into_inner()
+        };
+        // The PC's.
+        let s = set("older-pc");
+        on(&s, ONLY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        let copy = s.base.join("copy");
+        back_up(&s.lib, &copy, &QUIET).unwrap();
+        // A phone with its own keys, and one picture that was edited in an ordinary folder.
+        let dcim = s.base.join("dcim");
+        std::fs::create_dir_all(&dcim).unwrap();
+        std::fs::write(dcim.join("mine.png"), png(10)).unwrap();
+        let phone = Lib::open(&s.base.join("phone")).unwrap();
+        db::number_high(&phone.db()).unwrap();
+        phone.db().execute("insert into roots(path) values(?1)", [dcim.to_string_lossy()]).unwrap();
+        scan(&phone);
+        let (file, keys) = KeyFile::create("another password", REC).unwrap();
+        encrypt_library(&phone, &file, Arc::new(keys)).unwrap();
+        let mine = n(&phone, "select id from files where name='mine.png'");
+        crate::edit::save(&phone, mine, png(200), "png").unwrap();
+        assert!(bring(&phone, &copy, "a good password").unwrap_err().contains("earlier versions"));
+        // Nothing was changed, and it still opens.
+        let kept = crate::edit::kept(&phone);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(crate::edit::older_bytes(&phone, mine, &format!("k:{}", kept[0].0)).unwrap().0, png(10));
+        // Once it's out of the bin, the other vault can come. (One that opens with no key here isn't waited for.)
+        crate::trash::delete_now(&phone, &[format!("k:{}", kept[0].0)]).unwrap();
+        std::fs::write(phone.media(&format!("older/{mine}.{}.png.hzp", now())), b"of nobody").unwrap();
+        bring(&phone, &copy, "a good password").unwrap();
+        assert_eq!(n(&phone, "select count(*) from files where name='mine.png'"), 1);
+        drop(phone);
+        done(s);
+    }
+
+    /// What was kept with other keys can't be opened, and isn't deleted with the rest.
+    #[test]
+    fn turning_it_off_leaves_what_it_cant_open() {
+        let s = set("off-other");
+        let keys = on(&s, 0);
+        let (_, other) = KeyFile::create("another password", REC).unwrap();
+        let name = |id: i64| format!("older/{id}.{}.png", now());
+        let (ours, theirs) = (name(3), name(2));
+        std::fs::create_dir_all(s.lib.media("older")).unwrap();
+        for (k, rel) in [(&*keys, &ours), (&other, &theirs)] {
+            std::fs::write(s.lib.media(&format!("{rel}.hzp")), vault::seal_picture(k, rel, b"as it was").unwrap()).unwrap();
+        }
+        let before = std::fs::read(s.lib.media(&format!("{theirs}.hzp"))).unwrap();
+        assert_eq!(decrypt_library(&s.lib, &|_, _, _| {}).unwrap(), 1);
+        assert_eq!(std::fs::read(s.lib.media(&ours)).unwrap(), b"as it was");
+        assert!(!s.lib.media(&format!("{ours}.hzp")).exists() && !s.lib.media(&theirs).exists());
+        assert_eq!(std::fs::read(s.lib.media(&format!("{theirs}.hzp"))).unwrap(), before);
         done(s);
     }
 
