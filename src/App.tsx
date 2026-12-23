@@ -212,8 +212,8 @@ export default function App() {
   const vaultDone = (d: VaultDone) => {
     const news = vaultNews(d);
     if (d.sum?.failed) setTrouble(d); else if (news) say(news);
-    // Something new to make a cover of.
-    if (d.what === 'cut' || d.what === 'cut-over') { if (d.sum?.made) edited(); return; }
+    // Something new to make a cover of. Also when nothing came of it: the covers that made way for it go on.
+    if (d.what === 'cut' || d.what === 'cut-over') { edited(); return; }
     if (d.what !== 'tidy' && d.what !== 'check' && d.what !== 'backup' && d.what !== 'off') reload();
   };
   /** Something may have gone on, or ended, behind shut gates. */

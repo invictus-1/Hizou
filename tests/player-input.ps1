@@ -29,7 +29,8 @@ public static class P {
 $top = (Get-Process -Id $ProcessId).MainWindowHandle
 # Out of the taskbar again. Once Hizou is locked there is no player window to look for.
 if ($Do -eq 'restore') { [void][P]::ShowWindow($top, 9); [void][P]::SetForegroundWindow($top); exit 0 }
-$h = [P]::Find($top)
+# After Hizou was locked the player is made anew, and its window comes a moment after the video.
+for ($i = 0; $i -lt 50; $i++) { $h = [P]::Find($top); if ($h -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 100; $top = (Get-Process -Id $ProcessId).MainWindowHandle }
 if ($h -eq [IntPtr]::Zero) { 'no player window'; exit 1 }
 foreach ($step in $Do -split ';') {
   $a = $step.Trim() -split ' '

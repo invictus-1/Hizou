@@ -53,7 +53,7 @@ export const Lock = ({ look, enter, finger }: { look: string; enter: () => void;
     if (!password || state === 'busy' || state === 'ok') return;
     setState('busy');
     invoke('gate_enter', { password }).then(() => { setState('ok'); setNote(''); setTimeout(enter, still() ? 0 : 480); }, (x) => {
-      setState('no'); setNote(++tries.current > 1 && !/Wait/.test(String(x)) ? `${x} The recovery key works too.` : String(x)); field.current!.select();
+      setState('no'); setNote(++tries.current > 1 && !/Wait|library/.test(String(x)) ? `${x} The recovery key works too.` : String(x)); field.current!.select();
     });
   };
   return (

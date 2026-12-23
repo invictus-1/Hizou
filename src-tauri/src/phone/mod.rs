@@ -62,11 +62,16 @@ pub fn open_vault(app: &AppHandle, lib: &Lib, keys: Arc<vault::Keys>) -> Res<()>
     let mut damaged = false;
     if let Err(e) = lib.enter(keys.clone(), false) {
         damaged = true;
-        if (e != db::GONE && !db::damaged(&e)) || lib.opens_backup(&keys) != Some(true) {
+        if e != db::GONE && !db::damaged(&e) {
             return Err(e);
         }
+        if lib.opens_backup(&keys) != Some(true) {
+            return Err("Hizou's encrypted library is damaged, and there's no good backup of it on this phone. Your encrypted files are still in their folder. Hizou on a PC can open it.".into());
+        }
         // Only favourites, plays and the like can be missing from a backup. Better than no library.
+        let day = db::newest_backup(&lib.dir, true).and_then(|p| Some(p.file_stem()?.to_string_lossy().replace("library-", ""))).unwrap_or_default();
         lib.enter_restored(keys)?;
+        let _ = SAID.set(db::restored(&day));
     }
     trouble::unlocked(lib);
     if damaged {

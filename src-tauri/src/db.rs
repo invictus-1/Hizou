@@ -317,7 +317,7 @@ impl Lib {
                 Err(e) if damaged(&e) => {}
                 lib => {
                     let day = b.file_stem().unwrap_or_default().to_string_lossy().replace("library-", "");
-                    return lib.map(|l| (l, Some(format!("Hizou's library was damaged, so the backup from {day} was put back. Plays, tags and other changes since then are missing. Your pictures and videos weren't touched."))));
+                    return lib.map(|l| (l, Some(restored(&day))));
                 }
             }
         }
@@ -624,6 +624,12 @@ fn surplus(all: &[PathBuf]) -> Vec<&PathBuf> {
         }
     }
     out
+}
+
+/// What the phone says after that.
+#[cfg(any(mobile, test))]
+pub fn restored(day: &str) -> String {
+    format!("Hizou's library was damaged, so the backup from {day} was put back. Plays, tags and other changes since then are missing. Your pictures and videos weren't touched.")
 }
 
 pub fn damaged(e: &str) -> bool {

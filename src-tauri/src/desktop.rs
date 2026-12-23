@@ -459,6 +459,9 @@ pub fn run() {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.show();
+                if let Ok(h) = w.hwnd() {
+                    win::unhide(h.0 as isize);
+                }
                 let _ = w.set_focus();
             }
         }));

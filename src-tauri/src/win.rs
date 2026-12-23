@@ -210,6 +210,16 @@ pub fn away() -> bool {
     false
 }
 
+/// Another program can hide the window behind Tauri's back. Tauri still counts it as shown then, and its show() does
+/// nothing.
+pub fn unhide(window: isize) {
+    unsafe {
+        if IsWindowVisible(window as HWND) == 0 {
+            ShowWindow(window as HWND, SW_SHOW);
+        }
+    }
+}
+
 pub fn hide_stage(stage: isize) {
     unsafe { ShowWindow(stage as HWND, SW_HIDE) };
 }

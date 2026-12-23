@@ -48,6 +48,12 @@ const menu = async (name, item) => { await h.run(`[...document.querySelectorAll(
 const open = async (name) => { await menu(name, 'Trim and cut'); await h.until(`document.querySelectorAll('.hz-cut-at b').length===2 && !document.querySelector('.hz-editor-wait')`); await h.calm(); };
 const said = async (what, ms = 60000) => { await h.until(`document.querySelector('.hz-toast')?.textContent.includes(${JSON.stringify(what)})`, ms); await h.calm(); };
 const files = () => readdirSync(vids).sort().join(', ');
+/** The card has its picture. The preview and the thumbnails of every new video are made before it shows, so a slow PC needs its time. */
+const covered = async (name) => {
+  const t = Date.now(), there = `[...document.querySelectorAll('.hz-card')].some(c=>c.querySelector('.hz-name').textContent===${JSON.stringify(name)}&&c.querySelector('img'))`;
+  const got = await h.until(there, 120000).then(() => true, () => false);
+  check(`${name}: its card has a picture`, got, `after ${((Date.now() - t) / 1000).toFixed(1)} s; noted ${(await row(`${name}.mp4`))?.[21]}, still working ${await h.run(`return !!document.querySelector('.hz-job')`)}`);
+};
 
 try {
   await h.until(`document.querySelector('.hz-welcome')`);
@@ -92,7 +98,7 @@ try {
   const off = apart('coast clip.mp4', 0, 'coast.mp4', a - 0.02);
   check('it begins with the picture that was shown', off < 1.5, off);
   check('the old video is untouched', readFileSync(join(vids, 'coast.mp4')).equals(before));
-  await h.until(`[...document.querySelectorAll('.hz-card')].some(c=>c.querySelector('.hz-name').textContent==='coast clip'&&c.querySelector('img'))`, 30000);
+  await covered('coast clip');
   check('it is in the library with a cover', ((await row('coast clip.mp4'))[21] & 1) === 1);
 
   // Cutting out the middle, turning and no sound, in the old one's place
@@ -147,7 +153,7 @@ try {
   const miss = apart('other clip.mp4', 0, 'other.mp4', odd - 0.02);
   check('and the cut lands there', miss < 1.5 && Math.abs(dur('other clip.mp4') - (end - odd)) < 0.15, `${miss}, ${dur('other clip.mp4')} s of ${end - odd}`);
 
-  await h.until(`[...document.querySelectorAll('.hz-card')].some(c=>c.querySelector('.hz-name').textContent==='other clip'&&c.querySelector('img'))`);
+  await covered('other clip');
 
   // The player is as it was: over the whole window, with sound.
   await h.invoke('play', { queue: [(await row('coast.mp4'))[0]], at: 0, from: 2, place: 'front' }); await h.plays('coast.mp4');
