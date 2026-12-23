@@ -73,7 +73,7 @@ Both are great at things Hizou doesn't do. Stash looks up performers and studios
 
 ## Install
 
-1. Download `Hizou-Setup` from the [latest release](https://github.com/invictus-1/Hizou/releases/latest) and run it. It doesn't need administrator rights.
+1. Download `Hizou-Setup` from the [latest release](https://github.com/invictus-1/Hizou/releases/latest) and run it. It doesn't need administrator rights: Hizou, its setup and its uninstaller don't start with "Run as administrator", and ask you to open them normally.
 2. If Windows says it protected your PC, click **More info**, then **Run anyway**. That shows up because the installer isn't signed with a paid certificate.
 3. Pick your folders, or bring over your Stash library.
 

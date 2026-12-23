@@ -173,6 +173,9 @@ pub fn take_waiting() {
     }
 }
 
+/// Writes the window's place when Windows shuts down.
+pub static AT_SHUTDOWN: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
 /// Whenever any Windows setting changes, Tauri makes the title bar as dark or light as Windows is, mostly
 /// without saying so. This puts it right again. Call on the main thread.
 /// Also notes when the window was asked to close, and keeps Alt from opening the window's hidden menu.
@@ -180,6 +183,9 @@ pub fn keep_title_bar(window: isize) {
     unsafe extern "system" fn after(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
         // Windows is signing out or shutting down, and ends Hizou without its usual way out.
         if msg == WM_ENDSESSION && w != 0 {
+            if let Some(save) = AT_SHUTDOWN.get() {
+                save();
+            }
             crate::problems::finish();
         }
         if msg == WM_CLOSE {
@@ -245,6 +251,44 @@ pub fn focus_window(h: isize) {
 pub fn message(text: &str, ask: bool) -> bool {
     let kind = if ask { MB_YESNO | MB_ICONWARNING } else { MB_OK | MB_ICONERROR };
     unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("Hizou").as_ptr(), kind | MB_SETFOREGROUND) == IDYES }
+}
+
+/// Whether someone chose "Run as administrator". Not where Windows gives every program those rights.
+fn raised() -> bool {
+    use std::ffi::c_void;
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+        fn GetTokenInformation(token: *mut c_void, what: i32, into: *mut c_void, room: u32, size: *mut u32) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn CloseHandle(h: *mut c_void) -> i32;
+    }
+    const TOKEN_QUERY: u32 = 8;
+    const TOKEN_ELEVATION_TYPE: i32 = 18;
+    const FULL: i32 = 2;
+    let (mut token, mut kind, mut size) = (std::ptr::null_mut(), 0i32, 0);
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return true;
+        }
+        let asked = GetTokenInformation(token, TOKEN_ELEVATION_TYPE, (&raw mut kind).cast(), 4, &mut size);
+        CloseHandle(token);
+        asked == 0 || kind == FULL
+    }
+}
+
+/// Hizou's files belong to this user, and any program of theirs can change them: nothing here may run with an
+/// administrator's rights, and a second Hizou could open the same library. Says so and gives back whether to stop.
+pub fn refuses() -> bool {
+    if !raised() {
+        return false;
+    }
+    let text = "Close this window and open Hizou normally, without Run as administrator. This also applies to setup and removal.";
+    unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("Hizou").as_ptr(), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND) };
+    true
 }
 
 /// Lets everything else on the PC go first.

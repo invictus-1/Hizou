@@ -421,6 +421,9 @@ pub fn run() {
         }
         return;
     }
+    if win::refuses() {
+        std::process::exit(1);
+    }
     // Started for someone who opened Hizou while it was closing (again): the old copy finishes first.
     if args.len() >= 2 && args[0] == "--after" {
         if let Some(pid) = args[1].to_str().and_then(|p| p.parse().ok()) {
@@ -500,6 +503,8 @@ pub fn run() {
             let _ = win.set_icon(tauri::include_image!("icons/window.png"));
             win::keep_title_bar(win.hwnd().map_or(0, |h| h.0 as isize));
             winstate::restore(&win);
+            let own = app.handle().clone();
+            let _ = win::AT_SHUTDOWN.set(Box::new(move || winstate::save(&own)));
             winstate::show_anyway(&win, quitting);
             folderhost::start(&win);
             update::start(app.handle());
@@ -545,7 +550,7 @@ pub fn run() {
                     });
                 }
             }
-            tauri::WindowEvent::Destroyed => winstate::save(win.app_handle()),
+            tauri::WindowEvent::Destroyed | tauri::WindowEvent::Focused(false) => winstate::save(win.app_handle()),
             _ => {}
         })
         .invoke_handler(gated(tauri::generate_handler![

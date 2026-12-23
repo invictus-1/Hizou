@@ -4,7 +4,7 @@
 //! never asks for the window, Hizou shows it anyway after a while.
 //!
 //! The state lives in `window.json` in Hizou's config folder. It is tracked as the window moves
-//! and written when Hizou closes.
+//! and written when Hizou closes, each time its window is left, and when Windows shuts down.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -58,16 +58,51 @@ fn load<R: Runtime>(app: &AppHandle<R>) -> WindowState {
         .unwrap_or_default()
 }
 
-/// Writes the remembered state. Called when Hizou closes.
+/// Writes the remembered state.
 pub fn save<R: Runtime>(app: &AppHandle<R>) {
     let (Some(path), Some(saved)) = (file(app), app.try_state::<Saved>()) else { return };
     let Ok(state) = saved.0.lock().map(|s| s.clone()) else { return };
+    let _ = keep(&path, &state);
+}
+
+/// Only if it is another state than the file has. Beside it first: Windows may end Hizou in the middle.
+fn keep(path: &std::path::Path, state: &WindowState) -> std::io::Result<()> {
+    let json = serde_json::to_vec_pretty(state)?;
+    if std::fs::read(path).is_ok_and(|was| was == json) {
+        return Ok(());
+    }
     if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
+        std::fs::create_dir_all(dir)?;
     }
-    if let Ok(json) = serde_json::to_vec_pretty(&state) {
-        let _ = std::fs::write(path, json);
-    }
+    let new = path.with_extension("json.new");
+    std::fs::write(&new, json).and_then(|()| std::fs::rename(&new, path)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&new);
+    })
+}
+
+#[test]
+fn the_window_is_written_only_when_it_changed_and_leaves_nothing_behind() {
+    let dir = std::env::temp_dir().join(format!("hizou-window-{}", std::process::id()));
+    let path = dir.join("window.json");
+    let mut state = WindowState { bounds: Some((10, 20, 900, 600)), ..Default::default() };
+    keep(&path, &state).unwrap();
+    let back = || serde_json::from_slice::<WindowState>(&std::fs::read(&path).unwrap()).unwrap().bounds;
+    assert_eq!(back(), state.bounds);
+    // Write-protected: the same state isn't written again, another one fails and leaves no file of its own.
+    let protect = |on: bool| {
+        let mut m = std::fs::metadata(&path).unwrap().permissions();
+        m.set_readonly(on);
+        std::fs::set_permissions(&path, m).unwrap();
+    };
+    protect(true);
+    keep(&path, &state).unwrap();
+    state.bounds = Some((30, 20, 900, 600));
+    assert!(keep(&path, &state).is_err());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    protect(false);
+    keep(&path, &state).unwrap();
+    assert_eq!(back(), state.bounds);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 type Bounds = (i32, i32, u32, u32);
