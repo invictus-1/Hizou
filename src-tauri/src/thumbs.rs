@@ -261,17 +261,22 @@ const REST: Duration = Duration::from_secs(5);
 struct Rest {
     at: Option<Instant>,
     going: Option<Pictures>,
+    /// Another video was closed while they were going.
+    again: Option<Instant>,
 }
 
 impl Rest {
     fn closed(&mut self, now: Instant) {
         if self.going.is_none() {
             self.at = Some(now + REST);
+        } else {
+            self.again = Some(now + REST);
         }
     }
 
     /// Another video is there.
     fn asked(&mut self) {
+        self.again = None;
         if self.going.is_none() {
             self.at = None;
         }
@@ -284,7 +289,7 @@ impl Rest {
         }
         let tell = self.going.is_none();
         self.going = tell.then(|| std::mem::take(all));
-        self.at = tell.then(|| now + REST);
+        self.at = if tell { Some(now + REST) } else { self.again.take() };
         tell
     }
 }
@@ -510,6 +515,15 @@ mod tests {
         rest.closed(t + REST + second);
         assert!(!rest.step(t + REST * 2, &mut all) && !empty(&all));
         assert!(rest.going.is_none());
+        // It was closed while the old ones were going, so its own go too, five seconds after that.
+        assert!(!rest.step(t + REST * 2, &mut all) && !empty(&all));
+        assert!(rest.step(t + REST * 2 + second, &mut all) && empty(&all) && rest.going.is_some());
+        // Closed meanwhile, but then the next one came: that one keeps its pictures.
+        all = full();
+        rest.closed(t + REST * 2 + second * 2);
+        rest.asked();
+        assert!(!rest.step(t + REST * 9, &mut all) && rest.going.is_none());
+        assert!(!rest.step(t + REST * 99, &mut all) && !empty(&all));
     }
 
     #[test]
