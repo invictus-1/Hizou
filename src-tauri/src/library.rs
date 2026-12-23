@@ -478,8 +478,10 @@ pub fn change_pin(lib: &Lib, old: &str, new: &str) -> Res<()> {
 }
 
 #[tauri::command(async)]
-pub fn unlock(lib: State<Lib>, pin: String) -> Res<()> {
-    open_private(&lib, &pin)
+pub fn unlock(app: tauri::AppHandle, lib: State<Lib>, pin: String) -> Res<()> {
+    open_private(&lib, &pin)?;
+    crate::secure::go_on(&app);
+    Ok(())
 }
 
 pub fn open_private(lib: &Lib, pin: &str) -> Res<()> {

@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_FORCE_ICONIC_REPRESENTATION, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows_sys::Win32::Graphics::Gdi::{GetStockObject, BLACK_BRUSH};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_WITH_ALTERED_SEARCH_PATH};
@@ -310,4 +310,33 @@ pub fn background_thread() {
 /// The order File Explorer sorts names in ("2" before "10"). Both must end in a zero.
 pub fn explorer_order(a: &[u16], b: &[u16]) -> std::cmp::Ordering {
     unsafe { windows_sys::Win32::UI::Shell::StrCmpLogicalW(a.as_ptr(), b.as_ptr()) }.cmp(&0)
+}
+
+/// A program that Windows ends as soon as this is dropped, or as soon as Hizou itself ends.
+pub struct Tied(HANDLE);
+// (A handle is a number.)
+unsafe impl Send for Tied {}
+
+impl Tied {
+    pub fn to_us(child: &std::process::Child) -> Option<Tied> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::*;
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return None;
+            }
+            let tied = Tied(job);
+            let mut how: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            how.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let set = SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const how).cast(), std::mem::size_of_val(&how) as u32);
+            (set != 0 && AssignProcessToJobObject(job, child.as_raw_handle() as HANDLE) != 0).then_some(tied)
+        }
+    }
+}
+
+impl Drop for Tied {
+    fn drop(&mut self) {
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+    }
 }

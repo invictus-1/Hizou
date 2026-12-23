@@ -2101,6 +2101,8 @@ pub fn repoint(lib: &Lib, id: i64, to: &Path) -> Res<()> {
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
+/// The job that runs was stopped because Hizou closes, not by anyone who wants it stopped.
+static LEAVING: AtomicBool = AtomicBool::new(false);
 static NOW: Mutex<Option<Value>> = Mutex::new(None);
 /// Made, and waiting for the recovery key to be typed back.
 struct Pending {
@@ -2136,12 +2138,14 @@ pub fn winding_down() -> Option<String> {
     if !running() {
         return None;
     }
-    let stops = GOES_ON.contains(&*held(&WHAT));
+    let job = *held(&WHAT);
+    let stops = GOES_ON.contains(&job);
     if stops {
+        LEAVING.store(true, Ordering::SeqCst);
         STOP.store(true, Ordering::SeqCst);
     }
     let what = held(&NOW).as_ref().and_then(|n| n["what"].as_str().map(str::to_string)).unwrap_or_else(|| "Your encrypted files".into());
-    Some(if stops { format!("{what}: Hizou stops at a safe place. It can go on the next time.") } else { format!("{what}: Hizou finishes this first.") })
+    Some(if job == "encrypt" { format!("{what}: Hizou stops at a safe place, and goes on the next time.") } else if stops { format!("{what}: Hizou stops at a safe place. It can go on the next time.") } else { format!("{what}: Hizou finishes this first.") })
 }
 
 /// Was the job that's running told to stop?
@@ -2178,6 +2182,7 @@ pub fn start(app: &AppHandle, what: &'static str, work: impl FnOnce(&Lib, &Go) -
         return Err(BUSY.into());
     }
     STOP.store(false, Ordering::SeqCst);
+    LEAVING.store(false, Ordering::SeqCst);
     *held(&WHAT) = what;
     *held(&NOW) = Some(json!({ "what": "Starting", "done": 0, "total": 0, "bytes": 0, "all": 0 }));
     #[cfg(mobile)]
@@ -2380,7 +2385,47 @@ pub fn vault_guard(lib: State<Lib>, root: i64, guard: i64) -> Res<()> {
 
 #[tauri::command(async)]
 pub fn vault_encrypt(app: AppHandle) -> Res<()> {
-    start(&app, "encrypt", encrypt)
+    start(&app, "encrypt", encrypt_on)
+}
+
+/// In the library while encrypting is on its way.
+const ON_ITS_WAY: &str = "vault_encrypting";
+
+/// `encrypt`, and it's written down for as long as it isn't through. Someone who presses Stop, a full drive and an error
+/// end it. Hizou closing, or a PC that goes off, doesn't: the next start goes on (`wake`).
+fn encrypt_on(lib: &Lib, go: &Go) -> Res<Sum> {
+    lib.set_meta(ON_ITS_WAY, Some("1"))?;
+    let out = encrypt(lib, go);
+    let closing = LEAVING.load(Ordering::SeqCst) || media::STOP.load(Ordering::Relaxed);
+    if !closing && !(out.as_ref().is_ok_and(|s| !s.stopped && !s.full) && private_left(lib)) {
+        lib.set_meta(ON_ITS_WAY, None)?;
+    }
+    out
+}
+
+/// Whether private folders that are locked now still have something to encrypt. It goes on once they're unlocked.
+fn private_left(lib: &Lib) -> bool {
+    !lib.unlocked.load(Ordering::Relaxed)
+        && lib
+            .db()
+            .query_row(
+                "select exists(select 1 from files f join folders d on d.id=f.folder_id join roots r on r.id=d.root_id where r.guard>0 and r.private=1 and f.blob is null and f.missing=0)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(false)
+}
+
+/// Encrypting was cut off, and there's something it can do now.
+fn cut_off(lib: &Lib) -> bool {
+    lib.meta(ON_ITS_WAY).is_some() && lib.keys().is_some() && [true, false].into_iter().any(|ready| files(lib, &to_do(lib, ready), []).is_ok_and(|f| !f.is_empty()))
+}
+
+/// Encrypting goes on, if it was cut off.
+pub fn go_on(app: &AppHandle) {
+    if cut_off(&app.state::<Lib>()) {
+        let _ = start(app, "encrypt", encrypt_on);
+    }
 }
 
 /// Asks for the password once more: this is the one step that takes something away.
@@ -2414,6 +2459,8 @@ pub fn vault_backup(app: AppHandle, to: String) -> Res<()> {
 #[cfg(windows)]
 struct Practice {
     child: std::process::Child,
+    /// Windows ends it with Hizou, however Hizou ends.
+    _tied: Option<crate::win::Tied>,
     lines: std::sync::mpsc::Receiver<String>,
 }
 
@@ -2453,7 +2500,7 @@ fn rehearse(own: &Path, backup: &Path, secret: &str) -> Res<(Practice, usize)> {
         .map_err(|e| format!("The Rescue program couldn't be started: {e}"))?;
     let (input, output) = (child.stdin.take(), child.stdout.take());
     let (send, lines) = std::sync::mpsc::channel();
-    let p = Practice { child, lines };
+    let p = Practice { _tied: crate::win::Tied::to_us(&child), child, lines };
     let (mut input, output) = input.zip(output).ok_or("The Rescue program couldn't be started.")?;
     std::thread::spawn(move || std::io::BufReader::new(output).lines().map_while(Result::ok).try_for_each(|l| send.send(l)));
     writeln!(input, "{secret}").map_err(|_| CUT_SHORT)?;
@@ -2589,7 +2636,8 @@ pub fn wake(app: &AppHandle) {
         let _ = empty_trash(&lib, false);
     }
     crate::edit::forget_old(&lib);
-    let begun = start(app, "tidy", |lib, go| {
+    let on = cut_off(&lib);
+    let begun = start(app, if on { "encrypt" } else { "tidy" }, move |lib, go| {
         // First: what's beside the library only counts if it's from this time.
         safe::keep(lib);
         sweep_all(lib);
@@ -2597,6 +2645,9 @@ pub fn wake(app: &AppHandle) {
         rescue_again(lib, rescue().as_deref());
         let _ = safe::recover(lib);
         safe::keep(lib);
+        if on {
+            return encrypt_on(lib, go);
+        }
         tidy(lib, &|w, a, b| (go.say)(w, [a, b, 0, 0]), go.stop).map(|_| Sum::default())
     });
     if begun.is_err() {
@@ -2615,6 +2666,45 @@ mod tests {
         base: PathBuf,
         lib: Lib,
         pics: PathBuf,
+    }
+
+    #[test]
+    fn encrypting_that_was_cut_off_goes_on_and_a_stopped_one_does_not() {
+        let s = set("goes-on");
+        on(&s, COPY);
+        s.lib.unlocked.store(true, Ordering::SeqCst);
+        // Hizou closes in the middle.
+        LEAVING.store(true, Ordering::SeqCst);
+        let out = encrypt_on(&s.lib, &Go { say: &|_, _| {}, stop: &|| true }).unwrap();
+        assert!(out.stopped && cut_off(&s.lib));
+        // Someone presses Stop.
+        LEAVING.store(false, Ordering::SeqCst);
+        encrypt_on(&s.lib, &Go { say: &|_, _| {}, stop: &|| true }).unwrap();
+        assert!(!cut_off(&s.lib) && s.lib.meta(ON_ITS_WAY).is_none());
+        // Private folders that are locked say nothing, and are done once they're unlocked.
+        s.lib.db().execute("update roots set private=1", []).unwrap();
+        s.lib.unlocked.store(false, Ordering::SeqCst);
+        assert_eq!(encrypt_on(&s.lib, &QUIET).unwrap().done, 0);
+        assert!(!cut_off(&s.lib) && s.lib.meta(ON_ITS_WAY).is_some());
+        s.lib.unlocked.store(true, Ordering::SeqCst);
+        assert!(cut_off(&s.lib));
+        assert_eq!(encrypt_on(&s.lib, &QUIET).unwrap().done, 3);
+        assert!(s.lib.meta(ON_ITS_WAY).is_none());
+        done(s);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_tied_program_ends_with_its_tie() {
+        let mut child = std::process::Command::new("ping").args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let tied = crate::win::Tied::to_us(&child).expect("Windows ties it");
+        assert!(child.try_wait().unwrap().is_none());
+        drop(tied);
+        let since = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            assert!(since.elapsed() < Duration::from_secs(5), "it still runs");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[cfg(windows)]

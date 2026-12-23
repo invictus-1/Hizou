@@ -138,6 +138,7 @@ fn wait_and_close(app: AppHandle) {
     if end == End::Back {
         media::YIELD.store(false, Ordering::SeqCst);
         tagger::start(&app);
+        secure::go_on(&app);
     } else {
         crate::put_away(&app);
         if let Some(w) = app.get_webview_window("main") {
