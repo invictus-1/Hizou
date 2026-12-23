@@ -11,6 +11,8 @@ const STORE = D.replace('/storage/emulated/0/', '/storage/emulated/0/.trash-stor
 const both = () => { let s = {}; try { s = sums(STORE); } catch { /* not a Samsung */ } return { ...s, ...sums(D) }; };
 const base = (o) => Object.fromEntries(Object.entries(o).map(([f, h]) => [f.replace(/\.trashed-\d+-/, ''), h]));
 const same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+/** What anybody sees in the folder. Not Samsung: the original of an encrypted file stays there, hidden, until the bin lets it go. */
+const readable = () => Object.fromEntries(Object.entries(sums(D)).filter(([f]) => !f.includes('.trashed-')));
 const hidden = () => Object.keys(both()).filter((f) => f.includes('.trashed-')).length;
 await ready?.(); console.log('the phone is ready');
 let p = await open(); const st = await p.invoke('phone_start');
@@ -66,11 +68,11 @@ await p.invoke('vault_guard', { root: f.id, guard: 2 }); await job(p, 'vault_enc
 // Both an original and a copy: they go and come together.
 d = await p.invoke('phone_delete', { files: [id('Moth.jpg')] }); b = await bin();
 ok('an original and its copy are one thing in the Bin', d.done === 1 && b.length === 1 && b[0].name === 'Moth.jpg', JSON.stringify(b.map((x) => [x.name, x.key[0]])));
-d = await p.invoke('bin_restore', { keys: [b[0].key] }); await look(p); now = await rows(); const seen = sums(D);
+d = await p.invoke('bin_restore', { keys: [b[0].key] }); await look(p); now = await rows(); const seen = readable();
 ok('in a folder only Hizou keeps, the encrypted one comes back and no ordinary one', d.done === 1 && !Object.keys(seen).some((x) => x.endsWith('/Moth.jpg')) && Object.keys(seen).length === Object.keys(before).length - 1 && now.find((r) => r[0] === id('Moth.jpg'))[23] === 2 && !(await bin()).length, JSON.stringify(d));
-let r = await job(p, 'vault_remove_originals', { password: PW, forGood: true, roots: [f.id] }, 200000); ok('now they are only in Hizou', !Object.keys(sums(D)).length && (await live()).every((x) => x[23] === 2), JSON.stringify(r));
+let r = await job(p, 'vault_remove_originals', { password: PW, forGood: true, roots: [f.id] }, 200000); ok('now they are only in Hizou', !Object.keys(readable()).length && (await live()).every((x) => x[23] === 2), JSON.stringify(r));
 d = await p.invoke('phone_delete', { files: [id('Ferry.png'), id('Waves.mp4'), id('Tower.png')] }); b = await bin();
-ok('encrypted ones wait in Hizou', d.done === 3 && b.length === 3 && b.every((x) => !x.android) && !Object.keys(sums(D)).length, JSON.stringify(d));
+ok('encrypted ones wait in Hizou', d.done === 3 && b.length === 3 && b.every((x) => !x.android) && !Object.keys(readable()).length, JSON.stringify(d));
 d = await p.invoke('bin_delete', { keys: [b.find((x) => x.name === 'Tower.png').key] }); ok('one deleted for good, and only that one', d.done === 1 && (await bin()).length === 2);
 await p.invoke('bin_restore', { keys: (await bin()).map((x) => x.key) }); ok('the others are back', (await live()).length === ids.length - 1);
 const rest = (await live()).map((x) => x[0]);
@@ -81,7 +83,7 @@ for (const ms of [20, 80, 200]) {
 }
 // Out of the vault again: the same files, to the byte.
 r = await job(p, 'vault_put_back', { root: f.id }, 200000); const want = { ...before }; delete want['./Sketchbook/Tower.png'];
-ok('everything is the same to the byte', same(sums(D), want), JSON.stringify(r) + Object.keys(sums(D)).length);
+ok('everything is the same to the byte', same(readable(), want), JSON.stringify(r) + Object.keys(readable()).length);
 await p.invoke('vault_guard', { root: f.id, guard: 0 }).catch(() => {});
 // Only made-up files are in there.
 if ((await bin()).length) { d = await p.invoke('bin_delete', { keys: (await bin()).map((x) => x.key) }); ok('the Bin is empty at the end', !d.failed && !(await bin()).length, JSON.stringify(d)); }
