@@ -68,6 +68,8 @@ local ok, why = xpcall(function()
   clear(); move(1000, y); down(); move(700, y); up(); check('dragging scrolls it', not has(cmds, 'seek ') and has(cmds, 'overlay-add 8'), table.concat(cmds, ' | '):sub(1, 200))
   clear(); keys.t(); check('T puts it away', has(sent, 'hz-strip-on no') and has(cmds, 'overlay-remove 8'), last())
   clear(); keys.t(); check('and brings it back', has(sent, 'hz-strip-on yes') and has(cmds, 'overlay-add 8'), last())
+  clear(); hear['hz-pictures-gone'](); check('its memory is emptied: the pictures go and are asked for again', has(cmds, 'overlay-remove 8') and has(sent, 'hz-strip b.mp4') and not has(cmds, 'overlay-add'), table.concat(cmds, ' | '))
+  hear['hz-strip-ready']('b.mp4', '100', '149', '84', '5822'); check('and shown from their new place', has(cmds, 'overlay-add 8'):find('&5822', 1, true) and not table.concat(cmds, ' '):find('&4711', 1, true))
   clear(); tell('path', 'c.mp4'); check('another video lets go of it', has(cmds, 'overlay-remove 8'))
   props.duration = nil; props.path = 'c.mp4'; move(5, 5); check('no length yet, no strip', not has(sent, 'hz-strip c.mp4')); props.duration = 3; move(6, 6); check('a short one has ten', has(sent, 'hz-strip c.mp4 10 '), has(sent, 'hz-strip c.mp4'))
   for _, size in ipairs({ { 320, 180 }, { 500, 420 }, { 3840, 2160 }, { 1, 1 } }) do tell('osd-dimensions', { w = size[1], h = size[2] }); move(size[1] / 2, size[2] - 5); info(9, 5); move(size[1] / 2, 5); keys.MBTN_RIGHT(); keys.ESC() end

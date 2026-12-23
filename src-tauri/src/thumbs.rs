@@ -13,7 +13,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -240,23 +240,77 @@ pub(crate) fn wait_for(m: &Mpv, timeout: Duration, mut want: impl FnMut(&Ev) -> 
     false
 }
 
+/// Every picture in memory. The UI knows them by their address.
+#[derive(Default)]
+struct Pictures {
+    cache: HashMap<i64, Box<[u8]>>,
+    /// Buffers of earlier files/sizes stay alive one generation, in case the UI still shows one.
+    graveyard: VecDeque<HashMap<i64, Box<[u8]>>>,
+    /// The file and size `cache` is for. The UI keeps using its pictures until one of them changes.
+    kept: (String, u32, u32),
+    strip: Option<Strip>,
+    old_strips: VecDeque<Strip>,
+}
+
+/// How long nothing may be asked for after a video was closed before its pictures go, and how long the UI then has
+/// to forget them.
+const REST: Duration = Duration::from_secs(5);
+
+/// Empties the memory a while after the player closed, in two steps: the UI is told first, and only then they go.
+#[derive(Default)]
+struct Rest {
+    at: Option<Instant>,
+    going: Option<Pictures>,
+}
+
+impl Rest {
+    fn closed(&mut self, now: Instant) {
+        if self.going.is_none() {
+            self.at = Some(now + REST);
+        }
+    }
+
+    /// Another video is there.
+    fn asked(&mut self) {
+        if self.going.is_none() {
+            self.at = None;
+        }
+    }
+
+    /// True if the UI has to be told now.
+    fn step(&mut self, now: Instant, all: &mut Pictures) -> bool {
+        if self.at.is_none_or(|at| now < at) {
+            return false;
+        }
+        let tell = self.going.is_none();
+        self.going = tell.then(|| std::mem::take(all));
+        self.at = tell.then(|| now + REST);
+        tell
+    }
+}
+
 fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Ask>) {
     let mut eng: Option<Engine> = None;
-    let mut cache: HashMap<i64, Box<[u8]>> = HashMap::new();
-    // Buffers of earlier files/sizes stay alive one generation, in case the UI still shows one.
-    let mut graveyard: VecDeque<HashMap<i64, Box<[u8]>>> = VecDeque::new();
+    let mut all = Pictures::default();
+    let mut rest = Rest::default();
     let mut prefetch: VecDeque<i64> = VecDeque::new();
     let mut base: Option<Req> = None;
-    // The file and size `cache` is for. The UI keeps using its pictures until one of them changes.
-    let mut kept = (String::new(), 0, 0);
-    let mut strip: Option<Strip> = None;
-    let mut old_strips: VecDeque<Strip> = VecDeque::new();
 
     loop {
+        if rest.step(Instant::now(), &mut all) {
+            let _ = main.command(&["script-message-to", "player", "hz-pictures-gone"]);
+        }
+        let Pictures { cache, graveyard, kept, strip, old_strips } = &mut all;
         // Newest explicit request wins; otherwise keep prefetching, then the strip; otherwise sleep.
         let (mut latest, mut stop): (Option<Req>, bool) = (None, false);
         let idle = prefetch.is_empty() && strip.as_ref().is_none_or(|s| s.next().is_none());
-        let mut news = if idle {
+        let mut news = if let (true, Some(at)) = (idle, rest.at) {
+            match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                Ok(a) => Some(a),
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        } else if idle {
             match rx.recv() {
                 Ok(a) => Some(a),
                 Err(_) => return,
@@ -268,7 +322,7 @@ fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Ask>) {
             match a {
                 Ask::One(r) => (latest, stop) = (Some(r), false),
                 Ask::Look(at) => {
-                    if let Some(s) = &mut strip {
+                    if let Some(s) = strip {
                         s.at = at.max(0) as usize;
                     }
                 }
@@ -287,6 +341,7 @@ fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Ask>) {
             }
         }
         if stop {
+            rest.closed(Instant::now());
             prefetch.clear();
             base = None;
             old_strips.extend(strip.take());
@@ -304,6 +359,7 @@ fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Ask>) {
             continue;
         }
         let mut slot = None;
+        rest.asked();
         let job = if let Some(r) = latest {
             prefetch = (1..=PREFETCH).flat_map(|d| [r.key + d, r.key - d]).collect();
             base = Some(r.clone());
@@ -360,7 +416,7 @@ fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Ask>) {
             e.size = (job.w, job.h);
         }
         if let Some((i, _)) = slot {
-            if let (Some(f), Some(s)) = (look(&e.mpv, time), &mut strip) {
+            if let (Some(f), Some(s)) = (look(&e.mpv, time), &mut *strip) {
                 if (f.w, f.h) == (job.w, job.h) {
                     s.put(i, &f.data);
                     strip_ready(&main, Some(s));
@@ -370,9 +426,9 @@ fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Ask>) {
             std::thread::sleep(Duration::from_millis(8));
             continue;
         }
-        if kept != (job.path.clone(), job.w, job.h) {
-            kept = (job.path.clone(), job.w, job.h);
-            graveyard.push_back(std::mem::take(&mut cache));
+        if *kept != (job.path.clone(), job.w, job.h) {
+            *kept = (job.path.clone(), job.w, job.h);
+            graveyard.push_back(std::mem::take(cache));
             if graveyard.len() > 2 {
                 graveyard.pop_front();
             }
@@ -424,6 +480,36 @@ mod tests {
 
     fn req(n: usize) -> StripReq {
         StripReq { path: "a".into(), n, gap: 2, w: 4, h: 3, dur: 60.0 }
+    }
+
+    /// A few seconds after a video is closed nothing of it is left in memory, and the UI knew before.
+    #[test]
+    fn the_pictures_of_a_closed_video_go() {
+        let full = || {
+            let mut p = Pictures { kept: ("a".into(), 4, 3), strip: Some(Strip::new(req(4), None)), ..Default::default() };
+            p.cache.insert(1, vec![0; 48].into_boxed_slice());
+            p.graveyard.push_back(HashMap::from([(1, vec![0; 48].into_boxed_slice())]));
+            p.old_strips.push_back(Strip::new(req(4), None));
+            p
+        };
+        let empty = |p: &Pictures| p.cache.is_empty() && p.graveyard.is_empty() && p.strip.is_none() && p.old_strips.is_empty() && p.kept.0.is_empty();
+        let (t, second) = (Instant::now(), Duration::from_secs(1));
+        let (mut all, mut rest) = (full(), Rest::default());
+        assert!(!rest.step(t + REST * 9, &mut all) && !empty(&all), "one is playing");
+        rest.closed(t);
+        assert!(!rest.step(t + REST - second, &mut all) && !empty(&all));
+        // The next video came in time.
+        rest.asked();
+        assert!(!rest.step(t + REST * 2, &mut all) && !empty(&all));
+        rest.closed(t);
+        assert!(rest.step(t + REST, &mut all) && empty(&all));
+        assert!(rest.going.as_ref().is_some_and(|p| !empty(p)), "still there until the UI has forgotten them");
+        // A video that comes now gets pictures of its own, and the old ones go all the same.
+        all = full();
+        rest.asked();
+        rest.closed(t + REST + second);
+        assert!(!rest.step(t + REST * 2, &mut all) && !empty(&all));
+        assert!(rest.going.is_none());
     }
 
     #[test]

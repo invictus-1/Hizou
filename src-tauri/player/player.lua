@@ -183,6 +183,15 @@ mp.register_script_message('hz-strip-ready', function(path, n, w, h, addr)
   if st.shown then render() end
 end)
 
+-- Hizou empties its memory of these pictures: nothing here may use one of their addresses again.
+mp.register_script_message('hz-pictures-gone', function()
+  drop_thumb()
+  drop_strip()
+  thumbs.path, thumbs.map, thumbs.asked = nil, {}, nil
+  strip.sig, strip.path, strip.addr = nil, nil, nil
+  if st.shown then render() end
+end)
+
 -- Scrolls by so much, and stays there for a moment before it follows the video again.
 local function scroll_strip(by)
   local p = strip_plan()

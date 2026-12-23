@@ -129,6 +129,71 @@ fn verified(path: &Path, size: u64, expected: &str) -> Result<fs::File, String> 
     Ok(file)
 }
 
+/// A model that isn't the right one, though its size is, can't be repaired: it goes, and is fetched again. False if
+/// it can't be taken away. (Never a link, and never another size: that would be somebody's own file.)
+fn give_up(path: &Path, size: u64) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && !m.is_symlink() && m.len() == size) && fs::remove_file(path).is_ok()
+}
+
+/// All models of the right size are there: is each the right one? A damaged one is taken away.
+fn sound(dir: &Path, models: &[(&str, u64, &str)]) -> Result<bool, String> {
+    let mut good = true;
+    for (name, size, sha) in models {
+        let path = dir.join(name);
+        // Only a file that could be read to its end and is another one. A linked or locked one isn't damaged.
+        if let Ok(mut f) = crate::update::hold(&path, false) {
+            let mut hash = Sha256::new();
+            if std::io::copy(&mut f, &mut hash).is_ok_and(|n| n == *size) && format!("{:x}", hash.finalize()) != *sha {
+                drop(f);
+                if !give_up(&path, *size) {
+                    return Err(format!("The tagger file {name} is damaged and couldn't be replaced. Close other programs that use Hizou's models folder, then switch tagging on again."));
+                }
+                good = false;
+            }
+        }
+    }
+    Ok(good)
+}
+
+/// The attempts of a model that is complete. Each can be as big as the model.
+fn clear_parts(dir: &Path, name: &str) {
+    let stem = format!("{name}.partial");
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let leaf = e.file_name();
+        let Some(tail) = leaf.to_str().and_then(|s| s.strip_prefix(&stem)) else { continue };
+        let ours = tail.is_empty() || tail.strip_prefix('-').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if ours && e.file_type().is_ok_and(|t| t.is_file()) {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+
+#[test]
+fn a_damaged_model_and_old_attempts_go_and_nothing_else() {
+    let dir = std::env::temp_dir().join(format!("models-{}-{}", std::process::id(), crate::db::now()));
+    fs::create_dir(&dir).unwrap();
+    let hash = |b: &[u8]| format!("{:x}", Sha256::digest(b));
+    let (a, b) = (hash(b"abcdef"), hash(b"ghijkl"));
+    let models = [("a.onnx", 6, a.as_str()), ("b.onnx", 6, b.as_str())];
+    let put = |n: &str, d: &str| fs::write(dir.join(n), d).unwrap();
+    let has = |n: &str| dir.join(n).exists();
+    (put("a.onnx", "abcdef"), put("b.onnx", "ghijkl"));
+    assert_eq!(sound(&dir, &models), Ok(true));
+    put("b.onnx", "ghijkX");
+    assert_eq!(sound(&dir, &models), Ok(false));
+    assert!(has("a.onnx") && !has("b.onnx"), "only the damaged one goes");
+    put("b.onnx", "somebody's own");
+    assert_eq!(sound(&dir, &models), Ok(true));
+    assert!(has("b.onnx"), "another size is another file");
+    for n in ["a.onnx.partial", "a.onnx.partial-1", "a.onnx.partial-12", "a.onnx.partial-x", "a.onnx.partial-", "b.onnx.partial"] {
+        put(n, "abc");
+    }
+    clear_parts(&dir, "a.onnx");
+    assert!(has("a.onnx") && !has("a.onnx.partial") && !has("a.onnx.partial-1") && !has("a.onnx.partial-12"));
+    assert!(has("a.onnx.partial-x") && has("a.onnx.partial-") && has("b.onnx.partial"));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 // The previous attempt is input only, even when the server ignores a Range
 // request. Number new attempts separately and stop on name collisions.
 fn resume(dir: &Path, name: &str, size: u64) -> std::io::Result<(PathBuf, Option<fs::File>, u64)> {
@@ -195,10 +260,11 @@ fn previous_prefix_and_existing_target_survive() {
 
 fn download(app: &AppHandle) -> Result<(), String> {
     let lib = app.state::<Lib>();
+    let dir = models(&lib);
     if ready(&lib) {
+        MODELS.iter().for_each(|m| clear_parts(&dir, m.0));
         return Ok(());
     }
-    let dir = models(&lib);
     let mut guards = crate::update::folders(&lib.dir).map_err(|_| crate::update::LINKED.to_string())?;
     if !dir.exists() { fs::create_dir(&dir).map_err(|e| e.to_string())?; }
     guards.push(crate::update::hold(&dir, true).map_err(|e| e.to_string())?);
@@ -216,6 +282,7 @@ fn download(app: &AppHandle) -> Result<(), String> {
             verified(&part, size, sha)?;
             publish_part(&part, &to).map_err(|e| e.to_string())?;
         }
+        clear_parts(&dir, name);
         before += size;
     }
     Ok(())
@@ -314,21 +381,49 @@ fn jobs(lib: &Lib) -> Result<Vec<Job>, String> {
     // Without ffmpeg there's no way to look inside a video; they wait until it's installed.
     let videos = media::tool("ffmpeg").is_some();
     let db = lib.db();
-    let mut st = db.prepare(&format!("select i.id,d.path,f.name,i.kind,f.dur {LEFT} and (i.kind=1 or ?1) order by i.kind desc, f.added desc, f.id desc")).map_err(err)?;
-    let rows = st
+    let mut st = db.prepare(&format!("select i.id,d.path,f.name,i.kind,f.dur,r.path {LEFT} and (i.kind=1 or ?1) order by i.kind desc, f.added desc, f.id desc")).map_err(err)?;
+    let rows: Vec<(Job, String)> = st
         .query_map([videos], |r| {
             let dir: String = r.get(1)?;
             let kind: i64 = r.get(3)?;
-            Ok(Job { item: r.get(0)?, path: Path::new(&dir).join(r.get::<_, String>(2)?), dur: if kind == VIDEO { r.get(4)? } else { None } })
+            Ok((Job { item: r.get(0)?, path: Path::new(&dir).join(r.get::<_, String>(2)?), dur: if kind == VIDEO { r.get(4)? } else { None } }, r.get(5)?))
         })
+        .and_then(|r| r.collect())
         .map_err(err)?;
-    rows.collect::<Result<_, _>>().map_err(err)
+    drop(st);
+    drop(db);
+    // Not those on a drive that isn't connected: the models would be loaded for nothing. One look for each folder.
+    let mut here: HashMap<String, bool> = HashMap::new();
+    Ok(rows.into_iter().filter_map(|(job, root)| here.entry(root).or_insert_with_key(|r| Path::new(r).is_dir() || job.path.is_file()).then_some(job)).collect())
+}
+
+#[test]
+fn files_on_a_drive_that_is_away_are_left_for_later() {
+    let dir = std::env::temp_dir().join(format!("tag-away-{}-{}", std::process::id(), crate::db::now()));
+    let (near, far) = (dir.join("near"), dir.join("far"));
+    fs::create_dir_all(&near).unwrap();
+    let lib = Lib::open(&dir.join("data")).unwrap();
+    for (n, root) in [(1, &near), (2, &far)] {
+        let p = root.to_string_lossy();
+        let db = lib.db();
+        db.execute("insert into roots(id,path) values(?1,?2)", rusqlite::params![n, p]).unwrap();
+        db.execute("insert into folders(id,root_id,path,name) values(?1,?1,?2,'')", rusqlite::params![n, p]).unwrap();
+        db.execute("insert into items(id,kind,added) values(?1,1,0)", [n]).unwrap();
+        db.execute("insert into files(id,item_id,folder_id,name,size,mtime,main,added) values(?1,?1,?1,'a.jpg',1,0,1,0)", [n]).unwrap();
+    }
+    let items = || jobs(&lib).unwrap().iter().map(|j| j.item).collect::<Vec<_>>();
+    assert_eq!(items(), [1]);
+    fs::create_dir_all(&far).unwrap();
+    assert_eq!(items(), [2, 1], "back again, it's looked at");
+    drop(lib);
+    fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Goes through everything that isn't tagged yet, and counts up `tagged`.
 fn run(app: &AppHandle, tagged: &mut u64) -> Result<(), String> {
     let lib = app.state::<Lib>();
     let mut crashes = 0;
+    let mut mended = false;
     let mut tries: HashMap<i64, u32> = HashMap::new();
     // Couldn't be reached this time (a drive that isn't connected).
     let mut skip: HashSet<i64> = HashSet::new();
@@ -343,7 +438,19 @@ fn run(app: &AppHandle, tagged: &mut u64) -> Result<(), String> {
         let mut out: HashMap<i64, Job> = HashMap::new();
         let mut got: Vec<(Answer, Option<f64>)> = Vec::new();
         let (mut done, mut saved, mut told) = (0, Instant::now(), Instant::now());
-        let mut worker = Worker::start(&lib)?;
+        let mut worker = match Worker::start(&lib) {
+            Ok(w) => w,
+            Err(e) => {
+                let dir = models(&lib);
+                // A damaged model is fetched again, once.
+                if mended || crate::update::folders(&dir).is_err() || sound(&dir, &MODELS)? {
+                    return Err(e);
+                }
+                mended = true;
+                download(app)?;
+                continue 'again;
+            }
+        };
         let mut ready = false;
         let mut wait = false;
         loop {
