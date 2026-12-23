@@ -114,13 +114,23 @@ fn to_clipboard(window: &WebviewWindow, what: &[(u32, &[u8])]) -> Res<()> {
     Ok(())
 }
 
-/// For a recovery key: Windows doesn't put it in the clipboard history or send it to other PCs.
+/// What Windows reads as: don't put this in the clipboard history, and don't send it to other PCs.
+const UNKEPT: [&str; 3] = ["ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"];
+const NO: [u8; 4] = 0u32.to_le_bytes();
+
+/// Nobody who encrypts or hides their pictures expects a copy to stay in Windows. Not knowing counts as yes.
+fn secret(lib: &Lib, file: i64) -> bool {
+    lib.keys().is_some() || lib.db().query_row("select r.private from files f join folders d on d.id=f.folder_id join roots r on r.id=d.root_id where f.id=?1", [file], |r| r.get(0)).unwrap_or(true)
+}
+
+/// For a recovery key.
 #[tauri::command]
 pub fn copy_secret(window: WebviewWindow, text: String) -> Res<()> {
     const CF_UNICODETEXT: u32 = 13;
     let text: Vec<u8> = text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
-    let no = 0u32.to_le_bytes();
-    to_clipboard(&window, &[(CF_UNICODETEXT, &text), (format("ExcludeClipboardContentFromMonitorProcessing"), &no), (format("CanIncludeInClipboardHistory"), &no), (format("CanUploadToCloudClipboard"), &no)])
+    let mut what: Vec<(u32, &[u8])> = vec![(CF_UNICODETEXT, &text)];
+    what.extend(UNKEPT.map(|n| (format(n), &NO[..])));
+    to_clipboard(&window, &what)
 }
 
 fn format(name: &str) -> u32 {
@@ -168,7 +178,11 @@ pub fn copy_picture(window: WebviewWindow, lib: State<Lib>, file: i64) -> Res<()
             dib.extend([on(p[2]), on(p[1]), on(p[0]), 255]);
         }
     }
-    to_clipboard(&window, &[(format("PNG"), &png), (CF_DIB as u32, &dib)])
+    let mut what: Vec<(u32, &[u8])> = vec![(format("PNG"), &png), (CF_DIB as u32, &dib)];
+    if secret(&lib, file) {
+        what.extend(UNKEPT.map(|n| (format(n), &NO[..])));
+    }
+    to_clipboard(&window, &what)
 }
 
 /* ---------- deleting and moving ---------- */
@@ -343,6 +357,27 @@ pub fn move_files(window: WebviewWindow, lib: State<Lib>, files: Vec<i64>, to: S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only which copies get the marks. The clipboard itself is whoever's at the PC.
+    #[test]
+    fn copies_of_hidden_pictures_are_secret() {
+        let base = std::env::temp_dir().join(format!("hizou-secret-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let lib = Lib::open(&base.join("data")).unwrap();
+        for (d, private) in [("open", 0), ("hidden", 1)] {
+            std::fs::create_dir_all(base.join(d)).unwrap();
+            std::fs::write(base.join(d).join(format!("{d}.png")), d).unwrap();
+            lib.db().execute("insert into roots(path,private) values(?1,?2)", rusqlite::params![base.join(d).to_string_lossy(), private]).unwrap();
+        }
+        crate::scan::run(&lib, &|_, _, _| {}).unwrap();
+        let id = |n: &str| lib.db().query_row("select id from files where name=?1", [n], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!((secret(&lib, id("open.png")), secret(&lib, id("hidden.png")), secret(&lib, 999)), (false, true, true));
+        let (file, keys) = crate::vault::KeyFile::create("a good password", "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01").unwrap();
+        crate::secure::encrypt_library(&lib, &file, std::sync::Arc::new(keys)).unwrap();
+        assert!(secret(&lib, id("open.png")));
+        drop(lib);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn moving_keeps_history_and_never_overwrites() {
