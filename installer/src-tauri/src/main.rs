@@ -407,10 +407,91 @@ fn launch() -> Result<(), String> {
         .map_err(|e| format!("Couldn't start Hizou: {e}"))
 }
 
+/// By closing the window. Ended with the window still there, its browser holds on to its folder in Temp.
 #[tauri::command]
 fn quit(app: AppHandle, state: State<AppState>) {
     step_aside(&state);
-    app.exit(0);
+    if app.webview_windows().values().filter(|w| w.destroy().is_ok()).count() == 0 {
+        app.exit(0);
+    }
+}
+
+/// Whether someone chose "Run as administrator". Not where Windows gives every program those rights.
+fn raised() -> bool {
+    use std::ffi::c_void;
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+        fn GetTokenInformation(token: *mut c_void, what: i32, into: *mut c_void, room: u32, size: *mut u32) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn CloseHandle(h: *mut c_void) -> i32;
+    }
+    const TOKEN_QUERY: u32 = 8;
+    const TOKEN_ELEVATION_TYPE: i32 = 18;
+    const FULL: i32 = 2;
+    let (mut token, mut kind, mut size) = (std::ptr::null_mut(), 0i32, 0);
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return true;
+        }
+        let asked = GetTokenInformation(token, TOKEN_ELEVATION_TYPE, (&raw mut kind).cast(), 4, &mut size);
+        CloseHandle(token);
+        asked == 0 || kind == FULL
+    }
+}
+
+/// Whether to stop, and whether to say why: Hizou's folder and shortcuts are this user's, and any program of theirs
+/// can change them. A setup that nobody watches (Seikatsu's) only ends with 1.
+fn refusal(raised: bool, silent: bool) -> Option<bool> {
+    raised.then_some(!silent)
+}
+
+/// The folder for temporary files, and the usual one if that is another: a running exe can only be moved on its own
+/// drive.
+fn temp_dirs() -> Vec<PathBuf> {
+    let mut dirs = vec![std::env::temp_dir()];
+    if let Some(usual) = dirs::data_local_dir().map(|l| l.join("Temp")) {
+        if dirs[0] != usual {
+            dirs.push(usual);
+        }
+    }
+    dirs
+}
+
+const BROWSER: &str = "hizou-setup-webview";
+
+/// A new folder in `temp` for the browser of the setup's own window.
+fn browser_folder(temp: &Path) -> PathBuf {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    temp.join(format!("{BROWSER}-{}-{stamp}", std::process::id()))
+}
+
+/// Takes away what earlier setups and uninstallers left in `temp`, and nothing else.
+fn sweep(temp: &Path) {
+    let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit() || b == b'-' || b == b'.');
+    for old in fs::read_dir(temp).into_iter().flatten().flatten() {
+        let name = old.file_name().to_string_lossy().into_owned();
+        // One that isn't an hour old can belong to a setup that is open right now.
+        let done = || old.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > Duration::from_secs(3600)));
+        if name == BROWSER || (name.strip_prefix(BROWSER).and_then(|n| n.strip_prefix('-')).is_some_and(number) && done()) {
+            let _ = forget_folder(&old.path());
+        } else if name.strip_prefix("hizou-uninstalled.").and_then(|n| n.strip_suffix(".partial")).is_some_and(number) && old.file_type().is_ok_and(|t| t.is_file()) {
+            let _ = fs::remove_file(old.path()); // one that still runs stays
+        }
+    }
+}
+
+/// Deletes a folder of the setup's own with everything in it. One that is a link loses only the link.
+fn forget_folder(dir: &Path) -> std::io::Result<()> {
+    match fs::symlink_metadata(dir) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+        Ok(m) if m.is_symlink() => fs::remove_dir(dir),
+        Ok(_) => fs::remove_dir_all(dir),
+    }
 }
 
 fn step_aside(state: &AppState) {
@@ -420,16 +501,24 @@ fn step_aside(state: &AppState) {
         let Ok(held) = guard::chain(&dir, false) else { return };
         let me = dir.join(UNINSTALLER);
         if guard::plain(&me).is_err() { return; }
-        let temp = std::env::temp_dir();
-        let Ok(_temp) = guard::chain(&temp, false) else { return };
-        let Ok((reserved, to)) = guard::stage(&temp.join("hizou-uninstalled.tmp")) else { return };
-        drop(reserved);
-        let _ = fs::rename(me, to);
+        temp_dirs().iter().any(|temp| move_away(&me, temp));
         drop(held);
         let Some(parent) = dir.parent() else { return };
         let Ok(_parent) = guard::chain(parent, false) else { return };
         let _ = fs::remove_dir(&dir);
     }
+}
+
+/// Into `temp`, if that's on the same drive. If not, nothing of it stays there.
+fn move_away(me: &Path, temp: &Path) -> bool {
+    let Ok(_temp) = guard::chain(temp, false) else { return false };
+    let Ok((reserved, to)) = guard::stage(&temp.join("hizou-uninstalled.tmp")) else { return false };
+    drop(reserved);
+    let moved = fs::rename(me, &to).is_ok();
+    if !moved {
+        let _ = fs::remove_file(to);
+    }
+    moved
 }
 
 #[link(name = "kernel32")]
@@ -446,6 +535,17 @@ fn main() {
     let has = |flag: &str| std::env::args().any(|a| a == flag);
     let mode = if named_uninstaller || has("--uninstall") { Mode::Uninstall } else if has("--update") { Mode::Update } else { Mode::Install };
     let silent = has("--silent") || has("/S");
+    if let Some(say) = refusal(raised(), silent) {
+        if say {
+            webview2::normal_start();
+        }
+        std::process::exit(1);
+    }
+    for temp in temp_dirs() {
+        sweep(&temp);
+    }
+    let browser = browser_folder(&std::env::temp_dir());
+    let own = browser.clone();
     // Removing the app silently needs no window, so it doesn't need WebView2 either.
     if !(silent && matches!(mode, Mode::Uninstall)) && !webview2::ensure("Hizou Setup", silent) && !silent {
         std::process::exit(1);
@@ -477,7 +577,7 @@ fn main() {
                     Mode::Uninstall => "Uninstall Hizou",
                 })
                 // Keep the setup's WebView data out of the install folder.
-                .data_directory(std::env::temp_dir().join("hizou-setup-webview"))
+                .data_directory(browser)
                 .build()?;
             alt::opens_no_menu(&window);
             // Safety net: show the window even if the page never asks to be shown.
@@ -491,10 +591,17 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("error while running Hizou Setup")
-        .run(|app, event| {
+        .run(move |app, event| {
             // Closed with Alt+F4 or from the taskbar: the clean-up still has to run.
             if let tauri::RunEvent::Exit = event {
                 step_aside(&app.state::<AppState>());
+                // The browser needs a moment to let go. What stays is taken away by the next setup.
+                for _ in 0..20 {
+                    if forget_folder(&own).is_ok() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
             }
         });
 }
@@ -502,6 +609,61 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn run_as_administrator_is_refused_and_a_quiet_setup_says_nothing() {
+        assert_eq!((refusal(false, false), refusal(false, true)), (None, None));
+        assert_eq!((refusal(true, false), refusal(true, true)), (Some(true), Some(false)));
+        // It comes before anything else the setup does.
+        let source = include_str!("main.rs");
+        let main = &source[source.find("\nfn main() {").unwrap()..];
+        assert!(main.find("refusal(raised()").unwrap() < main.find("webview2::ensure").unwrap());
+        assert!(main.find("refusal(raised()").unwrap() < main.find("sweep(").unwrap());
+    }
+
+    #[test]
+    fn only_the_setups_own_leftovers_are_swept() {
+        let temp = std::env::temp_dir().join(format!("hizou-sweep-{}", std::process::id()));
+        let other = temp.join("theirs");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("keep.txt"), "x").unwrap();
+        let old = temp.join(BROWSER);
+        fs::create_dir_all(old.join("Default")).unwrap();
+        fs::write(old.join("Default/x"), "x").unwrap();
+        let (open_now, mine) = (temp.join(format!("{BROWSER}-12-34")), temp.join(format!("{BROWSER}-mine")));
+        fs::create_dir_all(&open_now).unwrap();
+        fs::create_dir_all(&mine).unwrap();
+        let files = ["hizou-uninstalled.120.0.partial", "hizou-uninstalled.mine.partial", "other.partial"].map(|f| temp.join(f));
+        for f in &files {
+            fs::write(f, "x").unwrap();
+        }
+        sweep(&temp);
+        assert!(!old.exists() && open_now.exists() && mine.exists());
+        assert_eq!(files.clone().map(|f| f.exists()), [false, true, true]);
+        assert!(browser_folder(&temp) != open_now && !browser_folder(&temp).exists());
+        // A link in its place: only the link goes.
+        assert!(Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&old).arg(&other).output().unwrap().status.success());
+        sweep(&temp);
+        assert!(fs::symlink_metadata(&old).is_err() && other.join("keep.txt").exists());
+        fs::remove_dir_all(&temp).unwrap();
+    }
+
+    #[test]
+    fn the_uninstaller_goes_to_a_folder_that_takes_it_or_stays() {
+        let root = std::env::temp_dir().join(format!("hizou-away-{}", std::process::id()));
+        let (me, temp) = (root.join(UNINSTALLER), root.join("Temp"));
+        fs::create_dir_all(&temp).unwrap();
+        fs::write(&me, "x").unwrap();
+        assert!(!move_away(&me, &root.join("gone")) && me.exists());
+        // One that can't be moved leaves nothing in Temp.
+
+        assert!(!move_away(&root.join("missing.exe"), &temp) && fs::read_dir(&temp).unwrap().count() == 0);
+        assert!(move_away(&me, &temp) && !me.exists() && fs::read_dir(&temp).unwrap().count() == 1);
+        sweep(&temp);
+        assert_eq!(fs::read_dir(&temp).unwrap().count(), 0);
+        assert!(temp_dirs().contains(&std::env::temp_dir()));
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     /// A link in place of Hizou's data folder, or of the list's own, leads somewhere else.
     #[test]

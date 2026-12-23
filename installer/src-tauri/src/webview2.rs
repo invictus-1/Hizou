@@ -54,6 +54,12 @@ fn fetch_and_run(quiet: bool) -> bool {
     installed()
 }
 
+/// What someone reads who chose "Run as administrator".
+pub fn normal_start() {
+    let text = wide("Close this window and open Hizou's setup normally, without Run as administrator. This also applies to Hizou and to removing it.");
+    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), wide("Hizou Setup").as_ptr(), 0x40) };
+}
+
 /// Makes sure WebView2 is there. `false` means the setup can't show its window.
 /// With `quiet`, nothing is asked and nothing is shown.
 pub fn ensure(title: &str, quiet: bool) -> bool {
@@ -137,29 +143,28 @@ mod publisher {
         }
     }
 
-    // Hold the actual directory and file through process creation. Do not follow a link
-    // substituted for either one. No writes or replacement while the file is trusted.
+    // Hold the actual file and every folder above it through process creation. Do not follow a link
+    // substituted for any of them. No writes or replacement while the file is trusted.
     pub(super) struct Checked {
         pub(super) path: PathBuf,
         _file: File,
-        _dir: File,
+        _dirs: Vec<File>,
     }
 
     fn lock(path: &Path) -> Option<Checked> {
         const OPEN_REPARSE_POINT: u32 = 0x00200000;
-        const BACKUP_SEMANTICS: u32 = 0x02000000;
         const REPARSE_POINT: u32 = 0x400;
         let parent = path.parent()?;
-        let dir = OpenOptions::new().access_mode(0).share_mode(3)
-            .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS).open(parent).ok()?;
-        let md = dir.metadata().ok()?;
-        if !md.is_dir() || md.file_attributes() & REPARSE_POINT != 0 { return None; }
-        let path = parent.canonicalize().ok()?.join(path.file_name()?);
+        if std::fs::symlink_metadata(parent).ok()?.file_attributes() & REPARSE_POINT != 0 { return None; }
+        // Where the folder really is, without the links a person may have on the way to it.
+        let real = parent.canonicalize().ok()?;
+        let dirs = crate::guard::chain(&real, false).ok()?;
+        let path = real.join(path.file_name()?);
         let file = OpenOptions::new().read(true).share_mode(1)
             .custom_flags(OPEN_REPARSE_POINT).open(&path).ok()?;
         let md = file.metadata().ok()?;
         if !md.is_file() || md.file_attributes() & REPARSE_POINT != 0 { return None; }
-        Some(Checked { path, _file: file, _dir: dir })
+        Some(Checked { path, _file: file, _dirs: dirs })
     }
 
     pub(super) fn check(path: &Path) -> Option<Checked> {
@@ -174,6 +179,18 @@ mod publisher {
             let exe = std::env::current_exe().unwrap();
             assert!(check(&exe).is_none());
             assert!(check(&exe.join("missing")).is_none());
+        }
+        #[test]
+        fn no_folder_above_it_can_be_moved_while_checked() {
+            let root = std::env::temp_dir().join(format!("hizou-held-{}", std::process::id()));
+            std::fs::create_dir_all(root.join("above/own")).unwrap();
+            std::fs::write(root.join("above/own/x.exe"), "x").unwrap();
+            let held = lock(&root.join("above/own/x.exe")).unwrap();
+            assert!(std::fs::rename(root.join("above"), root.join("other")).is_err());
+            assert!(std::fs::rename(&root, root.with_extension("other")).is_err());
+            drop(held);
+            std::fs::rename(root.join("above"), root.join("other")).unwrap();
+            std::fs::remove_dir_all(&root).unwrap();
         }
         #[test]
         fn file_cannot_be_reopened_for_writing_while_checked() {
