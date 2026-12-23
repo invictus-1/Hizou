@@ -21,7 +21,7 @@ public static class P {
   public static IntPtr Find(IntPtr top) { IntPtr f = IntPtr.Zero; EnumChildWindows(top, (h, l) => { if (Name(GetParent(h)) == "HizouStage") { f = h; return false; } return true; }, IntPtr.Zero); return f; }
   [DllImport("user32.dll")] public static extern bool EnumWindows(E e, IntPtr l);
   // (Windows' own "main window" can be one of Tauri's invisible helpers, once Hizou is in the taskbar.)
-  public static IntPtr Main(int id) { IntPtr f = IntPtr.Zero; EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p != id || Name(h) != "Tauri Window") return true; f = h; return false; }, IntPtr.Zero); return f; }
+  public static IntPtr TopOf(int id) { IntPtr f = IntPtr.Zero; EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p != id || Name(h) != "Tauri Window") return true; f = h; return false; }, IntPtr.Zero); return f; }
   [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
@@ -29,11 +29,11 @@ public static class P {
 }
 '@
 [void][P]::SetProcessDPIAware()
-$top = [P]::Main($ProcessId)
+$top = [P]::TopOf($ProcessId)
 # Out of the taskbar again. Once Hizou is locked there is no player window to look for.
 if ($Do -eq 'restore') { [void][P]::ShowWindow($top, 9); [void][P]::SetForegroundWindow($top); exit 0 }
 # After Hizou was locked the player is made anew, and its window comes a moment after the video.
-for ($i = 0; $i -lt 50; $i++) { $h = [P]::Find($top); if ($h -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 100; $top = [P]::Main($ProcessId) }
+for ($i = 0; $i -lt 50; $i++) { $h = [P]::Find($top); if ($h -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 100; $top = [P]::TopOf($ProcessId) }
 if ($h -eq [IntPtr]::Zero) { $seen = [Collections.Generic.List[string]]::new(); [void][P]::EnumChildWindows($top, { param($c, $l) $seen.Add([P]::Name($c) + '<' + [P]::Name([P]::GetParent($c))); $true }, [IntPtr]::Zero); [Console]::Error.WriteLine("no player window; in $top $([P]::Name($top)): $($seen -join ', ')"); exit 1 }
 foreach ($step in $Do -split ';') {
   $a = $step.Trim() -split ' '
