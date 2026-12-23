@@ -24,6 +24,9 @@ try {
   await h.until(`document.querySelectorAll('.hz-card').length >= 5`);
   await h.calm();
 
+  // The first part is about tabs that play as soon as they're gone to.
+  await h.invoke('set_tabs_wait', { on: false });
+
   // Clicking a few, one after the other, without leaving the library
   for (const n of ['Coast drive 1', 'Coast drive 2', 'Coast drive 10']) { await press(n, 'middle'); await h.calm(); }
   await h.calm();
@@ -89,6 +92,24 @@ try {
   // Out of sight
   for (const n of ['Coast drive 1', 'Coast drive 2']) { await press(n, 'middle'); await h.calm(); }
   await h.run(`document.querySelector('.hz-tab-main').click()`); await soon(visible); await h.plays('Coast drive');
+  // As Hizou comes: a tab that's gone to waits, and one that Autoplay goes on to doesn't.
+  await h.invoke('set_tabs_wait', { on: true });
+  const stands = async (name) => { await goes(name); await soon(async () => String(await mpv('get_property', 'path')).includes(name + '.mp4') && (await where()) != null); await sleep(500); const a = await where(); await sleep(1500); return (await mpv('get_property', 'pause')) && (await where()) === a; };
+  const first = (await tabs()).on, other = first === 'Coast drive 1' ? 'Coast drive 2' : 'Coast drive 1', before2 = await plays(other + '.mp4');
+  await key('Ctrl+TAB');
+  check('a tab that is gone to waits', await stands(other), other);
+  check('and doesn\'t count', (await plays(other + '.mp4')) === before2);
+  await key('Ctrl+1'); check('by its number too', await stands('Coast drive 1'));
+  await key('SPACE'); await soon(async () => !(await mpv('get_property', 'pause'))); await key('9'); await goes('Coast drive 2', 60000);
+  check('Autoplay plays the next tab', await soon(async () => !(await mpv('get_property', 'pause'))) && await on('Coast drive 2'), (await tabs()).on);
+  await key('ESC'); await soon(() => !visible()); await h.calm();
+  await h.run(`document.querySelector('.hz-tab-main').click()`); await soon(visible); check('from the library as well', await stands('Coast drive 1'));
+  await key('ESC'); await soon(() => !visible()); await h.calm();
+  await h.run(`const l=await window.__TAURI_INTERNALS__.invoke('library'), q=l.rows.filter(r=>/^Coast drive/.test(r[5])).map(r=>r[0]); await window.__TAURI_INTERNALS__.invoke('play',{queue:q,at:q.indexOf(l.rows.find(r=>r[5]==='Coast drive 1.mp4')[0]),from:null})`);
+  check('but a video opened from the library plays', await soon(async () => !(await mpv('get_property', 'pause'))) && await h.plays('Coast drive 1.mp4'));
+  // Repeat: it starts over, and stays on for the next one.
+  await key('r'); await key('9'); const near = await where(); check('Repeat starts it again', await soon(async () => (await where()) < near - 3, 60000) && await on('Coast drive 1'));
+  await key('r');
   input('key 0x78');
   check('F9 closes every tab', await soon(async () => (await h.invoke('tabs_open')).length === 0 && (await strip()) === ''));
   check('no errors in the page', h.errors.length === 0, h.errors.join(' | '));

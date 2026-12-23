@@ -13,7 +13,7 @@ import { Scenes } from './Scenes';
 import { Choice, Sheet } from './Sheet';
 import { Still } from './Still';
 
-export type Playing = { title: string; plays: number; o: number; index: number; total: number; marks: Array<{ t: number; name: string }>; resumed: boolean; autoplay: boolean };
+export type Playing = { title: string; plays: number; o: number; index: number; total: number; marks: Array<{ t: number; name: string }>; resumed: boolean; autoplay: boolean; repeat: boolean };
 type Time = { pos: number; dur: number; paused: boolean; end: boolean; busy: boolean; w: number | null; h: number | null; speed: number | null };
 type Track = { id: number; type: string; lang?: string; title?: string; selected?: boolean; 'demux-channel-count'?: number };
 
@@ -178,7 +178,7 @@ export function Player({ lib, info, row, rows, i, go, film, scenes, setScenes, f
         {subs.length > 0 && <Choice label="Subtitles" value={subs.find((x) => x.selected)?.id ?? 0} options={[[0, 'Off'], ...subs.map((x, n): [number, string] => [x.id, trackName(x, n)])]} onChange={(v) => choose('sid', v)} />}
         {info.marks.length > 0 && <div className="ph-choice"><span>Markers</span><div>{info.marks.map((m) => <button key={m.t} type="button" onClick={() => { seek(m.t); setMore(false); }}>{clock(m.t)} {m.name}</button>)}</div></div>}
         {shots.length > 1 && <Choice label="Moments of the video" value={scenes ? 1 : 0} options={[[1, 'Show them'], [0, 'Leave them out']]} onChange={(v) => setScenes(!!v)} />}
-        <Choice label="When it ends" value={info.autoplay ? 1 : 0} options={[[0, 'Stop'], [1, 'Play the next one']]} onChange={(v) => { if (!!v !== info.autoplay) tell('autoplay'); }} />
+        <Choice label="When it ends" value={info.repeat ? 2 : info.autoplay ? 1 : 0} options={[[0, 'Stop'], [1, 'Play the next one'], [2, 'Play it again']]} onChange={(v) => { if ((v === 2) !== info.repeat) tell('repeat'); if (v !== 2 && !!v !== info.autoplay) tell('autoplay'); }} />
       </Sheet>}
     </div>
   );

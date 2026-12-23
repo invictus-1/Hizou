@@ -26,6 +26,7 @@ const middle = (name) => h.run(`const c=[...document.querySelectorAll('.hz-card'
   .then(async ([x, y]) => { for (const type of ['mousePressed', 'mouseReleased']) await h.send('Input.dispatchMouseEvent', { type, x, y, button: 'middle', clickCount: 1 }); await h.calm(); });
 try {
   await h.invoke('unlock', { pin: '2468' }).catch(() => {});
+  await h.invoke('set_tabs_wait', { on: false }); // (tabs.mjs looks at the other way)
   await h.invoke('tab_close', { id: null });
   await h.reload(`localStorage.setItem('hizou.home','false'); localStorage.setItem('hizou.view','{"t":"videos"}'); localStorage.setItem('hizou.sort','{"by":"name","desc":false,"seed":1}')`);
   await h.until(`document.querySelectorAll('.hz-card').length >= 5`); await h.calm();

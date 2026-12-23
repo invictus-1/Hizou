@@ -352,7 +352,7 @@ export function Welcome({ busy, after, addFolder, say }: { busy: boolean; after:
 /** Colours only, with the storehouse's doors. */
 export const THEMES: Record<string, string> = { light: 'Light', midnight: 'Midnight', oled: 'True black', forest: 'Forest', plum: 'Plum', nightshade: 'Nightshade', paper: 'Paper', rose: 'Rose' };
 const KEYS: Array<[string, string]> = [['1 to 6', 'On the home page, go through that door'], ['R', 'Surprise me: open something at random'], ['Right-click', 'Anywhere: go to Settings or any other page'], ['Ctrl+F', 'Search'], ['Arrows, Enter', 'Move around and open'], ['I', 'Details'], ['Alt+←, mouse back', 'Go back'], ['Ctrl or Shift+click', 'Select files to tag (Ctrl+A for all)'], ['Ctrl+C, or drag', 'Copy files into another app'], ['Middle-click', 'Open a video in a tab, for later'], ['W', 'The wall: every video in sight plays its preview'], ['Ctrl+Tab, Ctrl+1 to 9', 'To the videos in tabs'], ['Ctrl+Shift+T', 'Open the last closed tab again'], ['Delete', 'To the Recycle Bin, or the vault\'s own for encrypted files'], ['-tag', 'In search, leaves a tag out'], ['F9', 'Hide: close every video, lock, shut the gates and minimize'],
-  ['Space', 'Play or pause'], ['← →', '5 seconds (Ctrl: 1 minute)'], [', .', 'One frame'], ['Page Up / Down', 'Previous or next video'], ['Ctrl+Tab, Alt+→', 'Next tab (Ctrl+Shift+Tab, Alt+←: the one before)'], ['Ctrl+1 to 9', 'To that tab'], ['Alt+Shift+← →, or drag', 'Move the tab'], ['Ctrl+W, middle-click', 'Close a tab (right-click it for more)'], ['Ctrl+T', 'To the library, to open more. The video waits'], ['T', 'The little pictures under the video, on or off'], ['A', 'Autoplay: the next video plays when one ends'], ['Esc', 'Back to the library. Your tabs stay open'], ['O / Shift+O', 'Count, or take one back'], ['F, double-click', 'Fullscreen'], ['V / B', 'Subtitles / audio track'], ['[ ]', 'Speed'], ['P', 'Image viewer: slideshow'], ['S', 'Image viewer: scroll all pages. Comparing: slider'], ['Ctrl+wheel', 'Image viewer: zoom, then drag to move']];
+  ['Space', 'Play or pause'], ['← →', '5 seconds (Ctrl: 1 minute)'], [', .', 'One frame'], ['Page Up / Down', 'Previous or next video'], ['Ctrl+Tab, Alt+→', 'Next tab (Ctrl+Shift+Tab, Alt+←: the one before)'], ['Ctrl+1 to 9', 'To that tab'], ['Alt+Shift+← →, or drag', 'Move the tab'], ['Ctrl+W, middle-click', 'Close a tab (right-click it for more)'], ['Ctrl+T', 'To the library, to open more. The video waits'], ['T', 'The little pictures under the video, on or off'], ['A', 'Autoplay: the next video plays when one ends'], ['R, in the player', 'Repeat: each video starts again when it ends'], ['Esc', 'Back to the library. Your tabs stay open'], ['O / Shift+O', 'Count, or take one back'], ['F, double-click', 'Fullscreen'], ['V / B', 'Subtitles / audio track'], ['[ ]', 'Speed'], ['P', 'Image viewer: slideshow'], ['S', 'Image viewer: scroll all pages. Comparing: slider'], ['Ctrl+wheel', 'Image viewer: zoom, then drag to move']];
 
 export type Update = { current: string; ready: string | null; checked: number | null; auto: boolean };
 
@@ -411,6 +411,8 @@ export function Settings({ openBin, vault, lib, busy, theme, setTheme, addFolder
   lib: Library; busy: boolean; theme: string; setTheme: (t: string) => void; addFolder: () => void; scan: () => void; reload: () => void; after: () => Promise<void>; say: Say; update: Update | null; setUpdate: (u: Update) => void;
 }) {
   const [old, setOld] = useState('');
+  const [wait, setWait] = useState(true);
+  useEffect(() => { invoke<boolean>('tabs_wait').then(setWait, () => {}); }, []);
   const swatches = (list: Record<string, string>) => Object.entries(list).map(([id, name]) => <button key={id} type="button" data-theme={id} aria-pressed={theme === id} onClick={() => setTheme(id)}><i />{name}</button>);
   const [pin, setPin] = useState('');
   const savePin = (value: string) => invoke('set_pin', { old, new: value }).then(() => { setOld(''); setPin(''); say(value ? 'PIN saved' : 'PIN removed. Every folder is visible again.'); reload(); }, say);
@@ -437,7 +439,9 @@ export function Settings({ openBin, vault, lib, busy, theme, setTheme, addFolder
         <h3>Or just colors, with the storehouse doors</h3><div className="hz-themes">{swatches(THEMES)}</div></section>
       <section><h2>When Hizou opens</h2><label className="hz-check hz-flush"><input type="checkbox" checked={atHome} onChange={(e) => setAtHome(e.target.checked)} />Open the doors and start on the home page</label></section>
       <section><h2>When you click</h2><div className="hz-row"><Pick label="An image" value={taps.image} options={TAPS} onChange={(image) => setTaps({ ...taps, image })} /><Pick label="A video" value={taps.video} options={TAPS} onChange={(video) => setTaps({ ...taps, video })} /></div>
-        <p>With details first, a double-click opens it. Enter always does.</p></section>
+        <p>With details first, a double-click opens it. Enter always does.</p>
+        <label className="hz-check hz-flush"><input type="checkbox" checked={wait} onChange={(e) => { const on = e.target.checked; setWait(on); invoke('set_tabs_wait', { on }).catch((x) => { setWait(!on); say(x); }); }} />Going to an open tab leaves its video paused</label>
+        <p>A video you open from the library always plays at once.</p></section>
       <section><h2>Stash</h2><p>Importing again updates the history that came from Stash. Anything counted in Hizou is kept.</p><StashImport again {...{ busy, after, say }} /></section>
       {update && <Updates {...{ update, setUpdate, say }} />}
       <Problems sealed={lib.sealed} />

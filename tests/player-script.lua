@@ -75,6 +75,46 @@ local ok, why = xpcall(function()
   info(0, 1); move(30, 30)
   info(30, 20); tell('osd-dimensions', { w = 1280, h = 720 }); move(400, 18); keys.WHEEL_UP(); check('the wheel goes along many tabs', osd.data:find('Film', 1, true) and props.volume == 50)
   local a = osd.data:match('Film (%d+)'); keys.WHEEL_UP(); check('one at a time', tonumber(osd.data:match('Film (%d+)')) == tonumber(a) - 1, a .. ' ' .. osd.data:match('Film (%d+)'))
+
+  -- the bar's room: 84 for the bar, and 84 + 26 for the strip in a window this high
+  local function room() return math.floor((props['video-margin-ratio-bottom'] or 0) * 1000 + 0.5) end
+  local function rest() for _, t in ipairs(timers) do if t.on and not t.periodic then t.on = false; t.fn() end end end
+  props.path, props.duration, props.pause = 'd.mp4', 600, false; tell('path', 'd.mp4'); info(1, 1); move(640, 300)
+  check('in a window the video sits above the bar', room() == math.floor((84 + 84 + 26) / 720 * 1000 + 0.5), room())
+  move(640, 200); rest(); check('its room stays when the bar goes', not osd.data:find('Film 1', 1, true) and room() == 269, room())
+  props.duration = nil; tell('duration', nil); check('and while the next video opens', room() == 269, room())
+  props.duration = 1.5; tell('duration', 1.5); check('one too short for the strip has the lower bar\'s room', room() == 117, room())
+  props.duration = 600; tell('duration', 600); keys.t(); check('so has every video with the strip off', room() == 117, room()); keys.t()
+  hear['hz-full']('yes'); check('in fullscreen the bar lies over the picture', room() == 0, room())
+  hear['hz-full']('no'); check('back in the window it doesn\'t', room() == 269, room())
+  hear['hz-cutting']('yes'); check('while a video is cut there is no bar', room() == 0, room()); hear['hz-cutting']('no')
+
+  -- repeat
+  clear(); keys.r(); check('R asks for repeat', last() == 'hz-repeat', last())
+  info(1, 1, ',"repeat":true'); move(640, 210); check('and its button shows it', osd.data:find('1c&H' .. 'b0d63f' .. '&}\u{E8ED}', 1, true))
+  hear['hz-say']('Gone'); check('the host can say something', osd.data:find('Gone', 1, true))
+
+  -- paused, nothing is drawn again and again
+  local drawn = 0; osd.update = function() drawn = drawn + 1 end
+  local function tick() drawn = 0; for _, t in ipairs(timers) do if t.on and t.periodic then t.fn() end end return drawn end
+  move(640, 201); props.pause = false; local moving = tick(); props.pause = true; tell('pause', true); local still = tick()
+  check('a paused video draws nothing by itself', moving == 1 and still == 0, moving .. ' ' .. still)
+  props['time-pos'] = 130; check('unless it was put somewhere else', tick() == 1 and tick() == 0); props.pause = false
+
+  -- the narrowest window, with every button there is
+  props['track-list'] = { { type = 'audio' }, { type = 'audio' }, { type = 'sub' } }; props.duration = 5400
+  for _, w in ipairs({ 760, 900, 1040, 1280, 1920 }) do
+    tell('osd-dimensions', { w = w, h = 480 }); info(3, 1, ',"doga":true'); move(w / 2, 200)
+    local texts, edge = {}, 0
+    for a, x, y, size, str in osd.data:gmatch('{\\an(%d)\\pos%(([%d.]+),([%d.]+)%)\\bord0\\shad0\\q2\\fn[^\\]*\\fs(%d+)[^}]*}([^\n]*)') do
+      a, x, y = tonumber(a), tonumber(x), tonumber(y)
+      -- The bar's buttons stand in one line, in boxes of their own: a sign is 40 wide, words are as wide as they are.
+      if y > 480 - 194 + 38 and y < 480 - 194 + 75 and y > 300 then local l = utf8 and utf8.len(str) or #str; local wide = l == 1 and 20 or #str * 7.5; texts[#texts + 1] = { a == 5 and x - wide / 2 or a == 6 and x - wide or x, wide, str } end
+    end
+    table.sort(texts, function(p, q) return p[1] < q[1] end)
+    local clash; for i = 2, #texts do if texts[i - 1][1] + texts[i - 1][2] > texts[i][1] + 1 then clash = texts[i - 1][3] .. ' / ' .. texts[i][3] end end
+    check('nothing in the bar runs into something else at ' .. w, #texts >= 10 and not clash, #texts .. ' ' .. tostring(clash))
+  end
 end, debug.traceback)
 mp = real
 if not ok then check('it ran to the end', false, why) end

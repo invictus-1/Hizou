@@ -6,7 +6,7 @@ local overlay = mp.create_osd_overlay('ass-events')
 
 local C = { ink = 'e9efee', muted = 'a3b3b5', line = '45585d', accent = '3fd6b0', back = '0a1012', raised = '1a2629' }
 local ICON = { back = '\u{E72B}', play = '\u{E768}', pause = '\u{E769}', next = '\u{E893}', prev = '\u{E892}', vol = '\u{E767}', mute = '\u{E74F}',
-  full = '\u{E740}', window = '\u{E73F}', subs = '\u{ED1E}', audio = '\u{E8D6}', open = '\u{E8A7}', cross = '\u{E711}', library = '\u{E8A9}', strip = '\u{E786}' }
+  full = '\u{E740}', window = '\u{E73F}', subs = '\u{ED1E}', audio = '\u{E8D6}', open = '\u{E8A7}', cross = '\u{E711}', library = '\u{E8A9}', strip = '\u{E786}', again = '\u{E8ED}' }
 
 local info = { title = '', plays = 0, o = 0, index = 1, total = 1, marks = {}, tabs = {}, tab = 1, closed = 0 }
 local st = { w = 0, h = 0, s = 1, x = -1, y = -1, shown = false, drag = nil, toast = nil }
@@ -104,11 +104,17 @@ local function drop_strip()
   if strip.shown then mp.command_native({ 'overlay-remove', 8 }); strip.shown = nil end
 end
 
+-- How high its pictures are, or nothing if it's off or the window has no room for it.
+local function strip_high()
+  local s = st.s
+  if info.strip == false or st.h < 420 * s or st.w < 320 * s then return nil end
+  return math.floor(math.min(84, st.h / s * 0.14) * s)
+end
+
 -- How it's laid out, or nothing if there's no room or no length yet.
 local function strip_plan()
-  local vw, vh, dur, s = num('video-params/dw', 0), num('video-params/dh', 0), num('duration', 0), st.s
-  if info.strip == false or vw <= 0 or vh <= 0 or dur < 2 or st.h < 420 * s or st.w < 320 * s then return nil end
-  local h = math.floor(math.min(84, st.h / s * 0.14) * s)
+  local vw, vh, dur, s, h = num('video-params/dw', 0), num('video-params/dh', 0), num('duration', 0), st.s, strip_high()
+  if not h or vw <= 0 or vh <= 0 or dur < 2 then return nil end
   local w = math.max(2, math.min(math.floor(h * vw / vh), math.floor(h * 2.4)))
   local gap = math.floor(6 * s)
   -- A moment every six seconds, but never too few to look through, or more than anyone would.
@@ -294,6 +300,19 @@ local function draw_menu()
 end
 
 ---------------------------------------------------------------- the controls
+-- In a window the video sits above the bottom bar, whose room stays free when the bar goes: nothing jumps. Before the
+-- length is known the strip is counted in. In fullscreen the bar lies over the picture, and the page cuts without one.
+local function make_room()
+  local dur, room = num('duration'), 0
+  if not st.full and not st.cutting and st.h > 0 then
+    local high = not (dur and dur < 2) and strip_high()
+    room = math.min(0.6, (84 * st.s + (high and high + math.floor(26 * st.s) or 0)) / st.h)
+  end
+  if st.room == room then return end
+  st.room = room
+  mp.set_property_number('video-margin-ratio-bottom', room)
+end
+
 local function seek_time()
   local pad, dur = 20 * st.s, num('duration', 0)
   return math.max(0, math.min(1, (st.x - pad) / (st.w - 2 * pad))) * dur
@@ -338,6 +357,21 @@ local function draw_controls()
     drop_thumb()
   end
 
+  local audio, subs = 0, 0
+  for _, t in ipairs(mp.get_property_native('track-list') or {}) do
+    if t.type == 'audio' then audio = audio + 1 elseif t.type == 'sub' then subs = subs + 1 end
+  end
+  local several = info.total > 1 or #info.tabs > 1
+  local played, time = info.plays == 1 and '1 play' or info.plays .. ' plays', clock(pos) .. ' / ' .. clock(dur)
+  -- In a narrow window something has to go: first the plays, then the volume's line (the wheel and the arrows still
+  -- change it), then the length.
+  local room = w / s - (24 + 84 + (info.total > 1 and 80 or 0)) - (40 * 3 + 56 + 64 + 12)
+    - (info.doga and 40 or 0) - (subs > 0 and 40 or 0) - (audio > 1 and 40 or 0) - (several and 84 or 0)
+  local need = #time * 8
+  local plays = room >= need + 114 + #played * 8 + 12
+  local line = room >= need + 114
+  if not line and room < need + 16 then time = clock(pos) end
+
   local y, x = top + 38 * s, 12 * s
   local function put(id, width, ...) button(id, x, y, width * s, ...); x = x + width * s end
   if info.total > 1 then put('prev', 40, ICON.prev, true, info.index > 1 and C.ink or C.line) end
@@ -345,29 +379,29 @@ local function draw_controls()
   if info.total > 1 then put('next', 40, ICON.next, true, info.index < info.total and C.ink or C.line) end
   put('mute', 40, mp.get_property_bool('mute') and ICON.mute or ICON.vol, true)
   local vy, vw, vol = y + 18 * s, 90 * s, num('volume', 100)
-  box(x + 4 * s, vy - 2 * s, vw, 4 * s, C.line)
-  box(x + 4 * s, vy - 2 * s, vw * math.min(1, vol / 100), 4 * s, C.ink)
-  zone('volume', x, y, vw + 8 * s, 36 * s)
-  st.vol = { x = x + 4 * s, w = vw }
-  x = x + vw + 24 * s
-  text(x, vy, clock(pos) .. ' / ' .. clock(dur), 15 * s, C.muted, 4)
+  if line then
+    box(x + 4 * s, vy - 2 * s, vw, 4 * s, C.line)
+    box(x + 4 * s, vy - 2 * s, vw * math.min(1, vol / 100), 4 * s, C.ink)
+    zone('volume', x, y, vw + 8 * s, 36 * s)
+    st.vol = { x = x + 4 * s, w = vw }
+    x = x + vw + 24 * s
+  else
+    x = x + 8 * s
+  end
+  text(x, vy, time, 15 * s, C.muted, 4)
 
   x = w - 12 * s
   local function right(id, width, ...) x = x - width * s; button(id, x, y, width * s, ...) end
   right('full', 40, st.full and ICON.window or ICON.full, true)
   right('strip', 40, ICON.strip, true, info.strip ~= false and C.accent or C.ink)
   if info.doga then right('doga', 40, ICON.open, true) end
-  local audio, subs = 0, 0
-  for _, t in ipairs(mp.get_property_native('track-list') or {}) do
-    if t.type == 'audio' then audio = audio + 1 elseif t.type == 'sub' then subs = subs + 1 end
-  end
+  right('again', 40, ICON.again, true, info['repeat'] and C.accent or C.ink)
   if subs > 0 then right('subs', 40, ICON.subs, true) end
   if audio > 1 then right('audio', 40, ICON.audio, true) end
-  if info.total > 1 or #info.tabs > 1 then right('autoplay', 84, 'Autoplay', false, info.autoplay and C.accent or C.muted) end
+  if several then right('autoplay', 84, 'Autoplay', false, info.autoplay and C.accent or C.muted) end
   right('speed', 56, string.format('%g×', num('speed', 1)))
   right('o', 64, 'O  ' .. info.o, false, C.accent)
-  x = x - 12 * s
-  text(x, vy, info.plays == 1 and '1 play' or info.plays .. ' plays', 15 * s, C.muted, 6)
+  if plays then text(x - 12 * s, vy, played, 15 * s, C.muted, 6) end
   if plan then draw_strip(plan, math.floor(h - low + 2 * s)) else drop_strip() end
   if st.menu then draw_menu() end
 end
@@ -375,6 +409,8 @@ end
 render = function()
   zones, out = {}, {}
   if st.w == 0 then return end
+  st.drawn = num('time-pos')
+  make_room()
   -- While a video is cut, the page has the controls.
   if st.cutting then
     drop_thumb(); drop_strip()
@@ -442,6 +478,10 @@ local act = {
     strip.jump = true
     host('hz-strip-on', info.strip and 'yes' or 'no')
     toast(info.strip and 'Little pictures under the video: on' or 'Little pictures under the video: off')
+  end,
+  again = function()
+    host('hz-repeat')
+    toast(info['repeat'] and 'Repeat off' or info.autoplay and 'Repeat on: this video starts again when it ends, also with Autoplay' or 'Repeat on: this video starts again when it ends')
   end,
   next = function() host('hz-next') end,
   prev = function() host('hz-prev') end,
@@ -559,6 +599,7 @@ bind('Ctrl+T', function() host('hz-tab-reopen') end)
 for i = 1, 9 do bind('Ctrl+' .. i, function() host('hz-tab-nth', tostring(i)) end) end
 bind('t', act.strip)
 bind('a', act.autoplay)
+bind('r', act.again)
 bind({ 'MBTN_BACK', 'BS' }, act.close)
 bind('ESC', function()
   if st.menu then st.menu = nil; render() elseif st.full then act.full() else act.close() end
@@ -624,7 +665,7 @@ mp.observe_property('display-hidpi-scale', 'number', function(_, v)
   render()
 end)
 for _, p in ipairs({ 'pause', 'duration', 'speed', 'mute', 'volume', 'track-list' }) do
-  mp.observe_property(p, 'native', function() if st.shown then render() end end)
+  mp.observe_property(p, 'native', function() make_room(); if st.shown then render() end end)
 end
 -- Its pictures belong to the engine's other side, which lets go of them a while after the video is gone.
 mp.observe_property('path', 'string', function(_, path)
@@ -636,7 +677,12 @@ mp.observe_property('eof-reached', 'bool', function(_, v)
   -- Not while the bar is held at the very end.
   if v and not st.drag then host('hz-ended', mp.get_property('path') or '') end
 end)
-mp.add_periodic_timer(0.25, function() if st.shown and mp.get_property('path') then render() end end)
+-- (While it's paused, only if it's somewhere else now.)
+mp.add_periodic_timer(0.25, function()
+  if st.shown and mp.get_property('path') and (not mp.get_property_bool('pause') or num('time-pos') ~= st.drawn) then render() end
+end)
+
+mp.register_script_message('hz-say', function(text) toast(text) end)
 
 mp.register_script_message('hz-info', function(json)
   local v = utils.parse_json(json)

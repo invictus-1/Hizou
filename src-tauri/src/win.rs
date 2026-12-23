@@ -199,6 +199,11 @@ pub fn keep_title_bar(window: isize) {
     unsafe { SetWindowSubclass(window as HWND, Some(after), 1, 0) };
 }
 
+/// Out of sight, so nothing may start to play. Only the phone knows that (phone/stage.rs).
+pub fn away() -> bool {
+    false
+}
+
 pub fn hide_stage(stage: isize) {
     unsafe { ShowWindow(stage as HWND, SW_HIDE) };
 }

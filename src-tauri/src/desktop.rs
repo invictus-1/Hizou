@@ -90,7 +90,8 @@ fn remap(window: WebviewWindow) {
     folderhost::start(&window);
 }
 
-#[tauri::command]
+// (Not on the window's thread, any of these: a drive that sleeps can take ten seconds to answer.)
+#[tauri::command(async)]
 fn play(app: AppHandle, queue: Vec<i64>, at: usize, from: Option<f64>, place: Option<player::Place>) -> Result<(), String> {
     let player = player::start(&app).inspect_err(|_| note(Problem::Player, Detail::None))?;
     player.open(&app, queue, at, from, place.unwrap_or(player::Place::Front))
@@ -102,13 +103,24 @@ fn tabs_open(app: AppHandle) -> Vec<serde_json::Value> {
     player::get(&app).map(|p| p.tabs()).unwrap_or_default()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn tab_show(app: AppHandle, id: u64) -> Result<(), String> {
-    player::start(&app)?.show(&app, id, None)
+    player::start(&app)?.show_tab(&app, id)
+}
+
+/// Does going to an open tab leave its video paused?
+#[tauri::command(async)]
+fn tabs_wait(lib: State<Lib>) -> bool {
+    lib.meta(player::TABS_PLAY).is_none()
+}
+
+#[tauri::command(async)]
+fn set_tabs_wait(lib: State<Lib>, on: bool) -> Result<(), String> {
+    lib.set_meta(player::TABS_PLAY, (!on).then_some("1"))
 }
 
 /// Closes one tab, or all of them.
-#[tauri::command]
+#[tauri::command(async)]
 fn tab_close(app: AppHandle, id: Option<u64>) {
     if let Some(p) = player::get(&app) {
         match id {
@@ -127,7 +139,7 @@ fn tab_move(app: AppHandle, id: u64, to: usize) {
 }
 
 /// Closes the other tabs, or only those after this one.
-#[tauri::command]
+#[tauri::command(async)]
 fn tab_close_beside(app: AppHandle, id: u64, after: bool) {
     if let Some(p) = player::get(&app) {
         p.close_beside(&app, id, after);
@@ -135,7 +147,7 @@ fn tab_close_beside(app: AppHandle, id: u64, after: bool) {
 }
 
 /// Opens the tab again that was closed last. False if there's none.
-#[tauri::command]
+#[tauri::command(async)]
 fn tab_reopen(app: AppHandle) -> bool {
     player::get(&app).is_some_and(|p| p.reopen(&app))
 }
@@ -602,6 +614,8 @@ pub fn run() {
             play,
             tabs_open,
             tab_show,
+            tabs_wait,
+            set_tabs_wait,
             tab_close,
             tab_move,
             tab_close_beside,

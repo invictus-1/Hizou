@@ -1031,8 +1031,7 @@ pub fn fits(lib: &Lib, ids: &[i64], mute: bool) -> Res<Vec<Part>> {
 }
 
 /// Opens it in the player, for the page to show in its own place.
-#[cfg_attr(mobile, tauri::command(async))]
-#[cfg_attr(not(mobile), tauri::command)]
+#[tauri::command(async)]
 pub fn cut_open(app: AppHandle, lib: State<Lib>, id: i64) -> Res<()> {
     video(&lib, id)?;
     crate::player::start(&app)?.cut(&app, id)

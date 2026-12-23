@@ -41,6 +41,11 @@ impl Stage {
     }
 }
 
+/// Another app is in front, or the screen is off.
+pub fn away() -> bool {
+    super::AWAY.load(Ordering::SeqCst) != 0
+}
+
 /// The engine is there. The Surface may have been first.
 pub fn begin(mpv: Arc<Mpv>) {
     let mut s = stage();

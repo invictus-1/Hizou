@@ -31,7 +31,7 @@ Free · No account · Nothing leaves your device
 - ✏️ **Edit your pictures,** even encrypted ones, on the PC and the phone: crop and turn, light and colour, drawing and blur. The picture as it was is kept for 30 days, so you can bring it back.
 - ✂️ **Cut your videos,** on the PC and the phone: trim, take a part out, turn and join them without losing any quality. Or crop them, change the speed and the volume, and make them smaller.
 - 🗑️ **A Bin.** Encrypted files you delete stay encrypted and wait there for 30 days, and so do earlier versions of edited pictures. Ordinary files go to the bin of Windows or Android.
-- 🗂️ **Open several at once.** Middle-click videos and each waits in its own tab, which works like a browser's: drag it along, close it with the wheel, open a closed one again. Autoplay goes on to the next when one ends.
+- 🗂️ **Open several at once.** Middle-click videos and each waits in its own tab, which works like a browser's: drag it along, close it with the wheel, open a closed one again. A tab you go to waits until you press play, unless you'd rather have it play at once. Autoplay goes on to the next when one ends, and Repeat starts the same one again.
 - 🧱 **The wall.** Press W and every video in sight plays its preview at once.
 - 🎞️ **Look ahead.** A strip of little pictures under the video shows what's coming. Scroll along it, and click one to go there.
 - 🔒 **It's private.** Put a password on the gates, or folders behind a PIN. F9 hides everything at once.
