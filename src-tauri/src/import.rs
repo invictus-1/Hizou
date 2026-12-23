@@ -199,6 +199,9 @@ pub fn run(lib: &Lib, dir: &Path, progress: Progress) -> Result<Report, String> 
     }
     lib.backup_to(&lib.dir.join("backups").join(format!("before-import {stamp}.db")))?;
 
+    // With an encrypted library these copies are too, before anything else happens.
+    crate::secure::tidy(lib, &|w, a, b| progress(w, a as usize, b as usize), &|| false)?;
+
     progress("Reading your Stash library", 0, 0);
     {
         let mut guard = lib.db();
@@ -479,6 +482,11 @@ fn link_media(lib: &Lib, s: &Connection, cfg: &Config, progress: Progress) -> Re
     })
     .map_err(err)?;
 
+    // With an encrypted library each is encrypted as soon as it's here. (What fails is tried again right after,
+    // and said then: secure::tidy.)
+    let seal = |rel: String| {
+        let _ = lib.seal_picture(&rel);
+    };
     let (done, total) = (AtomicUsize::new(0), jobs.len());
     let found: Vec<(i64, i64)> = jobs
         .par_iter()
@@ -511,6 +519,9 @@ fn link_media(lib: &Lib, s: &Connection, cfg: &Config, progress: Progress) -> Re
                     has |= HAS_COVER;
                 }
             }
+            for (kind, end) in [("cover", ".jpg"), ("preview", ".mp4"), ("sprite", ".jpg"), ("sprite", ".vtt"), ("art", "")] {
+                seal(format!("{kind}/{}{end}", j.item));
+            }
             let n = done.fetch_add(1, Ordering::Relaxed) + 1;
             if n % 100 == 0 {
                 progress("Bringing over covers and previews", n, total);
@@ -520,6 +531,7 @@ fn link_media(lib: &Lib, s: &Connection, cfg: &Config, progress: Progress) -> Re
         .collect();
     for (id, hash, at) in markers {
         link(&cfg.generated.join("markers").join(hash).join(format!("{at}.mp4")), &lib.media(&format!("marker/{id}.mp4")));
+        seal(format!("marker/{id}.mp4"));
     }
     let mut h = lib.db();
     let tx = h.transaction().map_err(err)?;
@@ -533,7 +545,7 @@ fn report(lib: &Lib, s: &Connection) -> Report {
     let h = lib.db();
     let line = |label, a: &str, b: &str| Line { label, stash: count(s, a), hizou: count(&h, b) };
     let files = |dir: &str, ext: &str| {
-        std::fs::read_dir(lib.media(dir)).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(ext)).count() as i64
+        std::fs::read_dir(lib.media(dir)).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().trim_end_matches(&format!(".{}", db::PICTURE)).ends_with(ext)).count() as i64
     };
     let mut lines = vec![
         line("Videos", "select count(*) from scenes", "select count(*) from items where kind=0 and stash_id is not null"),
@@ -588,6 +600,56 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(dir);
     }
+    /// An encrypted library: no cover, preview or picture that came from Stash can be read in Hizou's folder, not
+    /// even if the import ends right there. Stash's own files stay.
+    #[test]
+    fn covers_from_stash_are_encrypted_as_they_come() {
+        let base = std::env::temp_dir().join(format!("hizou-covers-{}-{}", std::process::id(), db::now()));
+        let gen = base.join("stash/generated");
+        for d in ["screenshots", "vtt", "markers/aabbccdd"] {
+            std::fs::create_dir_all(gen.join(d)).unwrap();
+        }
+        let secret = b"what a private video shows";
+        for f in ["screenshots/aabbccdd.mp4", "vtt/aabbccdd_sprite.jpg", "vtt/aabbccdd_thumbs.vtt", "markers/aabbccdd/5.mp4"] {
+            std::fs::write(gen.join(f), secret).unwrap();
+        }
+        let stash = Connection::open_in_memory().unwrap();
+        stash.execute_batch("create table scenes(id integer, cover_blob text); create table blobs(checksum text, blob blob); insert into scenes values(7,'abcdef')").unwrap();
+        let mut jpg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new(&mut jpg).encode_image(&image::RgbImage::new(64, 36)).unwrap();
+        stash.execute("insert into blobs values('abcdef',?1)", [&jpg]).unwrap();
+        let cfg = Config { database: base.join("none"), generated: gen.clone(), blobs: base.join("none"), roots: vec![] };
+
+        for sealed in [false, true] {
+            let lib = Lib::open(&base.join(format!("data-{sealed}"))).unwrap();
+            lib.db()
+                .execute_batch(
+                    "insert into roots(id,path) values(1,'E:\\v'); insert into folders(id,root_id,path,name) values(1,1,'E:\\v','v');
+                    insert into items(id,kind,added,stash_id) values(1,0,0,7);
+                    insert into files(id,item_id,folder_id,name,size,mtime,added,oshash) values(1,1,1,'a.mp4',1,0,0,'aabbccdd');
+                    insert into markers(id,item_id,at,title,stash_id) values(3,1,5.2,'x',9);",
+                )
+                .unwrap();
+            if sealed {
+                let (file, keys) = crate::vault::KeyFile::create("a good password", "ABCD-EFGH-JKMN-PQRS-TVWX-YZ01").unwrap();
+                crate::secure::encrypt_library(&lib, &file, std::sync::Arc::new(keys)).unwrap();
+            }
+            link_media(&lib, &stash, &cfg, &|_, _, _| {}).unwrap();
+            let mut there: Vec<String> = db::MEDIA.iter().flat_map(|k| std::fs::read_dir(lib.dir.join("media").join(k)).into_iter().flatten().flatten()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            there.sort();
+            let end = if sealed { ".hzp" } else { "" };
+            assert_eq!(there, ["1", "1.jpg", "1.jpg", "1.mp4", "1.vtt", "3.mp4"].map(|n| format!("{n}{end}")));
+            let read = |rel: &str| std::fs::read(lib.media(&format!("{rel}{end}"))).unwrap();
+            assert_eq!(read("preview/1.mp4") == secret, !sealed);
+            if let Some(k) = lib.keys() {
+                assert_eq!(crate::vault::open_picture(&k, "preview/1.mp4", &read("preview/1.mp4")).as_deref(), Some(&secret[..]));
+            }
+            assert_eq!(lib.db().query_row("select media from items where id=1", [], |r| r.get::<_, i64>(0)).unwrap(), HAS_COVER | HAS_PREVIEW | HAS_SPRITE);
+        }
+        assert_eq!(std::fs::read(gen.join("screenshots/aabbccdd.mp4")).unwrap(), secret);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
     #[test]
     fn times_keep_their_offset() {
         assert_eq!(time(Some("2024-09-23T17:40:09-06:00".into())), time(Some("2024-09-23T23:40:09Z".into())));

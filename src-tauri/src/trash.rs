@@ -220,6 +220,26 @@ fn its_names<'a>(home: &'a Path, name: &'a str) -> impl Iterator<Item = PathBuf>
     (1..10_000).map(move |n| home.join(if n == 1 { name.to_string() } else { format!("{stem} ({n}){ext}") }))
 }
 
+fn hash(p: &Path) -> Option<String> {
+    vault::open_held(p).ok().and_then(|mut f| vault::sha256(&mut f, &mut |_| true).ok())
+}
+
+/// Gives `tmp`, the finished copy of `path`, the first name that's free, and says which. None if that didn't work.
+#[cfg_attr(desktop, allow(dead_code))]
+fn name_it(tmp: &Path, path: &Path, home: &Path, name: &str) -> Option<PathBuf> {
+    for to in its_names(home, name) {
+        match vault::move_new(tmp, &to) {
+            Ok(()) => return Some(to),
+            // Somebody else took the copy away, or moving it worked and only telling the disk to hurry didn't.
+            // What has the name now may be another file, so it has to be the same one to the last byte.
+            Err(_) if tmp.symlink_metadata().is_err() => return hash(&to).is_some_and(|h| hash(path) == Some(h)).then_some(to),
+            Err(_) if to.symlink_metadata().is_ok() => {}
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
 /// The last way out of the phone's bin. Samsung's phones don't give back a file with a name like "sea (1).jpg", and
 /// nothing can move it either. So it's copied and compared, and only then is the one in the bin deleted. Cut off in
 /// between, it's in both places, and the next time only the one in the bin goes.
@@ -231,7 +251,6 @@ pub fn copy_out(lib: &Lib, path: &Path, home: &Path) -> Res<PathBuf> {
     let open = || if shut_folder(lib, &home.to_string_lossy()).is_none() { Ok(()) } else { Err(format!("{name} couldn't be put back, so it stays in the bin.")) };
     open()?;
     std::fs::create_dir_all(home).map_err(|e| format!("The folder {} can't be made: {e}", home.display()))?;
-    let hash = |p: &Path| vault::open_held(p).ok().and_then(|mut f| vault::sha256(&mut f, &mut |_| true).ok());
     let drop_old = || secure::stamp(path) == Some(was) && std::fs::remove_file(path).is_ok();
     for there in its_names(home, name).take_while(|p| p.symlink_metadata().is_ok()).filter(|p| secure::stamp(p) == Some(was)) {
         if hash(&there).is_some_and(|h| hash(path) == Some(h)) {
@@ -248,22 +267,7 @@ pub fn copy_out(lib: &Lib, path: &Path, home: &Path) -> Res<PathBuf> {
         open()?;
         // (With its own time the library knows it again.)
         let _ = std::fs::OpenOptions::new().write(true).open(&tmp).and_then(|f| f.set_modified(when));
-        for to in its_names(home, name) {
-            match vault::move_new(&tmp, &to) {
-                Ok(()) => return Ok(to),
-                // Somebody else took the copy away, or moving it worked and only telling the disk to hurry didn't.
-                // What has the name now may be another file, so it has to be the same one to the last byte.
-                Err(_) if tmp.symlink_metadata().is_err() => {
-                    if hash(&to).is_some_and(|h| hash(path) == Some(h)) {
-                        return Ok(to);
-                    }
-                    break;
-                }
-                Err(_) if to.symlink_metadata().is_ok() => {}
-                Err(_) => break,
-            }
-        }
-        Err(format!("{name} couldn't be put back, so it stays in the bin."))
+        name_it(&tmp, path, home, name).ok_or_else(|| format!("{name} couldn't be put back, so it stays in the bin."))
     });
     let _ = std::fs::remove_file(&tmp);
     let to = made?;
@@ -1126,40 +1130,19 @@ mod tests {
     #[test]
     fn another_file_is_never_taken_for_the_copy() {
         let s = set("copy-vanishes");
-        let when = std::time::UNIX_EPOCH + std::time::Duration::from_millis(1_700_000_123_000);
-        let (hid, taken) = (s.pics.join(".trashed-1900000000-sea (1).png"), s.pics.join("sea (1).png"));
-        let end = std::sync::atomic::AtomicBool::new(false);
-        let failed = std::thread::scope(|x| {
-            for _ in 0..3 {
-                x.spawn(|| while !end.load(Ordering::Relaxed) {
-                    for e in std::fs::read_dir(&s.pics).into_iter().flatten().flatten() {
-                        if e.file_name().to_string_lossy().starts_with(".hizou-") && secure::stamp(&e.path()).is_some_and(|s| s.1 == 1_700_000_123_000) {
-                            let _ = std::fs::remove_file(e.path());
-                        }
-                    }
-                });
-            }
-            let mut failed = 0;
-            let mut lost = Vec::new();
-            for i in 0..150 {
-                std::fs::write(&hid, b"the only one of this picture").unwrap();
-                std::fs::File::options().write(true).open(&hid).unwrap().set_modified(when).unwrap();
-                std::fs::write(&taken, b"another one").unwrap();
-                let r = copy_out(&s.lib, &hid, &s.pics);
-                failed += r.is_err() as usize;
-                let there = std::fs::read_dir(&s.pics).unwrap().flatten().any(|e| std::fs::read(e.path()).is_ok_and(|b| b == b"the only one of this picture"));
-                if !there || std::fs::read(&taken).ok().as_deref() != Some(b"another one") {
-                    lost.push((i, format!("{r:?}")));
-                }
-                for n in 2..5 {
-                    let _ = std::fs::remove_file(s.pics.join(format!("sea (1) ({n}).png")));
-                }
-            }
-            end.store(true, Ordering::Relaxed);
-            assert!(lost.is_empty(), "{lost:?}");
-            failed
-        });
-        assert!(failed > 0, "it never happened, so this showed nothing");
+        let (hid, taken, tmp) = (s.pics.join(".trashed-1900000000-sea (1).png"), s.pics.join("sea (1).png"), s.pics.join(".hizou-1.partial"));
+        std::fs::write(&hid, b"the only one of this picture").unwrap();
+        std::fs::write(&taken, b"another one").unwrap();
+        // The copy is gone, and another file has the name.
+        assert_eq!(name_it(&tmp, &hid, &s.pics, "sea (1).png"), None);
+        // The copy got the name, and only an error came back.
+        std::fs::write(&taken, b"the only one of this picture").unwrap();
+        assert_eq!(name_it(&tmp, &hid, &s.pics, "sea (1).png"), Some(taken.clone()));
+        // Still there, and the name is taken: it gets the next one.
+        std::fs::write(&taken, b"another one").unwrap();
+        std::fs::write(&tmp, b"the only one of this picture").unwrap();
+        assert_eq!(name_it(&tmp, &hid, &s.pics, "sea (1).png"), Some(s.pics.join("sea (1) (2).png")));
+        assert!(!tmp.exists() && hid.exists() && std::fs::read(&taken).unwrap() == b"another one");
         done(s);
     }
 
