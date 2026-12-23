@@ -111,7 +111,7 @@ fn left(lib: &Lib) -> Left {
 
 /// Everything that runs gets a safe end, then Hizou locks and closes. The page shows what it waits for ("leaving"),
 /// and can go back.
-#[tauri::command(async)]
+#[tauri::command]
 pub fn close_lock(app: AppHandle) -> Result<(), String> {
     if unsaved_now() {
         return Err(SAVE_FIRST.into());
@@ -119,6 +119,11 @@ pub fn close_lock(app: AppHandle) -> Result<(), String> {
     if WAITING.swap(true, Ordering::SeqCst) {
         return Ok(());
     }
+    std::thread::spawn(move || wait_and_close(app));
+    Ok(())
+}
+
+fn wait_and_close(app: AppHandle) {
     ANSWER.store(NONE, Ordering::SeqCst);
     // Covers step aside, and none begin meanwhile.
     media::YIELD.store(true, Ordering::SeqCst);
@@ -141,7 +146,6 @@ pub fn close_lock(app: AppHandle) -> Result<(), String> {
     }
     let _ = app.emit("leaving", serde_json::Value::Null);
     WAITING.store(false, Ordering::SeqCst);
-    Ok(())
 }
 
 /// `now`: close although something isn't done. Otherwise back to the library.
