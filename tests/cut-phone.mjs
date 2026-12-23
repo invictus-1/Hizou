@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 const at = (f) => import(pathToFileURL(join(process.argv[2], f)));
 const { ready, open: first, look, sums, ok, end, T, V, PW, sleep, adb, job } = await at('own2.mjs');
 /** With the page let in too, not only Hizou's other half. */
-const open = async () => { let p = await first(); if (await p.run(`return !!document.querySelector('.wl')`)) { await p.run('setTimeout(()=>location.reload(),50)'); await sleep(2500); p.close(); p = await first(); } return p; };
+const open = async () => { let p = await first(); if (await p.run(`return !!document.querySelector('.wl,.ph-setup')`)) { await p.run('setTimeout(()=>location.reload(),50)'); await sleep(2500); p.close(); p = await first(); } return p; };
 const { raw, shot, swipe, key, OUT } = await at('pd.mjs');
 // A new folder each time: the library remembers the names of an earlier run.
 const D = `${T}/Cut ${Date.now()}`, pc = join(tmpdir(), 'hizou-cut-phone'); mkdirSync(pc, { recursive: true });
@@ -45,7 +45,7 @@ const edges = () => adb('shell', 'dumpsys window | grep mSystemGestureExclusion=
 /** From the wall, as a person would: play it, its details, the scissors. */
 const cut = async (name) => {
   const id = (await live(name))[0];
-  if (!(await p.run(`return !!document.querySelector('.ph-cell')`))) { if (await p.run(`return !!document.querySelector('.hm-door')`)) await p.press('.hm-door:nth-child(1)'); await sleep(1800); }
+  await p.press('Videos'); await sleep(1800);
   await p.until(`document.querySelector('.ph-cell')`);
   for (let i = 0; i < 60 && !(await p.run(`return !!document.querySelector('[data-file="${id}"]')`)); i++) { await p.run(`(document.querySelector('.ph-scroll,.ph-wall')||document.scrollingElement).scrollBy(0, innerHeight*0.8)`); await sleep(250); }
   await p.press(`[data-file="${id}"]`); await p.until(`document.querySelector('.ph-player')`); await sleep(1500);

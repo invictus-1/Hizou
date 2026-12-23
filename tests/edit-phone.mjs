@@ -13,7 +13,7 @@ raw('push', HERE + 'epics/sea.jpg', D + '/edit-me.jpg');
 const sum = () => adb('shell', `sha256sum "${D}/edit-me.jpg"`).slice(0, 64);
 const size = () => { raw('pull', D + '/edit-me.jpg', HERE + 'epics/pulled.jpg'); return execFileSync('python', ['-I', PY, '--size', HERE + 'epics/pulled.jpg']).toString().trim(); };
 const was = sum();
-stop(); await sleep(900); const p = await open(); // an earlier run may have stopped in the editor
+stop(); await sleep(900); let p = await open(); // an earlier run may have stopped in the editor
 if (await p.run(`return !!document.querySelector('input[type=password]')`)) {
   for (const pw of ['moon rabbit 12', 'paper lantern 7']) {
     await p.fill('input[type=password]', pw); await p.run(`document.querySelector('input[type=password]').form?.requestSubmit() ?? document.querySelector('input[type=password]').closest('div').querySelector('button')?.click()`); await sleep(2500);
@@ -22,6 +22,8 @@ if (await p.run(`return !!document.querySelector('input[type=password]')`)) {
 }
 for (let i = 0; i < 4; i++) { if (!(await p.run(`return !!document.querySelector('.ph-viewer,.ph-player,.ph-sheet,.hz-editor')`))) break; key('KEYCODE_BACK'); await sleep(600); }
 if (!(await p.invoke('phone_own')).folders.some((f) => f.path === D)) await p.invoke('phone_add', { paths: [D] });
+// The very first folder: the welcome page goes with the next start.
+if (await p.run(`return !!document.querySelector('.ph-setup')`)) { p.close?.(); stop(); await sleep(900); p = await open(); }
 await look(p);
 const id = await p.run(`const l=await window.__TAURI_INTERNALS__.invoke('library'); return l.rows.find(r=>r[5]==='edit-me.jpg'&&!r[11])?.[0]`);
 ok('the picture is in the library', !!id, String(id));
@@ -65,13 +67,15 @@ try {
   swipe(r[0] + r[2] * 0.5, r[1] + r[3] * 0.3, r[0] + r[2] * 0.5, r[1] + r[3] * 0.7, 400); await sleep(400);
   ok('a finger rubs part of it out', (await p.run(`return document.querySelectorAll('.hz-marks-svg [data-rub]').length`)) === 1);
   shot('e4b-rub');
+  // Measured again: on a narrow phone the eraser's own settings make the picture smaller.
+  const e = await where('.hz-editor-pic');
   // The screen's own size: phones differ.
   const png = readFileSync(OUT + 'e4b-rub.png'), pw = png.readUInt32BE(16), ph = png.readUInt32BE(20);
   const px = (x, y) => execFileSync('python', ['-I', PY, '--pixel', OUT + 'e4b-rub.png', x / pw, y / ph]).toString().trim().split(' ').map(Number);
   const isRed = (c) => c[0] > 180 && c[1] < 110 && c[2] < 110;
-  const gap = px(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
+  const gap = px(e[0] + e[2] * 0.5, e[1] + e[3] * 0.5);
   // The line is thin: look a little above and below where it should cross.
-  let line = [0, 0, 0]; for (let d = -30; d <= 30 && !isRed(line); d += 3) line = px(r[0] + r[2] * 0.3, r[1] + r[3] * (0.3 + 0.4 / 6) + d);
+  let line = [0, 0, 0]; for (let d = -30; d <= 30 && !isRed(line); d += 3) line = px(e[0] + e[2] * 0.3, e[1] + e[3] * (0.3 + 0.4 / 6) + d);
   ok('on screen, the rubbed spot shows the photo', !isRed(gap), String(gap));
   ok('on screen, the rest of the line stays', isRed(line), String(line));
   await p.press('.hz-editor-bar .gz-btn-primary');

@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 const at = (f) => import(pathToFileURL(join(process.argv[2], f)));
 const { ready, open: first, look, ok, end, T, sleep, adb } = await at('own2.mjs');
 const { raw, swipe, key } = await at('pd.mjs');
-const open = async () => { let p = await first(); if (await p.run(`return !!document.querySelector('.wl')`)) { await p.run('setTimeout(()=>location.reload(),50)'); await sleep(2500); p.close(); p = await first(); } return p; };
+const open = async () => { let p = await first(); if (await p.run(`return !!document.querySelector('.wl,.ph-setup')`)) { await p.run('setTimeout(()=>location.reload(),50)'); await sleep(2500); p.close(); p = await first(); } return p; };
 const D = `${T}/Next ${Date.now()}`, pc = join(tmpdir(), 'hizou-next-phone'); mkdirSync(pc, { recursive: true });
 // Lengths of their own, so that it's clear which one is on. Another sound each time: Hizou knows a file again by
 // what's in it, with the place where it was left.
@@ -32,7 +32,7 @@ const size = JSON.parse(await p.run('return JSON.stringify([innerWidth*devicePix
 const go = async (by) => { const [w, h] = JSON.parse(await p.run('return JSON.stringify([innerWidth*devicePixelRatio,innerHeight*devicePixelRatio])')); swipe(w * (by > 0 ? 0.8 : 0.2), h * 0.35, w * (by > 0 ? 0.2 : 0.8), h * 0.35, 160); };
 try {
   await p.run(hear);
-  if (!(await p.run(`return !!document.querySelector('.ph-cell')`))) { if (await p.run(`return !!document.querySelector('.hm-door')`)) await p.press('.hm-door:nth-child(1)'); await sleep(1800); }
+  await p.press('Videos'); await sleep(1800);
   const id = (await live('one.mp4'))[0];
   for (let i = 0; i < 60 && !(await p.run(`return !!document.querySelector('[data-file="${id}"]')`)); i++) { await p.run(`(document.querySelector('.ph-scroll,.ph-wall')||document.scrollingElement).scrollBy(0, innerHeight*0.8)`); await sleep(250); }
   await p.press(`[data-file="${id}"]`); await p.until(`document.querySelector('.ph-player')`); await sleep(21500);
