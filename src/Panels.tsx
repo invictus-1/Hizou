@@ -193,7 +193,6 @@ export function Viewer({ lib, rows, start, show, onClose, say, edit }: { lib: Li
   useEffect(() => { if (i !== start || strip) settle(); }, [i, strip]);
   const close = async () => {
     const w = getCurrentWindow(), full = await w.isFullscreen().catch(() => false), from = page();
-    if (full) w.setFullscreen(false).catch(() => {});
     onClose(r);
     if (!full && !strip) requestAnimationFrame(() => requestAnimationFrame(() => grow(r, from, true)));
   };
@@ -212,7 +211,7 @@ export function Viewer({ lib, rows, start, show, onClose, say, edit }: { lib: Li
       else if (k === ' ' && playing) { e.preventDefault(); setPlaying(false); }
       else if ((k === 'e' || k === 'E') && editable(r)) { setPlaying(false); edit(r); }
       else if (k === 'o') invoke('count_o', { item: r.item, up: true }).then(() => say('Counted'), say);
-      else if (k === 'f' || k === 'F11') { e.preventDefault(); const w = getCurrentWindow(); w.setFullscreen(!(await w.isFullscreen())).catch(say); }
+      else if (k === 'f' || k === 'F11') { e.preventDefault(); invoke('picture_full', { on: !(await getCurrentWindow().isFullscreen()) }).catch(say); }
       else if (!strip && (k === 'ArrowRight' || k === 'ArrowDown' || k === ' ' || k === 'PageDown')) { e.preventDefault(); go(1); }
       else if (!strip && (k === 'ArrowLeft' || k === 'ArrowUp' || k === 'PageUp')) { e.preventDefault(); go(-1); }
       else if (strip && (k === ' ' || k === 'ArrowDown' || k === 'ArrowUp')) { e.preventDefault(); box.current?.scrollBy({ top: (k === 'ArrowUp' ? -0.85 : 0.85) * innerHeight, behavior: 'smooth' }); }
@@ -239,7 +238,8 @@ export function Viewer({ lib, rows, start, show, onClose, say, edit }: { lib: Li
     addEventListener('pointermove', wake);
     return () => { over = true; clearTimeout(t); removeEventListener('pointermove', wake); lock?.release(); };
   }, [on]);
-  useEffect(() => { if (show) getCurrentWindow().setFullscreen(true).catch(() => {}); }, []);
+  // However this goes away, the library isn't left fullscreen.
+  useEffect(() => { if (show) invoke('picture_full', { on: true }).catch(() => {}); return () => { invoke('picture_full', { on: false }).catch(() => {}); }; }, []);
   // Scrolling keeps the page number right, so switching back lands on the page you were reading.
   const track = () => {
     const el = document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest<HTMLElement>('[data-p]');

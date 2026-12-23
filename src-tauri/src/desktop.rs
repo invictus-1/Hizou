@@ -228,7 +228,36 @@ fn installed_world() -> Option<String> {
     (!w.is_empty() && w.len() < 20 && w.bytes().all(|b| b.is_ascii_lowercase())).then_some(w)
 }
 
-/// F9: whatever is on screen goes away at once, and private folders lock.
+/// A picture fills the screen (Panels.tsx). As with a video, the next start doesn't open like that.
+static PICTURE: AtomicBool = AtomicBool::new(false);
+/// The window is out of sight and still fullscreen. That ends once it's back.
+static LATER: AtomicBool = AtomicBool::new(false);
+
+/// Ends fullscreen. Windows would bring a minimized window back for that, so with F9 it waits until someone else does.
+pub fn leave_full(w: &WebviewWindow) {
+    if w.is_minimized().unwrap_or(false) {
+        LATER.store(true, Ordering::SeqCst);
+    } else {
+        let _ = w.set_fullscreen(false);
+    }
+}
+
+#[tauri::command(async)]
+fn picture_full(window: WebviewWindow, on: bool) {
+    // (Closing, Hizou stays as it is behind the gate.)
+    if CLOSING.load(Ordering::SeqCst) {
+        return;
+    }
+    PICTURE.store(on, Ordering::SeqCst);
+    if on {
+        LATER.store(false, Ordering::SeqCst);
+        let _ = window.set_fullscreen(true);
+    } else if window.is_fullscreen().unwrap_or(false) {
+        leave_full(&window);
+    }
+}
+
+/// F9: whatever is on screen goes away at once, and private folders lock. Nothing after it may bring the window back.
 pub fn hide_now(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         win::cover_preview(w.hwnd().map_or(0, |h| h.0 as isize), true);
@@ -239,6 +268,9 @@ pub fn hide_now(app: &AppHandle) {
 
 /// Locks, and closes what's open. Whatever is on screen goes first.
 pub fn put_away(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main").filter(|_| PICTURE.swap(false, Ordering::SeqCst)) {
+        leave_full(&w);
+    }
     // Nothing here waits for the database until it's all out of sight.
     let player = player::get(app);
     if let Some(p) = &player {
@@ -251,6 +283,15 @@ pub fn put_away(app: &AppHandle) {
     let _ = app.emit("locked", app.state::<Lib>().gate_shut());
     if let Some(p) = player {
         p.close_all(app);
+    }
+}
+
+/// What `leave_full` put off.
+fn back_in_sight(win: &tauri::Window) {
+    if LATER.load(Ordering::SeqCst) && !win.is_minimized().unwrap_or(false) && LATER.swap(false, Ordering::SeqCst) {
+        // Not from inside the message that says so.
+        let win = win.clone();
+        std::thread::spawn(move || win.set_fullscreen(false));
     }
 }
 
@@ -455,13 +496,15 @@ pub fn run() {
         .on_window_event(|win, event| match event {
             tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
                 let player = player::get(win.app_handle());
-                winstate::track(win, player.as_ref().is_some_and(|p| p.made_fullscreen()));
+                winstate::track(win, player.as_ref().is_some_and(|p| p.made_fullscreen()) || PICTURE.load(Ordering::SeqCst) || LATER.load(Ordering::SeqCst));
+                back_in_sight(win);
                 if let Some(p) = player {
                     p.fit(win.is_fullscreen().unwrap_or(false));
                 }
             }
-            tauri::WindowEvent::Focused(true) => {
+            tauri::WindowEvent::Focused(true) if !win.is_minimized().unwrap_or(false) => {
                 win::cover_preview(win.hwnd().map_or(0, |h| h.0 as isize), false);
+                back_in_sight(win);
                 if let Some(p) = player::get(win.app_handle()) {
                     p.refocus();
                 }
@@ -567,6 +610,7 @@ pub fn run() {
             warm_player,
             close_now,
             title_bar,
+            picture_full,
             wants_settings,
             hide,
             lock,

@@ -43,6 +43,15 @@ try {
   check('F9 hides it', await soon(async () => await h.invoke('plugin:window|is_minimized', { label: 'main' }).catch((e) => String(e)) === true || input('visible')[0] === 'False'));
   await h.calm();
   check('F9 locks', (await h.run(`return (await window.__TAURI_INTERNALS__.invoke('library')).rows.length`)) === 0);
+  // From fullscreen too: it goes, stays gone, and isn't fullscreen any more once it's back.
+  const small = () => h.invoke('plugin:window|is_minimized', { label: 'main' }), full = () => h.invoke('plugin:window|is_fullscreen', { label: 'main' });
+  const back = async () => { ps('player-input.ps1', '-Do', 'restore'); return soon(async () => !(await small())); };
+  await back(); await h.invoke('unlock', { pin: '2468' }); await h.calm();
+  await play(); await h.plays('Coast drive 2.mp4'); input('key 0x46');
+  check('F makes it fullscreen', await soon(full));
+  input('key 0x78'); await soon(small); await sleep(2000);
+  check('F9 hides a fullscreen video, and nothing brings it back', await small());
+  check('and it comes back in its window', await back() && await soon(async () => !(await full())));
   check('no errors in the page', h.errors.length === 0, h.errors.join(' | '));
 } catch (e) { fails++; console.log('FAIL', e.message); }
 await h.close();

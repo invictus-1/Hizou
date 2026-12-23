@@ -20,6 +20,8 @@ public static class P {
   public static string Name(IntPtr h) { var s = new StringBuilder(99); GetClassNameW(h, s, 99); return s.ToString(); }
   public static IntPtr Find(IntPtr top) { IntPtr f = IntPtr.Zero; EnumChildWindows(top, (h, l) => { if (Name(GetParent(h)) == "HizouStage") { f = h; return false; } return true; }, IntPtr.Zero); return f; }
   [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   public static string Focus(IntPtr h) { uint p; var g = new G(); g.size = Marshal.SizeOf(typeof(G)); GetGUIThreadInfo(GetWindowThreadProcessId(h, out p), ref g); return Name(g.focus); }
 }
 '@
@@ -36,6 +38,7 @@ foreach ($step in $Do -split ';') {
     'wait' { Start-Sleep -Milliseconds $a[1] }
     'focus' { [P]::Focus($h) }
     'enabled' { [P]::IsWindowEnabled($h) }
+    'restore' { $top = [P]::GetParent([P]::GetParent($h)); [void][P]::ShowWindow($top, 9); [void][P]::SetForegroundWindow($top) }
     'visible' { [P]::IsWindowVisible($h) }
     'size' { $r = New-Object P+R; [void][P]::GetClientRect($h, [ref]$r); "$($r.Rt) $($r.B)" }
   }

@@ -765,7 +765,11 @@ impl Player {
             #[cfg(desktop)]
             if let Some(w) = a.get_webview_window("main") {
                 if full {
-                    let _ = w.set_fullscreen(false);
+                    crate::leave_full(&w);
+                }
+                // F9: it's gone, and stays gone.
+                if w.is_minimized().unwrap_or(false) {
+                    return;
                 }
                 let _ = w.set_focus();
                 // That does nothing for the keyboard when the window is in front already.
