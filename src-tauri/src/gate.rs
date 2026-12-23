@@ -47,16 +47,58 @@ pub fn fits(lib: &Lib, key: &str, secret: &str) -> bool {
     lib.meta(key).is_some_and(|h| PasswordHash::new(&h).is_ok_and(|h| Argon2::default().verify_password(secret.as_bytes(), &h).is_ok()))
 }
 
-/// Is this the password, or the recovery key? Guessing gets slower and slower.
-/// Gives what opens the vault, if there is one.
-pub fn check(lib: &Lib, secret: &str) -> Result<Option<Arc<Keys>>, String> {
-    // Held throughout, so many guesses at once don't get around the wait.
-    let mut wrong = lib.wrong.lock().unwrap_or_else(|e| e.into_inner());
+/// `wrong`: how many wrong tries in a row, and when the last one was.
+fn waited(wrong: &(u32, i64)) -> Result<(), String> {
     let left = wrong.1 + wait_for(wrong.0) - now();
     // A clock that was set back mustn't shut anyone out for longer than the wait.
     if wrong.0 >= 5 && left > 0 && left <= 300_000 {
         return Err(format!("Too many tries. Wait {} seconds.", (left + 999) / 1000));
     }
+    Ok(())
+}
+
+/// Is this the PIN of the private folders? Guessing gets slower as with the password, with one count for every
+/// place that asks. `sorry` is what a wrong one gets.
+pub fn check_pin(lib: &Lib, pin: &str, sorry: &str) -> Result<(), String> {
+    // Held throughout, as in `check`.
+    let mut wrong = lib.wrong_pin.lock().unwrap_or_else(|e| e.into_inner());
+    if lib.meta("pin").is_none() && !lib.has_pin.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    waited(&wrong)?;
+    if fits(lib, "pin", pin) {
+        *wrong = (0, 0);
+        return Ok(());
+    }
+    *wrong = (wrong.0 + 1, now());
+    Err(sorry.into())
+}
+
+/// On the phone nobody can get at the library and guess outside Hizou, so the count for the password stays when
+/// Hizou is closed. On a PC they can, and it wouldn't help.
+const COUNTED: bool = cfg!(any(mobile, test));
+const TRIES: &str = "tries.txt";
+
+/// Wrong passwords from the last time Hizou was open.
+pub fn tries(dir: &std::path::Path) -> (u32, i64) {
+    let read = || std::fs::read_to_string(dir.join(TRIES)).ok()?.split_once(' ').and_then(|(n, at)| Some((n.parse().ok()?, at.parse().ok()?)));
+    if COUNTED { read().unwrap_or_default() } else { (0, 0) }
+}
+
+fn count(lib: &Lib, wrong: &mut (u32, i64), now: (u32, i64)) {
+    if COUNTED && *wrong != now {
+        let at = lib.dir.join(TRIES);
+        let _ = if now.0 == 0 { std::fs::remove_file(at).map_err(|e| e.to_string()) } else { vault::write_whole(&at, format!("{} {}", now.0, now.1).as_bytes()) };
+    }
+    *wrong = now;
+}
+
+/// Is this the password, or the recovery key? Guessing gets slower and slower.
+/// Gives what opens the vault, if there is one.
+pub fn check(lib: &Lib, secret: &str) -> Result<Option<Arc<Keys>>, String> {
+    // Held throughout, so many guesses at once don't get around the wait.
+    let mut wrong = lib.wrong.lock().unwrap_or_else(|e| e.into_inner());
+    waited(&wrong)?;
     // With a vault there's nothing to compare with: what opens it is right.
     if lib.sealed.load(Ordering::SeqCst) {
         let mut held = lib.key_file.lock().unwrap_or_else(|e| e.into_inner());
@@ -72,14 +114,16 @@ pub fn check(lib: &Lib, secret: &str) -> Result<Option<Arc<Keys>>, String> {
         };
         // Opening another vault says nothing about this one.
         if let Some((f, k)) = found.filter(|(_, k)| lib.keys().is_none_or(|now| *now == *k)) {
-            (*held, *wrong) = (Some(f), (0, 0));
+            *held = Some(f);
+            count(lib, &mut wrong, (0, 0));
             return Ok(Some(Arc::new(k)));
         }
     } else if fits(lib, "gate", secret) || fits(lib, "gate-key", &plain(secret)) {
-        *wrong = (0, 0);
+        count(lib, &mut wrong, (0, 0));
         return Ok(None);
     }
-    *wrong = (wrong.0 + 1, now());
+    let more = (wrong.0 + 1, now());
+    count(lib, &mut wrong, more);
     Err(WRONG.into())
 }
 
@@ -211,6 +255,45 @@ mod tests {
         }
         assert!(check(&lib, "open sesame").unwrap_err().starts_with("Too many tries"), "even the right one waits");
         assert_eq!((wait_for(4), wait_for(5), wait_for(6), wait_for(40)), (0, 5000, 10000, 300_000));
+        drop(lib);
+
+        // Closing Hizou doesn't take the wait away (on the phone).
+        let lib = Lib::open(&dir).unwrap();
+        lib.wrong.lock().unwrap().1 -= 6000; // that's over
+        assert_eq!(check(&lib, "guess").unwrap_err(), "That's not it.");
+        drop(lib);
+        let lib = Lib::open(&dir).unwrap();
+        assert!(check(&lib, "open sesame").unwrap_err().starts_with("Too many tries. Wait 10"));
+        lib.wrong.lock().unwrap().1 -= 11_000;
+        assert!(check(&lib, "open sesame").is_ok());
+        drop(lib);
+        assert_eq!((tries(&dir), dir.join(TRIES).exists()), ((0, 0), false), "the right one clears it");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pin_cant_be_guessed_quickly() {
+        use crate::library::{change_pin, open_private};
+        let dir = std::env::temp_dir().join(format!("hizou-pin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let lib = Lib::open(&dir).unwrap();
+        change_pin(&lib, "whatever", "2468").unwrap(); // there was none
+        lib.unlocked.store(false, Ordering::Relaxed);
+        // One count for both places that ask.
+        for n in 0..5 {
+            let e = if n % 2 == 0 { open_private(&lib, "1111") } else { change_pin(&lib, "1111", "") };
+            assert_eq!(e.unwrap_err(), if n % 2 == 0 { "Wrong PIN." } else { "That isn't the current PIN." });
+        }
+        for e in [open_private(&lib, "2468"), change_pin(&lib, "2468", "")] {
+            assert!(e.unwrap_err().starts_with("Too many tries. Wait"), "even the right one waits");
+        }
+        assert!(lib.has_pin.load(Ordering::Relaxed) && !lib.unlocked.load(Ordering::Relaxed));
+        assert!(waited(&lib.wrong.lock().unwrap()).is_ok(), "the password has a count of its own");
+        lib.wrong_pin.lock().unwrap().1 -= 6000;
+        open_private(&lib, "2468").unwrap();
+        assert!(lib.unlocked.load(Ordering::Relaxed) && *lib.wrong_pin.lock().unwrap() == (0, 0));
+        change_pin(&lib, "2468", "").unwrap();
+        assert!(!lib.has_pin.load(Ordering::Relaxed));
         drop(lib);
         let _ = std::fs::remove_dir_all(&dir);
     }

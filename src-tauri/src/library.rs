@@ -444,24 +444,18 @@ pub fn set_root(lib: State<Lib>, id: i64, private: bool, videos: bool, images: b
     Ok(())
 }
 
-fn check_pin(lib: &Lib, pin: &str) -> bool {
-    use argon2::{Argon2, PasswordHash, PasswordVerifier};
-    match lib.meta("pin") {
-        Some(h) => PasswordHash::new(&h).is_ok_and(|h| Argon2::default().verify_password(pin.as_bytes(), &h).is_ok()),
-        None => !lib.has_pin.load(Ordering::Relaxed),
-    }
-}
-
 /// Sets, changes or (with an empty `new`) removes the PIN. Removing it makes every folder visible.
 #[tauri::command(async)]
 pub fn set_pin(lib: State<Lib>, old: String, new: String) -> Res<()> {
+    change_pin(&lib, &old, &new)
+}
+
+pub fn change_pin(lib: &Lib, old: &str, new: &str) -> Res<()> {
     use argon2::password_hash::{rand_core::OsRng, SaltString};
     use argon2::{Argon2, PasswordHasher};
-    if !check_pin(&lib, &old) {
-        return Err("That isn't the current PIN.".into());
-    }
+    crate::gate::check_pin(lib, old, "That isn't the current PIN.")?;
     #[cfg(mobile)]
-    let _shade = crate::phone::shade::before(&lib)?;
+    let _shade = crate::phone::shade::before(lib)?;
     if new.is_empty() {
         {
             let mut db = lib.db();
@@ -479,17 +473,19 @@ pub fn set_pin(lib: State<Lib>, old: String, new: String) -> Res<()> {
     }
     lib.has_pin.store(!new.is_empty(), Ordering::Relaxed);
     lib.unlocked.store(true, Ordering::Relaxed);
-    crate::safe::keep(&lib);
+    crate::safe::keep(lib);
     Ok(())
 }
 
 #[tauri::command(async)]
 pub fn unlock(lib: State<Lib>, pin: String) -> Res<()> {
-    if !check_pin(&lib, &pin) {
-        return Err("Wrong PIN.".into());
-    }
+    open_private(&lib, &pin)
+}
+
+pub fn open_private(lib: &Lib, pin: &str) -> Res<()> {
+    crate::gate::check_pin(lib, pin, "Wrong PIN.")?;
     #[cfg(mobile)]
-    let _shade = crate::phone::shade::before(&lib)?;
+    let _shade = crate::phone::shade::before(lib)?;
     lib.unlocked.store(true, Ordering::Relaxed);
     Ok(())
 }

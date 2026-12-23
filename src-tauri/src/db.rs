@@ -47,6 +47,8 @@ pub struct Lib {
     pub moving: AtomicBool,
     /// Wrong passwords in a row, and when the last one was.
     pub wrong: Mutex<(u32, i64)>,
+    /// The same for the PIN.
+    pub wrong_pin: Mutex<(u32, i64)>,
     /// The library is encrypted, so the password on the gates is the vault's.
     pub sealed: AtomicBool,
     /// What opens the vault, from the moment the password is given until Hizou closes.
@@ -162,7 +164,8 @@ impl Lib {
             busy: AtomicBool::new(false),
             files: Mutex::new(()),
             moving: AtomicBool::new(false),
-            wrong: Mutex::default(),
+            wrong: Mutex::new(crate::gate::tries(dir)),
+            wrong_pin: Mutex::default(),
             key_file: Mutex::default(),
             sealed: AtomicBool::new(sealed),
             keys: RwLock::new(None),
