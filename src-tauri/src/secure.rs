@@ -38,6 +38,7 @@ Don't rename, move or delete anything in here yourself. If the originals were re
 To open the files, start Hizou and type your password or your recovery key.\r\n\r\n\
 If Hizou itself doesn't work any more, \"Hizou Rescue.exe\" gets the files back without it. It's in this folder \
 and in Hizou's own folder, and installing Hizou on any PC brings it too: https://github.com/invictus-1/Hizou/releases. It needs this folder and your password or recovery key.\r\n\r\n\
+If this drive was out of your hands, take Hizou Rescue.exe from a freshly installed Hizou, not from here.\r\n\r\n\
 Without the password and the recovery key nobody can open these files, and that includes the people who made Hizou.\r\n";
 
 /// The same for the folder a phone keeps its own encrypted files in.
@@ -379,10 +380,30 @@ pub fn vault_dir(lib: &Lib) -> Res<(i64, PathBuf)> {
 const RESCUE: &str = "Hizou Rescue.exe";
 pub const READ_ONLY: &str = "That folder came from your PC, and Hizou only reads it here.";
 
-/// The program that opens the files without Hizou goes where the files are.
-fn leave_rescue(dir: &Path) {
-    if let Some(from) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join(RESCUE))).filter(|p| p.is_file()) {
-        let _ = std::fs::copy(from, dir.join(RESCUE));
+/// The program that opens the files without Hizou, as it was installed.
+fn rescue() -> Option<Vec<u8>> {
+    std::fs::read(std::env::current_exe().ok()?.parent()?.join(RESCUE)).ok()
+}
+
+/// It goes where the files are, with a text about it. Somebody else may have had the drive, and people type their
+/// password into this program. So every byte is compared, and what isn't Hizou's is replaced: under another name
+/// first and then renamed, so that nothing is ever written through a link.
+fn leave_rescue(dir: &Path, rescue: Option<&[u8]>, text: &str) -> Res<()> {
+    let put = |name: &str, is: &[u8]| {
+        let at = dir.join(name);
+        let same = at.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == is.len() as u64) && std::fs::read(&at).is_ok_and(|b| b == is);
+        if same { Ok(()) } else { vault::write_whole(&at, is) }
+    };
+    // (One that's running can't be replaced. Then it's done the next time.)
+    let _ = rescue.map(|r| put(RESCUE, r));
+    put("Read me.txt", text.as_bytes())
+}
+
+/// The same in every vault folder and backup that's there, when Hizou opens.
+fn rescue_again(lib: &Lib, rescue: Option<&[u8]>) {
+    let vaults = vault_dirs(&lib.db()).into_iter().filter(|d| d.0 != db::FROM_PC).map(|d| (d.1, if cfg!(mobile) { README_PHONE } else { README }));
+    for (dir, text) in vaults.chain(lib.meta("vault_backup").map(|b| (PathBuf::from(b), README))).filter(|d| d.0.join(KEY_FILE).is_file()) {
+        let _ = leave_rescue(&dir, rescue, text);
     }
 }
 
@@ -416,12 +437,11 @@ pub fn use_dir(lib: &Lib, dir: &Path) -> Res<()> {
     key_fits(&mine, &dir.join(KEY_FILE), vault_dirs(&lib.db()).iter().any(|d| d.1 == dir))?;
     std::fs::create_dir_all(dir.join("files")).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
     place_key(lib, &dir.join(KEY_FILE), true)?;
-    vault::write_whole(&dir.join("Read me.txt"), if cfg!(mobile) { README_PHONE } else { README }.as_bytes())?;
     #[cfg(mobile)]
     for n in [ON_PHONE, ".nomedia"] {
         vault::write_whole(&dir.join(n), b"")?;
     }
-    leave_rescue(dir);
+    leave_rescue(dir, rescue().as_deref(), if cfg!(mobile) { README_PHONE } else { README })?;
     let id: i64 = {
         let db = lib.db();
         db.execute("insert or ignore into vaults(path) values(?1)", [dir.to_string_lossy()]).map_err(err)?;
@@ -1586,8 +1606,7 @@ pub fn back_up(lib: &Lib, to: &Path, go: &Go) -> Res<Sum> {
     std::fs::create_dir_all(to.join("library/media")).map_err(io)?;
     place_key(lib, &to.join(KEY_FILE), true)?;
     place_key(lib, &to.join("library").join(KEY_FILE), true)?;
-    vault::write_whole(&to.join("Read me.txt"), README.as_bytes())?;
-    leave_rescue(to);
+    leave_rescue(to, rescue().as_deref(), README)?;
     safe::keep_in(lib, Some(to))?;
     (go.say)("Backing up the library", [0, 0, 0, 0]);
     {
@@ -1611,7 +1630,10 @@ pub fn back_up(lib: &Lib, to: &Path, go: &Go) -> Res<Sum> {
             let (p, o) = (e.path(), out.join(e.file_name()));
             let same = |a: &Path, b: &Path| a.metadata().ok().zip(b.metadata().ok()).is_some_and(|(a, b)| a.len() == b.len() && ms(a.modified()) <= ms(b.modified()));
             if p.extension().is_some_and(|x| x == db::PICTURE) && !same(&p, &o) {
-                std::fs::copy(&p, &o).map_err(io)?;
+                // Never over what's there: it may be a link that somebody left, and lead to another file.
+                let tmp = out.join(format!("{}.partial", e.file_name().to_string_lossy()));
+                let _ = std::fs::remove_file(&tmp);
+                std::fs::copy(&p, &tmp).and_then(|_| std::fs::rename(&tmp, &o)).map_err(io)?;
             }
             if (go.stop)() {
                 return Ok(Sum { stopped: true, ..Default::default() });
@@ -2441,6 +2463,7 @@ pub fn wake(app: &AppHandle) {
         safe::keep(lib);
         sweep_all(lib);
         spread_keys(lib);
+        rescue_again(lib, rescue().as_deref());
         let _ = safe::recover(lib);
         safe::keep(lib);
         tidy(lib, &|w, a, b| (go.say)(w, [a, b, 0, 0]), go.stop).map(|_| Sum::default())
@@ -2619,6 +2642,50 @@ mod tests {
         assert_eq!(state(&copy), left, "the folder from the PC is as it was");
         drop(phone);
         done(t);
+        done(s);
+    }
+
+    /// Somebody had the drive with the vault and the one with the backup.
+    #[test]
+    fn a_changed_rescue_program_is_replaced() {
+        let s = set("rescue");
+        on(&s, COPY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        let spare = s.base.join("spare");
+        back_up(&s.lib, &spare, &QUIET).unwrap();
+        let (vault, ours) = (s.base.join("vault"), b"the installed program".to_vec());
+        rescue_again(&s.lib, Some(&ours));
+        for dir in [&vault, &spare] {
+            assert_eq!(std::fs::read(dir.join(RESCUE)).unwrap(), ours);
+            assert!(std::fs::read_to_string(dir.join("Read me.txt")).unwrap().contains("out of your hands"));
+        }
+        // Changed without changing its length, and a link to somebody's own file.
+        std::fs::write(vault.join(RESCUE), b"THE INSTALLED PROGRAM").unwrap();
+        std::fs::write(vault.join("Read me.txt"), b"Type your password here").unwrap();
+        let mine = s.base.join("mine.txt");
+        std::fs::write(&mine, b"my own text").unwrap();
+        std::fs::remove_file(spare.join(RESCUE)).unwrap();
+        for n in [RESCUE.to_string(), format!("{RESCUE}.partial"), "Read me.txt.partial".into()] {
+            std::fs::hard_link(&mine, spare.join(n)).unwrap();
+        }
+        rescue_again(&s.lib, Some(&ours));
+        for dir in [&vault, &spare] {
+            assert_eq!(std::fs::read(dir.join(RESCUE)).unwrap(), ours);
+            assert_eq!(std::fs::read(dir.join("Read me.txt")).unwrap(), README.as_bytes());
+        }
+        assert_eq!(std::fs::read(&mine).unwrap(), b"my own text");
+        // The same for a cover in the backup.
+        let cover = spare.join("library/media/cover/1.jpg.hzp");
+        std::fs::remove_file(&cover).unwrap();
+        std::fs::hard_link(&mine, &cover).unwrap();
+        std::fs::hard_link(&mine, cover.with_file_name("1.jpg.hzp.partial")).unwrap();
+        back_up(&s.lib, &spare, &QUIET).unwrap();
+        assert_eq!(std::fs::read(&mine).unwrap(), b"my own text");
+        assert_eq!(std::fs::read(&cover).unwrap(), std::fs::read(s.lib.media("cover/1.jpg.hzp")).unwrap());
+        // A folder that isn't there isn't made.
+        std::fs::rename(&spare, s.base.join("away")).unwrap();
+        rescue_again(&s.lib, Some(&ours));
+        assert!(!spare.exists());
         done(s);
     }
 

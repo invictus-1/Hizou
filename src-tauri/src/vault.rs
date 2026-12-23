@@ -417,6 +417,8 @@ pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
 /// Under a temporary name first and all the way onto the disk, so there's always a whole one.
 pub fn write_whole(path: &Path, bytes: &[u8]) -> Res<()> {
     let tmp = partial(path);
+    // If somebody left a link there, this would write into the file it leads to.
+    let _ = std::fs::remove_file(&tmp);
     let go = || {
         let mut f = File::create(&tmp)?;
         f.write_all(bytes)?;
