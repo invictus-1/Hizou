@@ -257,6 +257,24 @@ pub fn run(lib: &Lib, progress: Progress) -> Result<Summary, String> {
         }
     }
 
+    // Where not everything could be listed, what's known isn't in there (above). What was listed would come in
+    // a second time. The same in a folder that's turned off inside another one: it isn't looked through.
+    let mut off: Vec<String> = Vec::new();
+    {
+        let db = lib.db();
+        let mut st = db.prepare("select path from roots where not (videos or images)").map_err(err)?;
+        for r in st.query_map([], |r| r.get(0)).map_err(err)? {
+            off.push(r.map_err(err)?);
+        }
+    }
+    if !off.is_empty() || !unread.is_empty() {
+        let depth = |dir: &str, paths: &mut dyn Iterator<Item = &String>| paths.filter(|p| db::within(dir, p)).map(|p| p.len()).max();
+        found.retain(|f| {
+            let k = key(&f.dir, &f.name);
+            known.contains_key(&k) || (!k.match_indices(['\\', '/']).any(|(i, _)| unread.contains(&k[..i])) && depth(&f.dir, &mut off.iter()) <= depth(&f.dir, &mut roots.iter().map(|r| &r.1)))
+        });
+    }
+
     // Deleted ones whose encrypted copy waits in the bin. Their entry is kept for them: another file that
     // gets their name is a file of its own, or else the one in the bin would pass for it.
     let waits: HashSet<i64> = {
@@ -584,6 +602,30 @@ mod tests {
         std::fs::rename(vids.join("pic.png"), vids.join("drawing.png")).unwrap();
         assert_eq!(go().moved, 1);
         assert_eq!(q("select item_id from files where name='drawing.png' and missing=0"), pic);
+
+        // a folder in it that's a library folder of its own, and turned off: the rest is still looked through
+        std::fs::create_dir_all(vids.join("deep")).unwrap();
+        lib.db().execute("insert into roots(path) values(?1)", [vids.join("deep").to_string_lossy()]).unwrap();
+        std::fs::write(vids.join("deep/three.mp4"), vec![3u8; 100_000]).unwrap();
+        let deep = q("select max(id) from roots");
+        {
+            let db = lib.db();
+            let folder = db::ensure_folder(&db, deep, &vids.join("deep").to_string_lossy(), &vids.join("deep").to_string_lossy()).unwrap();
+            assert_eq!(db.query_row("select root_id from folders where id=?1", [folder], |r| r.get::<_, i64>(0)).unwrap(), deep);
+        }
+        assert_eq!(go().added, 1);
+        lib.db().execute("update roots set videos=0,images=0 where id=?1", [deep]).unwrap();
+        std::fs::write(vids.join("deep/four.mp4"), vec![4u8; 100_000]).unwrap();
+        std::fs::write(vids.join("five.mp4"), vec![5u8; 100_000]).unwrap();
+        assert_eq!(go(), Summary { added: 1, ..Default::default() });
+        assert_eq!(q("select count(*) from files where name='three.mp4' and missing=0") + q("select count(*) from files where name='four.mp4'"), 1);
+        lib.db().execute("update roots set videos=1,images=1 where id=?1", [deep]).unwrap();
+        assert_eq!(go().added, 1);
+        std::fs::remove_dir_all(vids.join("deep")).unwrap();
+        std::fs::remove_file(vids.join("five.mp4")).unwrap();
+        lib.db().execute("update roots set videos=0,images=0 where id=?1", [deep]).unwrap();
+        go();
+        lib.db().execute("update files set missing=1 where name in ('three.mp4','four.mp4')", []).unwrap();
 
         // drive gone: nothing is touched
         std::fs::rename(&vids, base.join("elsewhere")).unwrap();
