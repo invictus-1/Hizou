@@ -296,6 +296,14 @@ fn a_file_goes_in_and_comes_out_again() {
     }
     assert!(!s.base.join("elsewhere").exists());
     assert_eq!(read(&s.lib, sea), b"the sea");
+    // Nor to one that doesn't show pictures: the next look would take it out of the library.
+    s.lib.db().execute("update roots set images=0 where path=?1", [s.pics.to_string_lossy()]).unwrap();
+    for to in [None, Some(s.pics.join("new").to_string_lossy().into_owned())] {
+        let d = put_out(&s.lib, &[sea], to.as_deref(), &QUIET).unwrap();
+        assert_eq!((d.done, d.failed), (0, 1));
+        assert!(d.why[0].contains("only shows videos"), "{:?}", d.why);
+    }
+    assert_eq!(read(&s.lib, sea), b"the sea");
     done(s);
 }
 

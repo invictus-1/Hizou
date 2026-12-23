@@ -1850,13 +1850,18 @@ fn out(lib: &Lib, keys: &Keys, f: &One, dir: &str, go: &mut dyn FnMut(u64) -> bo
     }
     let (root, root_path) = {
         let db = lib.db();
-        let sql = format!("select r.id,r.path,r.guard,r.private from roots r where (r.videos or r.images) and not {} and not {}", db::pc_root("r"), db::safe_root("r"));
+        let sql = format!("select r.id,r.path,r.guard,r.private,r.videos,r.images from roots r where (r.videos or r.images) and not {} and not {}", db::pc_root("r"), db::safe_root("r"));
         let mut st = db.prepare(&sql).map_err(err)?;
-        let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, bool>(3)?))).map_err(err)?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, bool>(3)?, r.get::<_, bool>(4)?, r.get::<_, bool>(5)?))).map_err(err)?;
         let all: Vec<_> = rows.collect::<Result<_, _>>().map_err(err)?;
         let r = all.into_iter().find(|r| db::within(dir, &r.1) && (!r.3 || library::open(lib))).ok_or_else(|| format!("{dir} isn't in your library. Choose a folder that is, or use \"Save a copy\"."))?;
         if r.2 == secure::ONLY {
             return Err(format!("What's in {} is only kept in Hizou too. Choose another folder.", r.1));
+        }
+        // It would be out of the library with it.
+        let video = scan::kind_of(&f.name) == Some(db::VIDEO);
+        if !(if video { r.4 } else { r.5 }) {
+            return Err(format!("Your library only shows {} from {}, so {} would be gone from it. Choose another folder.", if video { "pictures" } else { "videos" }, r.1, f.name));
         }
         (r.0, r.1)
     };

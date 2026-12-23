@@ -1443,10 +1443,17 @@ pub fn export(lib: &Lib, ids: &[i64], to: &Path, go: &Go) -> Res<Sum> {
             break;
         }
         (go.say)("Saving copies", [n as u64, ids.len() as u64, 0, 0]);
-        let blob = blob_path(&lib.db(), &f.blob);
-        let made = match (blob, lib.keys()) {
+        // The original, while it's there. The drive with the encrypted one may be away.
+        let made = match (crate::library::reach(lib, f.id)?.1, lib.keys()) {
             (Some(b), Some(k)) => vault::unseal_file(&k, &b, &target, &mut |_| !(go.stop)()).map(|_| ()),
-            _ => std::fs::copy(&f.path, &target).map(|_| ()).map_err(|e| format!("Couldn't copy {}: {e}", f.path.display())),
+            _ => vault::unfinished(&target).and_then(|tmp| {
+                // Under its own name only once it's whole.
+                let made = std::fs::copy(&f.path, &tmp).and_then(|_| vault::move_new(&tmp, &target));
+                made.map_err(|e| {
+                    let _ = std::fs::remove_file(&tmp);
+                    format!("Couldn't copy {}: {e}", f.path.display())
+                })
+            }),
         };
         match made {
             Ok(()) => {
@@ -2612,6 +2619,28 @@ mod tests {
         assert_eq!(state(&copy), left, "the folder from the PC is as it was");
         drop(phone);
         done(t);
+        done(s);
+    }
+
+    #[test]
+    fn a_copy_is_saved_without_the_vaults_drive() {
+        let s = set("export");
+        on(&s, COPY);
+        encrypt(&s.lib, &QUIET).unwrap();
+        let out = s.base.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let one = n(&s.lib, "select id from files where name='one.mp4'");
+        std::fs::rename(s.base.join("vault"), s.base.join("vault away")).unwrap();
+        assert_eq!(export(&s.lib, &[one], &out, &QUIET).unwrap(), Sum { done: 1, bytes: 200_000, ..Default::default() });
+        assert_eq!(std::fs::read(out.join("one.mp4")).unwrap(), vec![1u8; 200_000]);
+        // And without the original's. Nothing half is ever left.
+        std::fs::rename(s.base.join("vault away"), s.base.join("vault")).unwrap();
+        std::fs::rename(&s.pics, s.base.join("pics away")).unwrap();
+        assert_eq!(export(&s.lib, &[one], &out, &QUIET).unwrap().done, 1);
+        assert_eq!(std::fs::read(out.join("one (2).mp4")).unwrap(), vec![1u8; 200_000]);
+        std::fs::rename(s.base.join("vault"), s.base.join("vault away")).unwrap();
+        assert_eq!(export(&s.lib, &[one], &out, &QUIET).unwrap().failed, 1);
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 2);
         done(s);
     }
 
