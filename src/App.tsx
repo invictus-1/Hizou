@@ -389,11 +389,13 @@ export default function App() {
   const pictures = (rows: Row[]) => rows.length > 1 && rows.length < 5 && rows.every((r) => !r.video);
   const savingCut = () => say('Saving the new video. You can go on meanwhile.');
   const allVideos = (rows: Row[]) => rows.length > 1 && rows.length <= MOST_TABS && rows.every((r) => r.video);
+  /** Says itself what went wrong. True if it's saved. */
   const tagItems = async (items: number[], name: string, on: boolean) => {
     try {
       const id = await invoke<number>('tag_items', { items, name, on });
       if (lib?.tagById.get(id)?.blocked === false) setLib((l) => l && retag(l, items, id, on)); else await freshTags();
-    } catch (e) { say(e); }
+      return true;
+    } catch (e) { say(e); return false; }
   };
   const pickedItems = useMemo(() => [...new Set([...picked].flatMap((id) => byId.get(id)?.item ?? []))], [picked, byId]);
   const pickedTags = useMemo(() => {
@@ -402,7 +404,7 @@ export default function App() {
     for (const i of pickedItems) for (const t of Array.from(tagsOf(lib, i))) n.set(t, (n.get(t) ?? 0) + 1);
     return [...n].flatMap(([id, count]) => { const t = lib.tagById.get(id); return t ? [{ ...t, n: count }] : []; });
   }, [lib, pickedItems]);
-  const tagPicked = (name: string, on: boolean) => { setTagText(['', '']); tagItems(pickedItems, name, on).then(() => say(`${on ? 'Added' : 'Removed'} ${name} ${on ? 'to' : 'from'} ${many(pickedItems.length, 'file')}.`)); };
+  const tagPicked = (name: string, on: boolean) => { setTagText(['', '']); tagItems(pickedItems, name, on).then((saved) => saved && say(`${on ? 'Added' : 'Removed'} ${name} ${on ? 'to' : 'from'} ${many(pickedItems.length, 'file')}.`)); };
   const ofFolder = (f: Folder): MenuItem[] => (lib ? folderActs(lib, f, setAsked, reload, say, () => { if (view.t === 'folder' && view.id === f.id) go(f.parent == null ? { t: 'folders' } : { t: 'folder', id: f.parent }); }, () => say('Set a PIN first, in the settings under Private folders.')) : []);
   const menuItems = (e: Entry): MenuItem[] => {
     if (e.folder) return [{ icon: 'folder', label: 'Open', run: () => go({ t: 'folder', id: e.folder.id }) }, ...ofFolder(lib?.folders.get(e.folder.id) ?? e.folder)];
@@ -491,17 +493,19 @@ export default function App() {
   }, [playing, !!cutting]);
 
   useEffect(() => {
+    /** A picture, a comparison or a question is in front of the library. */
+    const covered = () => !!viewer || compared.length > 1 || !!document.querySelector('.hz-cover');
     const key = (e: KeyboardEvent) => {
       if (e.key === 'F9') { e.preventDefault(); invoke('hide'); }
       else if (playing && !cutting) { e.preventDefault(); const k = playerKey(e); if (k) invoke('player_keys', { key: k }).catch(say); }
       else if (shut) { if (e.ctrlKey && !['a', 'v', 'x', 'z'].includes(e.key)) e.preventDefault(); }
-      else if (e.ctrlKey && e.key === 'f') { e.preventDefault(); find.current?.select(); }
+      else if (e.ctrlKey && e.key === 'f') { e.preventDefault(); if (!covered()) find.current?.select(); }
       else if (e.ctrlKey && e.key === 'a' && list.length && !(e.target as HTMLElement).closest('input,textarea,.hz-cover') && !viewer && compared.length < 2) { e.preventDefault(); setPicked(new Set(list.flatMap((x) => x.row?.id ?? []))); }
       else if (e.ctrlKey && e.key === 'c' && browsing && !viewer && compared.length < 2 && !(e.target as HTMLElement).closest('input,textarea,.hz-cover') && !String(getSelection())) { e.preventDefault(); copy(chosen()); }
       else if (e.ctrlKey && e.key === 'Tab') { e.preventDefault(); if (here.length && !e.repeat && !viewer && !document.querySelector('.hz-cover')) showTab(here.find((t) => t.on) ?? here[0]); }
       else if (e.ctrlKey && e.shiftKey && (e.key === 'T' || e.key === 't')) { e.preventDefault(); if (!e.repeat && !document.querySelector('.hz-cover')) reopen(say); }
       else if (e.ctrlKey && !e.altKey && /^[1-9]$/.test(e.key)) { e.preventDefault(); const t = e.key === '9' ? here[here.length - 1] : here[+e.key - 1]; if (t && !e.repeat && !viewer && !document.querySelector('.hz-cover')) showTab(t); }
-      else if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); back(); }
+      else if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); if (!covered()) back(); }
       else if (['F5', 'F3', 'F7'].includes(e.key) || (e.ctrlKey && ['r', 'p', 'g', 'j', 'u'].includes(e.key))) e.preventDefault(); // browser keys
       else if (!(e.target as HTMLElement).closest('input,select,textarea,.hz-cover') && !viewer && !menu && compared.length < 2 && !document.querySelector('.hz-cover')) {
         if (e.key === 'Delete' && browsing) { const rows = chosen(); if (rows.length) setDeleting(rows); }
@@ -613,7 +617,7 @@ export default function App() {
       </main>
       {smartMenu && <Menu x={smartMenu.x} y={smartMenu.y} onDone={() => setSmartMenu(null)} items={[
         { icon: 'tag', label: 'Rename', run: () => setSaving(smartMenu.s) },
-        { icon: 'trash', label: 'Delete (the files stay)', run: () => invoke('delete_smart', { id: smartMenu.s.id }).then(() => { if (view.t === 'smart' && view.id === smartMenu.s.id) { setView({ t: 'videos' }); setPast([]); } reload(); }, say) }]} />}
+        { icon: 'trash', label: 'Delete (the files stay)', run: () => invoke('delete_smart', { id: smartMenu.s.id }).then(() => { if (view.t === 'smart' && view.id === smartMenu.s.id) { setView({ t: 'videos' }); setPast([]); setFocus(-1); setSearch(''); setPicked(new Set()); } reload(); }, say) }]} />}
       {saving && <Dialog title={saving.id == null ? 'Save this search' : 'Rename'} onClose={() => setSaving(null)}><form onSubmit={(e) => { e.preventDefault(); if (saving.name.trim()) saveSmart(saving); }}>
         <input className="hz-input" autoFocus value={saving.name} aria-label="Name" placeholder="Name" onFocus={(e) => e.target.select()} onChange={(e) => setSaving({ ...saving, name: e.target.value })} />
         <div className="hz-row"><Button variant="primary" type="submit" disabled={!saving.name.trim()}>Save</Button><Button variant="ghost" onClick={() => setSaving(null)}>Cancel</Button></div></form></Dialog>}

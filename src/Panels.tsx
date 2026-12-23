@@ -203,7 +203,7 @@ export function Viewer({ lib, rows, start, show, onClose, say, edit }: { lib: Li
       const k = e.key;
       if (document.querySelector('.hz-cover')) return; // the editor, or a question
       if (e.ctrlKey && k === 'c') { invoke('copy_files', { files: [r.id] }).then(() => say('Copied'), say); return; }
-      if (e.ctrlKey) return;
+      if (e.ctrlKey || e.altKey) return;
       if (k === 'Escape' || k === 'Backspace') close();
       else if (k === 's' || k === 'S') setStrip((s) => !s);
       else if ((k === 't' || k === 'T') && !strip) setFilm(!film);

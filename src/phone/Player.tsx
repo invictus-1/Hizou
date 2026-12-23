@@ -87,20 +87,24 @@ export function Player({ lib, info, row, rows, i, go, film, scenes, setScenes, f
   const slideTo = (x: number, smooth = false) => { const el = side.current!; el.style.transition = smooth && !still() ? 'transform 220ms cubic-bezier(.2,.8,.2,1)' : 'none'; el.style.transform = `translateX(${x}px)`; };
   const dim = (n: number) => { dusk.current!.style.opacity = String(n); };
   const next = useRef(go); next.current = go;
+  const sliding = useRef(0);
+  useEffect(() => () => clearTimeout(sliding.current), []);
   const swipe = (by: number) => {
     if (!rows[i + by]) return slideTo(0, true);
     going.current = true;
     slideTo(-by * innerWidth, true);
-    setTimeout(() => next.current(i + by), still() ? 0 : 215);
+    sliding.current = window.setTimeout(() => next.current(i + by), still() ? 0 : 215);
   };
   // There: what slid in is now the one in front.
   useLayoutEffect(() => { going.current = false; slideTo(0); dim(0); }, [row?.id, i]);
 
   // On the picture: a tap for the controls, two at a side to skip, sideways for the next one, down to close, holding for double speed.
   const g = useRef({ x: 0, y: 0, t: 0, kind: '' as '' | 'side' | 'down' | 'fast' | 'no', timer: 0, tapAt: 0, tapTimer: 0, skip: 0 });
+  /** Double speed ends with the finger that asked for it, or as a second one comes. */
+  const slower = () => { setFast(false); tell('speed', speed); };
   const down = (e: React.PointerEvent) => {
     const a = g.current;
-    if (!e.isPrimary) { clearTimeout(a.timer); if (a.kind === 'side') slideTo(0, true); dim(0); a.kind = 'no'; return; }
+    if (!e.isPrimary) { clearTimeout(a.timer); if (a.kind === 'side') slideTo(0, true); if (a.kind === 'fast') slower(); dim(0); a.kind = 'no'; return; }
     if (going.current) { a.kind = 'no'; return; }
     e.currentTarget.setPointerCapture(e.pointerId);
     Object.assign(a, { x: e.clientX, y: e.clientY, t: performance.now(), kind: '' });
@@ -118,7 +122,7 @@ export function Player({ lib, info, row, rows, i, go, film, scenes, setScenes, f
     const a = g.current;
     if (!e.isPrimary) return;
     clearTimeout(a.timer);
-    if (a.kind === 'fast') { setFast(false); return tell('speed', speed); }
+    if (a.kind === 'fast') return slower();
     const dx = e.clientX - a.x, dy = e.clientY - a.y, quick = performance.now() - a.t < 250, off = e.type === 'pointercancel';
     if (a.kind === 'side') return !off && (Math.abs(dx) > innerWidth * 0.3 || (quick && Math.abs(dx) > 40)) ? swipe(dx < 0 ? 1 : -1) : slideTo(0, true);
     if (a.kind === 'down') { if (!off && (dy > 130 || (quick && dy > 60))) tell('close'); else dim(0); return; }

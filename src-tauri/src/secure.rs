@@ -932,6 +932,8 @@ pub struct Sum {
     pub others: usize,
     /// The new file's number (clip.rs).
     pub made: Option<i64>,
+    /// The folder that was picked for them (safe.rs).
+    pub into: Option<String>,
 }
 
 impl Sum {

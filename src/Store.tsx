@@ -73,6 +73,7 @@ export function Into({ lib, rows, phone, bin, Frame, reload, onClose, after, out
 
 /** Out of the vault, as ordinary files again. */
 export function Out({ lib, rows, phone, Frame, say, onClose, after }: Omit<All, 'reload'> & { rows: Row[]; after: () => void }) {
+  /** null: back to where they were. Another folder is '' until one is picked. */
   const [to, setTo] = useState<string | null>(null), [folders, setFolders] = useState<string[]>([]), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false), [q, setQ] = useState('');
   const one = rows.length === 1;
   useEffect(() => {
@@ -82,17 +83,19 @@ export function Out({ lib, rows, phone, Frame, say, onClose, after }: Omit<All, 
       setFolders([...lib.folders.values()].filter((f) => !f.safe && !shut.has(f.root) && (!phone || f.root > 2 ** 40)).map((f) => f.path).sort((a, b) => a.localeCompare(b)));
     }, say);
   }, []);
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean), found = folders.filter((f) => words.every((w) => f.toLowerCase().includes(w)));
-  const go = (close: () => void) => { if (busy) return; setBusy(true); setWrong(''); invoke('safe_out', { files: rows.map((r) => r.id), to }).then(() => { after(); close(); }, (e) => { setWrong(String(e)); setBusy(false); }); };
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean), found = folders.filter((f) => words.every((w) => f.toLowerCase().includes(w))).slice(0, 200);
+  // Only into a folder that can be seen here with its check mark.
+  const sure = to == null || found.includes(to);
+  const go = (close: () => void) => { if (busy || !sure) return; setBusy(true); setWrong(''); invoke('safe_out', { files: rows.map((r) => r.id), to }).then(() => { after(); close(); }, (e) => { setWrong(String(e)); setBusy(false); }); };
   const name = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
   return (
     <Frame title={one ? 'Take this file out?' : `Take ${many(rows.length, 'file')} out?`} onClose={onClose}>{(close) => <form className="st" onSubmit={(e) => { e.preventDefault(); go(close); }}>
       <p>{one ? 'It becomes an ordinary file' : 'They become ordinary files'} again, which anyone who has this {phone ? 'phone' : 'PC'} can open. The encrypted copy only goes once the file is written and was read back.</p>
-      <Ways label="Where to" on={to == null ? 'back' : 'other'} set={(w) => setTo(w === 'back' ? null : found[0] ?? folders[0] ?? null)} list={[['back', one ? 'Back to where it was' : 'Back to where they were', one ? 'The folder it came from.' : 'The folder each one came from.'], ...(folders.length ? [['other', 'Another folder', 'One that Hizou shows.'] as ['other', string, string]] : [])]} />
+      <Ways label="Where to" on={to == null ? 'back' : 'other'} set={(w) => setTo(w === 'back' ? null : folders.length === 1 ? folders[0] : '')} list={[['back', one ? 'Back to where it was' : 'Back to where they were', one ? 'The folder it came from.' : 'The folder each one came from.'], ...(folders.length ? [['other', 'Another folder', 'One that Hizou shows.'] as ['other', string, string]] : [])]} />
       {to != null && <>{folders.length > 8 && <input className="hz-input" value={q} spellCheck={false} placeholder="Find a folder" aria-label="Find a folder" onChange={(e) => setQ(e.target.value)} />}
-        <div className="st-list" role="radiogroup" aria-label="Folder">{found.slice(0, 200).map((f) => <button key={f} type="button" role="radio" aria-checked={to === f} className={cx(to === f && 'on')} title={f} onClick={() => setTo(f)}><Icon name="folder" /><b>{name(f)}</b><span>{f.replace(/^\/storage\/(emulated\/\d+|[^/]+)\//, '')}</span>{to === f && <Icon name="check" size={16} />}</button>)}</div></>}
+        <div className="st-list" role="radiogroup" aria-label="Folder">{found.map((f) => <button key={f} type="button" role="radio" aria-checked={to === f} className={cx(to === f && 'on')} title={f} onClick={() => setTo(f)}><Icon name="folder" /><b>{name(f)}</b><span>{f.replace(/^\/storage\/(emulated\/\d+|[^/]+)\//, '')}</span>{to === f && <Icon name="check" size={16} />}</button>)}</div></>}
       {wrong && <p role="alert" className="hz-wrong">{wrong}</p>}
-      <div className="hz-row"><Button variant="primary" type="submit" disabled={busy}>Take {one ? 'it' : 'them'} out</Button><Button variant="ghost" onClick={close}>{one ? 'Keep it' : 'Keep them'} in the vault</Button></div></form>}</Frame>
+      <div className="hz-row"><Button variant="primary" type="submit" disabled={busy || !sure}>{sure ? `Take ${one ? 'it' : 'them'} out` : 'Pick a folder'}</Button><Button variant="ghost" onClick={close}>{one ? 'Keep it' : 'Keep them'} in the vault</Button></div></form>}</Frame>
   );
 }
 

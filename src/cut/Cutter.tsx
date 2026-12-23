@@ -213,6 +213,7 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
     if (e.key === 'Escape') leave();
     else if (e.ctrlKey && k === 's') save(false);
     else if (e.ctrlKey || e.altKey) return;
+    else if (on instanceof HTMLInputElement && on.type === 'range' && /^(Arrow|Home|End|Page)/.test(e.key)) return; // the volume's own
     else if (hand && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) land(hand, hand === 'a' ? a : b, e.key === 'ArrowLeft' ? -1 : 1);
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') seek(pos + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 10e6 : 1e6));
     else if (e.key === 'Home') seek(0);

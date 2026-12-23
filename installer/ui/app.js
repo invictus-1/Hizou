@@ -140,6 +140,9 @@ $('btnLaunch').addEventListener('click', launch);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') quit(); });
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 
+/** Is version a newer than b? */
+const newer = (a, b) => { const [x, y] = [a, b].map((v) => v.split('.').map(Number)); const i = [0, 1, 2].find((n) => x[n] !== y[n]); return i !== undefined && x[i] > y[i]; };
+
 async function start() {
   info = await invoke('info');
   // A different world each time. Removing shows the one it came in with.
@@ -156,9 +159,9 @@ async function start() {
   } else {
     $('barTitle').textContent = `Hizou Setup ${info.version}`;
     if (info.installed) {
-      const same = info.installed === info.version;
-      $('welcomeLead').textContent = same ? `Hizou ${info.installed} is already installed. Install it again to repair it. Your library stays.` : `Hizou ${info.installed} is installed. This updates it to ${info.version}. Your library stays.`;
-      $('btnInstall').textContent = same ? 'Reinstall' : 'Update';
+      const same = info.installed === info.version, older = newer(info.installed, info.version);
+      $('welcomeLead').textContent = same ? `Hizou ${info.installed} is already installed. Install it again to repair it. Your library stays.` : older ? `Hizou ${info.installed} is installed, and this is the older ${info.version}. Your library stays, but you don't need this one.` : `Hizou ${info.installed} is installed. This updates it to ${info.version}. Your library stays.`;
+      $('btnInstall').textContent = same ? 'Reinstall' : older ? 'Install the older one' : 'Update';
     }
   }
   await document.fonts.ready;

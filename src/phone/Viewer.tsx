@@ -49,7 +49,8 @@ export function Viewer({ enter, lib, rows, i, setI, film, onClose, favorite, det
   const slideTo = (x: number, y = 0, smooth = false) => { const el = belt.current!; el.style.transition = smooth && !still() ? EASE : 'none'; el.style.transform = `translate(${x}px,${y}px)`; };
   useLayoutEffect(() => { eye.current = { k: 1, x: 0, y: 0 }; if (belt.current) { belt.current.querySelectorAll('img').forEach((el) => { el.style.transition = 'none'; el.style.transform = ''; }); slideTo(0); } }, [i, strip]);
 
-  const going = useRef(false);
+  const going = useRef(false), sliding = useRef(0);
+  useEffect(() => () => clearTimeout(sliding.current), []);
   const set = useRef(setI); set.current = setI;
   const go = (by: number) => {
     const { i, n } = now.current, to = i + by;
@@ -58,7 +59,7 @@ export function Viewer({ enter, lib, rows, i, setI, film, onClose, favorite, det
     if (still()) return setI(to);
     going.current = true;
     slideTo(-by * (shell.current!.clientWidth + GAP), 0, true);
-    setTimeout(() => { going.current = false; set.current(to); }, 215);
+    sliding.current = window.setTimeout(() => { going.current = false; set.current(to); }, 215);
   };
 
   const hands = useRef(new Map<number, Point>()), act = useRef<{ kind: '' | 'side' | 'down' | 'pan' | 'pinch'; at: Point; last: Point; t: number; far: number; moved: boolean } | null>(null);

@@ -1946,7 +1946,7 @@ pub fn safe_in(app: AppHandle, window: tauri::WebviewWindow, lib: State<Lib>, fi
 
 #[tauri::command(async)]
 pub fn safe_out(app: AppHandle, files: Vec<i64>, to: Option<String>) -> Res<()> {
-    secure::start(&app, "out", move |lib, go| put_out(lib, &files, to.as_deref(), go))
+    secure::start(&app, "out", move |lib, go| put_out(lib, &files, to.as_deref(), go).map(|s| Sum { into: to.clone(), ..s }))
 }
 
 /// The vault folder isn't waited for any longer, and what's left of its list counts.

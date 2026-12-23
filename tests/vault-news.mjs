@@ -20,5 +20,8 @@ for (const what of ['in', 'out', 'copy', 'back', 'export', 'encrypt', 'backup'])
 }
 assert.match(vaultNews({ what: 'encrypt', sum: { ...empty, full: false } }), /encrypted already/);
 assert.match(vaultNews({ what: 'backup', sum: { ...empty, full: false } }), /up to date/);
+// Taken out into a folder somebody picked: the message says which.
+assert.match(vaultNews({ what: 'out', sum: { ...empty, full: false, done: 1, into: 'D:\\Pictures\\Sea' } }), /into D:\\Pictures\\Sea\./);
+assert.doesNotMatch(vaultNews({ what: 'out', sum: { ...empty, full: false, done: 1, into: null } }), /into/);
 assert.match(vaultStuck({ unread: true, here: false, path: 'Sample' }).more, /private files and folder names/);
 console.log('7 empty and 7 partial full-drive summaries, 2 normal summaries and the missing-drive warning passed.');

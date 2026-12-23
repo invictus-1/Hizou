@@ -9,6 +9,7 @@ import { useBack, useEdges } from '../phone/back';
 import { Button, cx, Dialog, Icon, IconButton, type IconName } from '../ui';
 import { centredRect, CropOverlay } from './Crop';
 import { Adjust, adjustParams, encode, Edits, hasAdjust, isDirty, NO_ADJUST, NO_EDITS, Rect, renderGeometry } from './edit';
+import { moves } from './moving';
 import { geometryMatrix, ImageRect, Mark, Tool } from './marks';
 import { MarkupBar, MarksLayer } from './Markup';
 
@@ -61,6 +62,7 @@ export function Editor({ row, phone, onClose, onSaved, say }: { row: Row; phone?
     let on = true, url = '';
     (async () => {
       const buf = await invoke<ArrayBuffer>('edit_source', { id: row.id });
+      if (moves(new Uint8Array(buf))) throw new Error("This picture moves, and would stop moving if it was edited. So Hizou leaves it as it is.");
       url = URL.createObjectURL(new Blob([buf]));
       const el = new Image();
       el.src = url;
