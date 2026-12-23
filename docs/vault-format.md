@@ -118,6 +118,9 @@ The keys for these are 64 bytes: the first half is the data key, the second half
 
 Someone who has the drives, the PC while it's off, a stolen backup or access to the folders sees random
 bytes: how many files there are and how big they are, but not what they are or what they're called.
+The small pictures beside the library have numbers for names. So one can also see how many videos and pictures
+there are, in which order they came, and how many pictures were edited, when, and what kind of file they were.
+A kept earlier version has its picture's own date.
 
 It doesn't protect from:
 - software that watches the PC while the gates are open, such as a keylogger
