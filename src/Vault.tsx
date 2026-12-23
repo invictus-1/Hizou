@@ -64,6 +64,19 @@ function TurnOff({ close, start }: { close: () => void; start: (args: object) =>
   );
 }
 
+/** The Rescue program opens the backup, as on the day it's needed. Nothing is saved. */
+function Practise({ s, close, start }: { s: Status; close: () => void; start: (args: object) => Promise<unknown> }) {
+  const [password, setPassword] = useState(''), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false);
+  return (
+    <Dialog title="Practise a rescue" onClose={close}><form onSubmit={(e) => { e.preventDefault(); if (!password || busy) return; setBusy(true); setWrong(''); start({ password }).then(close, (x) => { setWrong(String(x)); setBusy(false); }); }}>
+      <p>Hizou has the Rescue program open your backup with nothing but what you type here, and read every file in it. So you know now that it works.</p>
+      <p className="hz-path">{s.backup}</p>
+      <p>Nothing is saved or changed, and your library isn't touched. A big backup takes a while. Your plays and tags are in the backup too, but this only tries the files.</p>
+      <Secret auto label="Your password or your recovery key" value={password} set={setPassword} />{wrong && <p role="alert" className="hz-wrong">{wrong}</p>}
+      <div className="hz-row"><Button variant="primary" type="submit" disabled={!password || busy}>{busy ? 'One moment…' : 'Begin'}</Button><Button onClick={close}>Cancel</Button></div></form></Dialog>
+  );
+}
+
 /** A vault folder isn't waited for any longer. */
 function GoOn({ d, close, done }: { d: VaultDir; close: () => void; done: () => void }) {
   const w = vaultStuck(d), [wrong, setWrong] = useState(''), [busy, setBusy] = useState(false);
@@ -76,7 +89,7 @@ function GoOn({ d, close, done }: { d: VaultDir; close: () => void; done: () => 
 }
 
 export function Vault({ lib, job, busy, say, reload, openBin }: { lib: Library; job: VaultJob; busy: boolean; say: Say; reload: () => void; openBin: () => void }) {
-  const [s, setS] = useState<Status | null>(null), [open, setOpen] = useState<'' | 'on' | 'remove' | 'off'>(''), [stuck, setStuck] = useState<VaultDir | null>(null);
+  const [s, setS] = useState<Status | null>(null), [open, setOpen] = useState<'' | 'on' | 'remove' | 'off' | 'practise'>(''), [stuck, setStuck] = useState<VaultDir | null>(null);
   const look = useCallback(() => { invoke<Status>('vault_status').then(setS, say); }, []);
   // Looked at again whenever a job begins or ends, or the library changes.
   useEffect(look, [lib, !job]);
@@ -125,11 +138,13 @@ export function Vault({ lib, job, busy, say, reload, openBin }: { lib: Library; 
         <p>The vault is one copy like any other, so a broken drive still takes it along. A backup on another drive stays encrypted too. {s.backupAt ? <>Last backed up {dateTime(s.backupAt)} to <span className="hz-path">{s.backup}</span>.</> : <b>There is no backup yet.</b>} {s.checked ? `Last checked ${dateTime(s.checked)}.` : ''}</p>
         <div className="hz-row">{s.backup && <Button disabled={!idle} onClick={() => go('vault_backup', { to: s.backup })}>Back up now</Button>}
           <Button disabled={!idle} onClick={backUp}>{s.backup ? 'Back up somewhere else…' : 'Back up the vault…'}</Button>
-          <Button disabled={!idle} title="Reads every encrypted file and makes sure it's whole. Damaged ones come back from the backup." onClick={() => go('vault_check')}>Check every file</Button></div></>}
+          <Button disabled={!idle} title="Reads every encrypted file and makes sure it's whole. Damaged ones come back from the backup." onClick={() => go('vault_check')}>Check every file</Button>
+          {s.backup && <Button disabled={!idle} title="Tries whether the backup really opens without Hizou" onClick={() => setOpen('practise')}>Practise a rescue…</Button>}</div></>}
       {s.deleted + s.replaced > 0 && <div className="hz-row"><span>{[s.deleted && many(s.deleted, 'deleted file'), s.replaced && many(s.replaced, 'older version')].filter(Boolean).join(' and ')} in the Bin, kept for 30 days.</span>
         <Button icon="trash" onClick={openBin}>Open the Bin</Button></div>}
       <div className="hz-row"><Button variant="ghost" disabled={!idle || busy || inside + s.deleted + s.replaced > 0} onClick={() => setOpen('off')}>Turn off encryption…</Button>{inside + s.deleted + s.replaced > 0 && <span>Put every folder back first{own > 0 && ', take the files out of the vault\'s own folders'}{s.deleted + s.replaced > 0 && ', and empty the bin'}.</span>}</div>
-      <p>If Hizou itself ever stops working, the program "Hizou Rescue" in the vault folder gets your files out without it, with the password or the recovery key.</p>
+      <p>If Hizou itself ever stops working, the program "Hizou Rescue" in the vault folder gets your files out without it, with the password or the recovery key. If the program there was changed, Hizou puts its own back when it opens.</p>
+      {open === 'practise' && <Practise s={s} close={() => setOpen('')} start={(a) => start('vault_practise', a)} />}
       {open === 'remove' && <RemoveOriginals roots={extra} safe={s.backedUp} backUp={backUp} close={() => setOpen('')} start={(a) => start('vault_remove_originals', { ...a, roots: extra.map((r) => r.id) })} />}
       {open === 'off' && <TurnOff close={() => setOpen('')} start={(a) => start('vault_off', a)} />}</section>
   );

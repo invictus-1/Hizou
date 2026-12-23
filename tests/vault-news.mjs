@@ -20,6 +20,10 @@ for (const what of ['in', 'out', 'copy', 'back', 'export', 'encrypt', 'backup'])
 }
 assert.match(vaultNews({ what: 'encrypt', sum: { ...empty, full: false } }), /encrypted already/);
 assert.match(vaultNews({ what: 'backup', sum: { ...empty, full: false } }), /up to date/);
+// A practice of the rescue: stopped, it never says that it worked.
+const tried = (more) => vaultNews({ what: 'practise', sum: { ...empty, full: false, ...more } });
+assert.match(tried({ done: 3 }), /worked.*all 3 files/); assert.match(tried({ done: 3, others: 2 }), /2 files of your vault aren't/);
+assert.doesNotMatch(tried({ stopped: true }), /worked/);
 // Taken out into a folder somebody picked: the message says which.
 assert.match(vaultNews({ what: 'out', sum: { ...empty, full: false, done: 1, into: 'D:\\Pictures\\Sea' } }), /into D:\\Pictures\\Sea\./);
 assert.doesNotMatch(vaultNews({ what: 'out', sum: { ...empty, full: false, done: 1, into: null } }), /into/);

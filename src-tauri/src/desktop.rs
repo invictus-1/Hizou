@@ -589,6 +589,7 @@ pub fn run() {
             secure::vault_put_back,
             secure::vault_check,
             secure::vault_backup,
+            secure::vault_practise,
             secure::vault_export,
             secure::vault_deleted,
             trash::bin_list,

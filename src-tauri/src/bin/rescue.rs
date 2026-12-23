@@ -5,7 +5,8 @@
 //! vault.rs, so whatever happens to Hizou or its library, this still works.
 //!
 //! Without arguments it asks. `hizou-rescue <vault folder> <where to put the files>` only asks for
-//! the password.
+//! the password. `hizou-rescue <vault folder> --practise` is how Hizou has it practise: every file is opened and
+//! checked in memory, nothing is written, and it only answers with numbers.
 
 #[allow(dead_code)]
 #[path = "../vault.rs"]
@@ -128,8 +129,43 @@ fn unlock(from: &Path, files: &[PathBuf], secret: &str) -> Result<Option<Keys>, 
     Ok(None)
 }
 
+/// For Hizou (secure.rs, `practise`), which reads this line by line. The first line that comes in is the password or
+/// the recovery key. No name of a file is ever said.
+fn practise(from: &Path, secret: &str, out: &mut dyn Write) -> io::Result<()> {
+    let mut files = Vec::new();
+    vault::find_sealed(from, &mut files);
+    writeln!(out, "files {}", files.len())?;
+    let keys = match unlock(from, &files, secret) {
+        Ok(None) if secret != secret.trim() => unlock(from, &files, secret.trim()),
+        k => k,
+    };
+    let Ok(Some(keys)) = keys else { return writeln!(out, "wrong") };
+    writeln!(out, "open")?;
+    let list = places(from, &files, &keys);
+    for f in &files {
+        // As it would be saved, only that what comes out isn't kept. (`check` also wants its first name.)
+        let whole = Sealed::open_any(&keys, f).and_then(|s| {
+            place(Path::new("X:\\"), &list, f, &s.meta.path);
+            vault::check(&keys, f, &mut |_| true)
+        });
+        match whole {
+            Ok(m) => writeln!(out, "good {}", m.size)?,
+            Err(_) => writeln!(out, "bad")?,
+        }
+        out.flush()?;
+    }
+    writeln!(out, "end")
+}
+
 fn run() -> Result<bool, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [from, how] = &args[..] {
+        if how == "--practise" {
+            let mut secret = String::new();
+            io::stdin().lock().read_line(&mut secret).map_err(|e| e.to_string())?;
+            return practise(Path::new(from), secret.trim_end_matches(['\r', '\n']), &mut io::stdout()).map(|_| true).map_err(|e| e.to_string());
+        }
+    }
     println!("Hizou Rescue\n\nThis gets your files out of a Hizou vault, without Hizou. Nothing in the vault is changed.\n");
     let from = match args.first() {
         Some(a) => folder(a),
@@ -235,6 +271,51 @@ mod tests {
             assert_eq!(vault::open_picture(k, "cover/1.jpg", &std::fs::read(old.join("cover-1.hzp")).unwrap()).unwrap(), b"a cover");
             files.iter().for_each(|f| drop(vault::check(k, f, &mut |_| true).unwrap()));
         }
+    }
+
+    /// The practice says how many can be opened, writes nothing, and names nothing.
+    #[test]
+    fn a_practice_reads_everything_and_writes_nothing() {
+        let (old, to) = (Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/vault-1"), std::env::temp_dir().join(format!("hizou-practice-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&to);
+        let mut files = Vec::new();
+        vault::find_sealed(&old, &mut files);
+        std::fs::create_dir_all(&to).unwrap();
+        for f in files.iter().chain([&old.join(vault::KEY_FILE)]) {
+            let copy = to.join(f.strip_prefix(&old).unwrap());
+            std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+            std::fs::copy(f, copy).unwrap();
+        }
+        fn all(d: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+            let mut v: Vec<_> = std::fs::read_dir(d).unwrap().flatten().flat_map(|e| if e.path().is_dir() { all(&e.path()) } else { vec![(e.path(), std::fs::read(e.path()).unwrap())] }).collect();
+            v.sort();
+            v
+        }
+        let say = |secret: &str| {
+            let mut out = Vec::new();
+            practise(&to, secret, &mut out).unwrap();
+            let mut l: Vec<String> = String::from_utf8(out).unwrap().lines().map(String::from).collect();
+            l.sort(); // (the folder's order is Windows' own)
+            l
+        };
+        let before = all(&to);
+        let good = ["end", "files 2", "good 15", "good 150000", "open"];
+        assert_eq!(say("the sample's password"), good);
+        assert_eq!(say(" the sample's password "), good);
+        assert_eq!(say("ABCD-EFGH-JKMN-PQRS-TVWX-YZ01"), good);
+        assert_eq!(say("not the password"), ["files 2", "wrong"]);
+        assert!(all(&to) == before, "nothing is written and nothing changed");
+        // The key file is gone: only the recovery key opens it.
+        std::fs::remove_file(to.join(vault::KEY_FILE)).unwrap();
+        assert_eq!(say("the sample's password"), ["files 2", "wrong"]);
+        assert_eq!(say("ABCD-EFGH-JKMN-PQRS-TVWX-YZ01"), good);
+        // One byte is another one.
+        let small = before.iter().filter(|f| f.0.extension().is_some_and(|x| x == vault::EXT)).min_by_key(|f| f.1.len()).unwrap();
+        let mut b = small.1.clone();
+        *b.last_mut().unwrap() ^= 1;
+        std::fs::write(&small.0, b).unwrap();
+        assert_eq!(say("ABCD-EFGH-JKMN-PQRS-TVWX-YZ01"), ["bad", "end", "files 2", "good 150000", "open"]);
+        std::fs::remove_dir_all(to).unwrap();
     }
 
     #[test]

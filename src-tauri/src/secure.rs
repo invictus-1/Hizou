@@ -2389,6 +2389,114 @@ pub fn vault_backup(app: AppHandle, to: String) -> Res<()> {
     start(&app, "backup", move |lib, go| back_up(lib, &own_folder(Path::new(&to), "Hizou Vault backup"), go))
 }
 
+/// The Rescue program while it practises. It ends with this.
+#[cfg(windows)]
+struct Practice {
+    child: std::process::Child,
+    lines: std::sync::mpsc::Receiver<String>,
+}
+
+#[cfg(windows)]
+impl Drop for Practice {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Has the Rescue program open the backup, and gives back how many files it found. The password only goes through the
+/// pipe between the two. (The one in the backup is the same to the last byte. Hizou's own is started, because beside
+/// the other one somebody could have put something.)
+#[cfg(windows)]
+fn rehearse(own: &Path, backup: &Path, secret: &str) -> Res<(Practice, usize)> {
+    use std::io::{BufRead, Write};
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const NO_WINDOW: u32 = 0x0800_0000;
+    const BELOW_NORMAL: u32 = 0x4000;
+    if secret.contains(['\r', '\n']) {
+        return Err(NOT_THIS.into());
+    }
+    let is = std::fs::read(own).map_err(|_| "The Rescue program is missing in Hizou's own folder. Install Hizou again, then try it.")?;
+    if !std::fs::read(backup.join(RESCUE)).is_ok_and(|b| b == is) {
+        return Err("The Rescue program in the backup is missing, or isn't the one of this Hizou. Back up again, then try it.".into());
+    }
+    let mut child = Command::new(own)
+        .arg(backup)
+        .arg("--practise")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(NO_WINDOW | BELOW_NORMAL)
+        .spawn()
+        .map_err(|e| format!("The Rescue program couldn't be started: {e}"))?;
+    let (input, output) = (child.stdin.take(), child.stdout.take());
+    let (send, lines) = std::sync::mpsc::channel();
+    let p = Practice { child, lines };
+    let (mut input, output) = input.zip(output).ok_or("The Rescue program couldn't be started.")?;
+    std::thread::spawn(move || std::io::BufReader::new(output).lines().map_while(Result::ok).try_for_each(|l| send.send(l)));
+    writeln!(input, "{secret}").map_err(|_| CUT_SHORT)?;
+    drop(input);
+    // A big backup on a slow drive takes a while to look through.
+    let next = || p.lines.recv_timeout(Duration::from_secs(300)).map_err(|_| CUT_SHORT);
+    let files = next()?.strip_prefix("files ").and_then(|n| n.parse().ok()).ok_or(CUT_SHORT)?;
+    if files == 0 {
+        return Err("There are no encrypted files in the backup. Back up again, then try it.".into());
+    }
+    if next()? != "open" {
+        return Err(NOT_THIS.into());
+    }
+    Ok((p, files))
+}
+#[cfg(windows)]
+const CUT_SHORT: &str = "The Rescue program ended before it was done, so this says nothing about your backup. Try it again.";
+#[cfg(windows)]
+const NOT_THIS: &str = "That doesn't open the backup. Type the password or the recovery key you had when you last backed up.";
+
+/// Listens to the Rescue program until it has tried every file. `lacks`: how many files the backup doesn't have yet.
+#[cfg(windows)]
+fn practise(lines: &std::sync::mpsc::Receiver<String>, files: usize, lacks: usize, go: &Go) -> Res<Sum> {
+    use std::sync::mpsc::RecvTimeoutError::Timeout;
+    let mut sum = Sum { others: lacks, ..Default::default() };
+    let mut bad = 0;
+    loop {
+        (go.say)("Practising a rescue", [(sum.done + bad) as u64, files as u64, 0, 0]);
+        if (go.stop)() {
+            return Ok(Sum { stopped: true, ..Default::default() });
+        }
+        match lines.recv_timeout(Duration::from_millis(250)) {
+            Ok(l) if l == "bad" => bad += 1,
+            Ok(l) if l == "end" && sum.done + bad == files => break,
+            Ok(l) => sum.add(l.strip_prefix("good ").and_then(|n| n.parse().ok()).ok_or(CUT_SHORT)?),
+            Err(Timeout) => {}
+            Err(_) => return Err(CUT_SHORT.into()),
+        }
+    }
+    if bad > 0 {
+        return Err(format!("The practice found something: the Rescue program couldn't open {bad} of the {files} files in your backup. Choose “Check every file”. It makes damaged ones in the backup again."));
+    }
+    Ok(sum)
+}
+
+/// Tries whether the backup really opens without Hizou. Nothing is written, neither there nor anywhere else.
+#[cfg(windows)]
+#[tauri::command(async)]
+pub fn vault_practise(app: AppHandle, lib: State<Lib>, password: String) -> Res<()> {
+    if running() {
+        return Err(BUSY.into());
+    }
+    let backup = lib.meta("vault_backup").map(PathBuf::from).ok_or("There is no backup yet.")?;
+    if !backup.is_dir() {
+        return Err("The backup can't be reached right now. Connect its drive, then try again.".into());
+    }
+    let own = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name(RESCUE);
+    let (p, files) = rehearse(&own, &backup, &password)?;
+    start(&app, "practise", move |lib, go| {
+        let lacks = known(lib)?.iter().filter(|(_, at, _)| !vault::place(&backup, &at.file_name().unwrap_or_default().to_string_lossy()).is_file()).count();
+        practise(&p.lines, files, lacks, go)
+    })
+}
+
 #[tauri::command(async)]
 pub fn vault_export(app: AppHandle, files: Vec<i64>, to: String) -> Res<()> {
     start(&app, "export", move |lib, go| export(lib, &files, Path::new(&to), go))
@@ -2486,6 +2594,59 @@ mod tests {
         base: PathBuf,
         lib: Lib,
         pics: PathBuf,
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_practice_only_counts_when_every_file_was_tried() {
+        let hear = |lines: &[&str], stop: bool| {
+            let (send, lines_in) = std::sync::mpsc::channel();
+            lines.iter().for_each(|l| send.send(l.to_string()).unwrap());
+            drop(send);
+            practise(&lines_in, 2, 1, &Go { say: &|_, _| {}, stop: &|| stop })
+        };
+        let s = hear(&["good 5", "good 7", "end"], false).unwrap();
+        assert_eq!((s.done, s.bytes, s.others, s.failed), (2, 12, 1, 0));
+        assert!(hear(&["good 5", "bad", "end"], false).unwrap_err().contains("1 of the 2 files"));
+        for early in [&["good 5", "good 7"][..], &["good 5", "end"], &["good 5", "something else"], &[]] {
+            assert_eq!(hear(early, false).unwrap_err(), CUT_SHORT);
+        }
+        assert!(hear(&["good 5"], true).unwrap().stopped);
+    }
+
+    /// The real Rescue program, if it was built (`cargo build --bin hizou-rescue`), on the sample vault.
+    #[cfg(windows)]
+    #[test]
+    fn a_practice_with_the_real_program() {
+        let exe = std::env::current_exe().unwrap().ancestors().nth(2).unwrap().join("hizou-rescue.exe");
+        if !exe.is_file() {
+            return;
+        }
+        let (old, to) = (Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/vault-1"), std::env::temp_dir().join(format!("hizou-practise-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&to);
+        std::fs::create_dir_all(&to).unwrap();
+        let mut files = Vec::new();
+        vault::find_sealed(&old, &mut files);
+        for f in files.iter().chain([&old.join(KEY_FILE)]) {
+            let copy = to.join(f.strip_prefix(&old).unwrap());
+            std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+            std::fs::copy(f, copy).unwrap();
+        }
+        let secret = "the sample's password";
+        assert!(rehearse(&exe, &to, secret).is_err_and(|e| e.contains("missing, or isn't the one")));
+        std::fs::write(to.join(RESCUE), b"another program").unwrap();
+        assert!(rehearse(&exe, &to, secret).is_err_and(|e| e.contains("missing, or isn't the one")));
+        std::fs::copy(&exe, to.join(RESCUE)).unwrap();
+        assert_eq!(rehearse(&exe, &to, "not the password").err().unwrap(), NOT_THIS);
+        let (p, n) = rehearse(&exe, &to, secret).unwrap();
+        let s = practise(&p.lines, n, 0, &QUIET).unwrap();
+        assert_eq!((n, s.done, s.bytes), (2, 2, 150_015));
+        // Stopped: the program is gone with it.
+        let (mut p, _) = rehearse(&exe, &to, secret).unwrap();
+        p.child.kill().unwrap();
+        assert!(p.child.wait().is_ok());
+        drop(p);
+        std::fs::remove_dir_all(&to).unwrap();
     }
 
     /// A library with two videos and a picture, and a vault beside it.
