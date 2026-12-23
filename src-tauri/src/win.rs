@@ -176,6 +176,10 @@ pub fn take_waiting() {
 /// Writes the window's place when Windows shuts down.
 pub static AT_SHUTDOWN: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
 
+/// The window itself got the keyboard, as after a click back into it from another program. Tauri says so only when the
+/// page gets it, and the page is off while a video plays.
+pub static AT_KEYBOARD: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
 /// Whenever any Windows setting changes, Tauri makes the title bar as dark or light as Windows is, mostly
 /// without saying so. This puts it right again. Call on the main thread.
 /// Also notes when the window was asked to close, and keeps Alt from opening the window's hidden menu.
@@ -199,6 +203,11 @@ pub fn keep_title_bar(window: isize) {
         let done = DefSubclassProc(h, msg, w, l);
         if msg == WM_SETTINGCHANGE {
             paint_title_bar(h);
+        }
+        if msg == WM_SETFOCUS {
+            if let Some(pass_on) = AT_KEYBOARD.get() {
+                pass_on();
+            }
         }
         done
     }
@@ -250,6 +259,10 @@ pub fn focus_stage(stage: isize) {
             SetFocus(to);
         }
     }
+}
+
+pub fn in_front(h: isize) -> bool {
+    unsafe { GetForegroundWindow() == h as HWND }
 }
 
 /// Takes the keyboard away from whatever is inside the window.

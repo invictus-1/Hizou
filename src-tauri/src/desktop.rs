@@ -299,6 +299,24 @@ pub fn put_away(app: &AppHandle) {
     }
 }
 
+/// Hands the keyboard on to a playing video. A moment later, and looked at again: what Windows and the page still do
+/// about it comes first.
+fn pass_the_keyboard_on(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        for wait in [10, 100, 400] {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            let a = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                let front = a.get_webview_window("main").and_then(|w| w.hwnd().ok()).is_some_and(|h| win::in_front(h.0 as isize));
+                if let Some(p) = player::get(&a).filter(|_| front) {
+                    p.refocus();
+                }
+            });
+        }
+    });
+}
+
 /// What `leave_full` put off.
 fn back_in_sight(win: &tauri::Window) {
     if LATER.load(Ordering::SeqCst) && !win.is_minimized().unwrap_or(false) && LATER.swap(false, Ordering::SeqCst) {
@@ -509,6 +527,8 @@ pub fn run() {
             winstate::restore(&win);
             let own = app.handle().clone();
             let _ = win::AT_SHUTDOWN.set(Box::new(move || winstate::save(&own)));
+            let own = app.handle().clone();
+            let _ = win::AT_KEYBOARD.set(Box::new(move || pass_the_keyboard_on(&own)));
             winstate::show_anyway(&win, quitting);
             folderhost::start(&win);
             update::start(app.handle());
