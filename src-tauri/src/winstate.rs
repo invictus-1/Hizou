@@ -7,7 +7,8 @@
 //! and written when Hizou closes, each time its window is left, and when Windows shuts down.
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -51,11 +52,17 @@ fn file<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     app.path().app_config_dir().ok().map(|d| d.join("window.json"))
 }
 
-fn load<R: Runtime>(app: &AppHandle<R>) -> WindowState {
-    file(app)
-        .and_then(|f| std::fs::read(f).ok())
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+/// What the file says; the usual if there is none, or a damaged one. None if it's there and can't be read, as while a
+/// scanner or a backup holds it.
+fn read(path: &Path) -> Option<WindowState> {
+    for _ in 0..10 {
+        match std::fs::read(path) {
+            Ok(b) => return Some(serde_json::from_slice(&b).unwrap_or_default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(WindowState::default()),
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+    None
 }
 
 /// Writes the remembered state.
@@ -65,8 +72,9 @@ pub fn save<R: Runtime>(app: &AppHandle<R>) {
     let _ = keep(&path, &state);
 }
 
-/// Only if it is another state than the file has. Beside it first: Windows may end Hizou in the middle.
-fn keep(path: &std::path::Path, state: &WindowState) -> std::io::Result<()> {
+/// Only if it is another state than the file has. Beside it first, and all of it on the disk before it takes the old
+/// one's place: Windows may end Hizou in the middle, or the power may go.
+fn keep(path: &Path, state: &WindowState) -> std::io::Result<()> {
     let json = serde_json::to_vec_pretty(state)?;
     if std::fs::read(path).is_ok_and(|was| was == json) {
         return Ok(());
@@ -75,9 +83,38 @@ fn keep(path: &std::path::Path, state: &WindowState) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let new = path.with_extension("json.new");
-    std::fs::write(&new, json).and_then(|()| std::fs::rename(&new, path)).inspect_err(|_| {
+    let write = || {
+        let mut f = std::fs::File::create(&new)?;
+        f.write_all(&json)?;
+        f.sync_all()
+    };
+    write().and_then(|()| std::fs::rename(&new, path)).inspect_err(|_| {
         let _ = std::fs::remove_file(&new);
     })
+}
+
+#[test]
+fn a_file_that_can_not_be_read_is_not_no_file() {
+    let dir = std::env::temp_dir().join(format!("hizou-window-held-{}", std::process::id()));
+    let path = dir.join("window.json");
+    assert!(read(&path).is_some_and(|s| s.bounds.is_none() && s.maximized), "a first start");
+    let state = WindowState { mode: StartMode::Fullscreen, bounds: Some((10, 20, 900, 600)), ..Default::default() };
+    keep(&path, &state).unwrap();
+    let held = std::fs::File::open(&path).unwrap();
+    held.lock().unwrap();
+    assert!(read(&path).is_none());
+    // Let go of a moment later, it's read all the same.
+    std::thread::scope(|s| {
+        s.spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            drop(held);
+        });
+        assert!(read(&path).is_some_and(|s| s.mode == state.mode && s.bounds == state.bounds));
+    });
+    // Zeros, as a power cut can leave them: nothing in there to save, so it's replaced.
+    std::fs::write(&path, [0; 200]).unwrap();
+    assert!(read(&path).is_some_and(|s| s.bounds.is_none()));
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -142,7 +179,8 @@ fn old_windows_and_missing_screens() {
 /// Loads the remembered state and puts the hidden window back where it was.
 /// Call once at startup, before the window is shown.
 pub fn restore<R: Runtime>(win: &WebviewWindow<R>) {
-    let state = load(win.app_handle());
+    // It's there, but can't be read: Hizou opens maximized, and without `Saved` nothing is written over it this time.
+    let Some(state) = file(win.app_handle()).map_or(Some(WindowState::default()), |f| read(&f)) else { return };
     if let Some(old) = state.bounds {
         let frame = win.outer_size().ok().zip(win.inner_size().ok()).map_or((0, 0), |(o, i)|
             (o.width.saturating_sub(i.width), o.height.saturating_sub(i.height)));
