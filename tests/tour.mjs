@@ -66,7 +66,9 @@ try {
   d = await soon(async () => { const r = await drive(); return r[15] && r; }, 3000) || await drive();
   check('one play after 12 seconds', d[15] === 1, `plays ${d[15]}`);
   check('resume point saved', d[19] > 5 && d[19] < 14, d[19]);
-  check('watched time saved', d[20] > 5 && d[20] < 14, d[20]);
+  // Saved again and again while it plays: on a busy PC it's further on by now.
+  const now = await h.mpv('get_property', 'time-pos');
+  check('watched time saved', d[20] > 5 && d[20] < now + 1, `${d[20]} at ${now}`);
   console.log('player-open', h.app.pid);
   await h.photo(work + '/5-player.png');
 
