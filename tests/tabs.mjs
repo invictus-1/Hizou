@@ -112,7 +112,10 @@ try {
   await key('r'); await key('9'); check('close to the end', await soon(async () => (await where()) > 25), await where()); check('Repeat starts it again', await soon(async () => { const t = await where(); return t !== null && t < 10; }, 60000) && await on('Coast drive 1'), await where());
   await key('r');
   await input('key 0x78');
-  check('F9 closes every tab', await soon(async () => (await h.invoke('tabs_open')).length === 0 && (await strip()) === ''));
+  const shut = await soon(async () => (await h.invoke('tabs_open')).length === 0 && (await strip()) === '');
+  // Failed once on a full PC (2026-12-23), and nothing said which half of it was missing.
+  const state = async () => JSON.stringify({ tabs: (await h.invoke('tabs_open')).length, strip: await strip(), playing: !!(await mpv('get_property', 'path')), small: await h.invoke('plugin:window|is_minimized', { label: 'main' }), player: await input('visible; enabled; focus') });
+  check('F9 closes every tab', shut, shut ? '' : await state().catch(String));
   }
   check('no errors in the page', h.errors.length === 0, h.errors.join(' | '));
 } catch (e) { fails++; console.log('FAIL', e.stack); await h.shot(work + '/fail.png').catch(() => {}); }
