@@ -173,7 +173,8 @@ pub fn take_waiting() {
     }
 }
 
-/// Writes the window's place when Windows shuts down.
+/// Writes the window's place when Windows shuts down. If Windows tells the window library first, that ends Hizou before
+/// its window hears of it: then `on_run_event` in desktop.rs does it.
 pub static AT_SHUTDOWN: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
 
 /// The window itself got the keyboard, as after a click back into it from another program. Tauri says so only when the

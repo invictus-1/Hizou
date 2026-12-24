@@ -117,6 +117,62 @@ fn a_file_that_can_not_be_read_is_not_no_file() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Windows may tell the window library about a shutdown before Hizou's own window, and the library then ends the
+/// process itself. Runs the real library in a second process, without a window.
+#[cfg(windows)]
+#[test]
+fn a_shutdown_told_to_the_window_library_first_keeps_the_windows_place() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId, SendMessageW, WM_ENDSESSION};
+    let state = WindowState { bounds: Some((10, 20, 900, 600)), maximized: false, ..Default::default() };
+    if std::env::var_os("HIZOU_TEST_SHUTDOWN").is_some() {
+        let mut context = tauri::generate_context!();
+        context.config_mut().app.windows.clear();
+        context.config_mut().identifier.push_str(".test");
+        let app = tauri::Builder::default().any_thread().manage(Saved(Mutex::new(state))).build(context).unwrap();
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(500));
+            let class: Vec<u16> = "Tao Thread Event Target\0".encode_utf16().collect();
+            let mut found = std::ptr::null_mut();
+            loop {
+                found = unsafe { FindWindowExW(std::ptr::null_mut(), found, class.as_ptr(), std::ptr::null()) };
+                if found.is_null() {
+                    std::process::exit(3); // it was never found, or didn't end
+                }
+                let mut pid = 0;
+                unsafe { GetWindowThreadProcessId(found, &mut pid) };
+                if pid == std::process::id() {
+                    unsafe { SendMessageW(found, WM_ENDSESSION, 1, 0) };
+                }
+            }
+        });
+        app.run(crate::desktop::on_run_event);
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("hizou-shutdown-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["winstate::a_shutdown_told_to_the_window_library_first_keeps_the_windows_place", "--exact"])
+        .env("HIZOU_TEST_SHUTDOWN", "1")
+        .env("HIZOU_DATA", &dir)
+        .spawn()
+        .unwrap();
+    let until = std::time::Instant::now() + Duration::from_secs(60);
+    let ended = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        if std::time::Instant::now() > until {
+            let _ = child.kill();
+            panic!("it didn't end");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(ended.code(), Some(0));
+    assert!(dir.join("window.json").is_file(), "nothing was written");
+    assert_eq!(read(&dir.join("window.json")).unwrap().bounds, state.bounds);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn the_window_is_written_only_when_it_changed_and_leaves_nothing_behind() {
     let dir = std::env::temp_dir().join(format!("hizou-window-{}", std::process::id()));

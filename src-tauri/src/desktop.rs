@@ -705,12 +705,16 @@ pub fn run() {
         ]))
         .build(context)
         .expect("error while running Hizou")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                problems::finish();
-                again(app);
-            }
-        });
+        .run(on_run_event);
+}
+
+pub(crate) fn on_run_event(app: &AppHandle, event: tauri::RunEvent) {
+    if let tauri::RunEvent::Exit = event {
+        // Windows shuts down and told the window library before Hizou's window (win.rs): the process ends right after this.
+        winstate::save(app);
+        problems::finish();
+        again(app);
+    }
 }
 
 #[cfg(test)]
