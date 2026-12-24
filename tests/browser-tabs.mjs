@@ -1,6 +1,7 @@
 // Tabs as in a browser, the strip of little pictures and the wall, with real keys and a real mouse. Only in a test PC,
 // on the library tests/tour.mjs left: node tests/browser-tabs.mjs <work folder>
 import { spawn } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { launch, sleep, soon } from './drive.mjs';
 
@@ -44,15 +45,18 @@ try {
   // ---- Ctrl+Tab, as from a keyboard. It "sometimes works, sometimes doesn't"
   const mids = () => h.run(`return [...document.querySelectorAll('.hz-tab')].map(t=>{const r=t.getBoundingClientRect(); return [r.x+r.width/2-10,r.y+r.height/2]})`);
   const ring = ['1', '2', '10'];
-  let at = 0, missed = [];
+  let at = 0, missed = [], slowest = 0;
   const press = async (what, way, after) => {
     const want = ring[(at + way + 3) % 3];
     await real(`key ${what}`);
-    if (await soon(async () => (await tabs()).on === want, 2500)) at = ring.indexOf(want);
+    // The first time a video opens can take seconds without a graphics card. A key that got lost never comes.
+    const since = Date.now();
+    if (await soon(async () => (await tabs()).on === want, 8000)) { at = ring.indexOf(want); slowest = Math.max(slowest, Date.now() - since); }
     else { const is = (await tabs()).on; missed.push(`${after}: ${what} gave ${is}, not ${want}; the keyboard was at ${(await real('focus'))[0]}`); at = ring.indexOf(is); }
   };
   let [first] = await mids();
   await real(`click ${px(first[0])} ${px(first[1])}`); await open(); await h.plays('Coast drive 1.mp4');
+  const log = `${work}/player.log`; await mpv('set_property', 'log-file', log);
   for (let i = 0; i < 4; i++) await press('ctrl+tab', 1, 'opened with a click');
   const [w, ht] = (await real('size'))[0].split(' ').map(Number);
   await real(`click ${w >> 1} ${ht >> 1}`); await sleep(400);
@@ -67,12 +71,19 @@ try {
   // Ctrl held down, Tab again and again
   await real('down ctrl; key tab; wait 150; key tab; wait 150; key tab; wait 150; key tab; up ctrl');
   if (!(await on(ring[(at + 4) % 3]))) missed.push(`four quick ones gave ${(await tabs()).on}, not ${ring[(at + 4) % 3]}`); at = ring.indexOf((await tabs()).on);
+  // Round and round, faster than the little pictures can follow: it once crashed, or left the player without keys
+  for (let i = 0; i < 12; i++) await real('down ctrl; key tab; wait 20; key tab; wait 60; key tab; wait 20; key tab; wait 60; key tab; up ctrl');
+  for (let i = 0; i < 4; i++) { await real('key esc'); await shut(); await real('key ctrl+tab'); await open(); }
+  await sleep(600); at = ring.indexOf((await tabs()).on);
+  const keys = (await mpv('get_property', 'input-bindings')).length; if (keys < 40) missed.push(`after going round fast the player has only ${keys} keys left`);
+  await press('ctrl+tab', 1, 'after going round fast');
   if (missed.length) { // what the player is like then
     const is = {}; for (const p of ['focused', 'mouse-pos', 'pause', 'idle-active', 'core-idle', 'vo-configured', 'estimated-display-fps', 'vo-delayed-frame-count', 'osd-dimensions']) is[p] = await mpv('get_property', p).catch((e) => e.message);
     console.log('     the player: ' + JSON.stringify(is) + '\n     its keys: ' + JSON.stringify((await mpv('get_property', 'input-bindings').catch(() => [])).filter?.((b) => /TAB/i.test(b.key))));
+    if (existsSync(log)) console.log('     its log: ' + readFileSync(log, 'utf8').split('\n').filter((l) => /\[[ef]\]|lua|exit|traceback|player\.lua/i.test(l)).slice(-25).join('\n       '));
     await shot('b0-missed');
   }
-  check('Ctrl+Tab works every time', missed.length === 0, '\n     ' + missed.join('\n     '));
+  check('Ctrl+Tab works every time', missed.length === 0, `the slowest took ${slowest} ms` + missed.map((m) => '\n     ' + m).join(''));
 
   // ---- the other ways there
   await real('key ctrl+1'); check('Ctrl+1 goes to the first', await on('1')); await h.plays('drive 1.mp4');

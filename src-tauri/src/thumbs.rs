@@ -26,6 +26,8 @@ pub struct Req {
     pub step: f64,
     pub w: u32,
     pub h: u32,
+    /// Goes back with the answer: the UI takes only answers to its newest question.
+    pub ask: u64,
 }
 
 /// The strip under a video: so many pictures of one size, with room between them.
@@ -37,6 +39,8 @@ pub struct StripReq {
     pub w: usize,
     pub h: usize,
     pub dur: f64,
+    /// As in `Req`.
+    pub ask: u64,
 }
 
 /// A sheet of little pictures (media.rs), and the text that says which is where.
@@ -55,12 +59,15 @@ pub enum Ask {
 const MOST_STRIP: usize = 128 << 20;
 
 impl StripReq {
-    /// `hz-strip <path> <pictures> <room between> <w> <h> <seconds>` from the UI script.
+    /// `hz-strip <path> <pictures> <room between> <w> <h> <seconds> <question>` from the UI script.
     pub fn parse(args: &[String]) -> Option<StripReq> {
         let num = |i: usize| args.get(i)?.parse::<usize>().ok();
-        let r = StripReq { path: args.get(1)?.clone(), n: num(2)?, gap: num(3)?, w: num(4)?, h: num(5)?, dur: args.get(6)?.parse().ok()? };
+        let r = StripReq { path: args.get(1)?.clone(), n: num(2)?, gap: num(3)?, w: num(4)?, h: num(5)?, dur: args.get(6)?.parse().ok()?, ask: number(args.get(7)) };
         let fits = (1..=400).contains(&r.n) && (2..=1024).contains(&r.w) && (2..=1024).contains(&r.h) && r.gap <= 64 && r.dur.is_finite() && r.dur > 0.0;
         (fits && r.stride().checked_mul(r.h)? <= MOST_STRIP).then_some(r)
+    }
+    fn same(&self, other: &StripReq) -> bool {
+        *self == StripReq { ask: self.ask, ..other.clone() }
     }
     /// Bytes from one line to the next.
     fn stride(&self) -> usize {
@@ -147,8 +154,12 @@ fn shots(vtt: &str) -> Vec<(f64, [u32; 4])> {
         .collect()
 }
 
+fn number(arg: Option<&String>) -> u64 {
+    arg.and_then(|a| a.parse().ok()).unwrap_or(0)
+}
+
 impl Req {
-    /// `hz-thumb <path> <key> <step> <w> <h>` from the UI script.
+    /// `hz-thumb <path> <key> <step> <w> <h> <question>` from the UI script.
     pub fn parse(args: &[String]) -> Option<Req> {
         Some(Req {
             path: args.get(1)?.clone(),
@@ -156,6 +167,7 @@ impl Req {
             step: args.get(3)?.parse().ok()?,
             w: args.get(4)?.parse().ok()?,
             h: args.get(5)?.parse().ok()?,
+            ask: number(args.get(6)),
         })
     }
     fn time(&self) -> f64 {
@@ -332,7 +344,9 @@ fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Ask>) {
                     }
                 }
                 Ask::Strip(r, sheet) => {
-                    if strip.as_ref().is_none_or(|s| s.req != r) {
+                    if let Some(s) = strip.as_mut().filter(|s| s.req.same(&r)) {
+                        s.req.ask = r.ask;
+                    } else {
                         let new = Strip::new(r, sheet.as_ref());
                         old_strips.extend(strip.replace(new));
                         if old_strips.len() > 1 {
@@ -375,7 +389,7 @@ fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Ask>) {
             // Whatever comes of it, it's only tried once.
             s.done[i] = true;
             slot = Some((i, s.req.time(i)));
-            Req { path: s.req.path.clone(), key: 0, step: 0.0, w: s.req.w as u32, h: s.req.h as u32 }
+            Req { path: s.req.path.clone(), key: 0, step: 0.0, w: s.req.w as u32, h: s.req.h as u32, ask: 0 }
         } else {
             continue;
         };
@@ -463,7 +477,7 @@ fn look(m: &Mpv, at: f64) -> Option<crate::mpv::Frame> {
 /// The UI shows it from here. It copies what it shows, so a picture that changes meanwhile does no harm.
 fn strip_ready(main: &Mpv, strip: Option<&Strip>) {
     let Some(Strip { req, buf, .. }) = strip else { return };
-    let _ = main.command(&["script-message-to", "player", "hz-strip-ready", &req.path, &req.n.to_string(), &req.w.to_string(), &req.h.to_string(), &(buf.as_ptr() as usize).to_string()]);
+    let _ = main.command(&["script-message-to", "player", "hz-strip-ready", &req.path, &req.n.to_string(), &req.w.to_string(), &req.h.to_string(), &(buf.as_ptr() as usize).to_string(), &req.ask.to_string()]);
 }
 
 fn notify(main: &Mpv, job: &Req, addr: usize, w: u32, h: u32) {
@@ -476,6 +490,7 @@ fn notify(main: &Mpv, job: &Req, addr: usize, w: u32, h: u32) {
         &addr.to_string(),
         &w.to_string(),
         &h.to_string(),
+        &job.ask.to_string(),
     ]);
 }
 
@@ -484,7 +499,7 @@ mod tests {
     use super::*;
 
     fn req(n: usize) -> StripReq {
-        StripReq { path: "a".into(), n, gap: 2, w: 4, h: 3, dur: 60.0 }
+        StripReq { path: "a".into(), n, gap: 2, w: 4, h: 3, dur: 60.0, ask: 0 }
     }
 
     /// A few seconds after a video is closed nothing of it is left in memory, and the UI knew before.
@@ -533,6 +548,15 @@ mod tests {
         for bad in ["hz-strip a 0 2 4 3 60", "hz-strip a 10 2 4 3 0", "hz-strip a 10 2 4 3 NaN", "hz-strip a 10 2 4 3 inf", "hz-strip a 400 2 1024 1024 60", "hz-strip a 120 2 1024 1024 60", "hz-strip a -1 2 4 3 60", "hz-strip a 10 2 4", "hz-strip a 10 99999999999 4 3 60"] {
             assert_eq!(ask(bad), None, "{bad}");
         }
+    }
+
+    /// The same strip asked for again is the same strip, whatever the question's number.
+    #[test]
+    fn a_question_has_its_number() {
+        let ask = |s: &str| StripReq::parse(&s.split(' ').map(String::from).collect::<Vec<_>>()).unwrap();
+        let (a, b) = (ask("hz-strip a 10 2 4 3 60 7"), ask("hz-strip a 10 2 4 3 60 8"));
+        assert_eq!((a.ask, b.ask), (7, 8));
+        assert!(a.same(&b) && !a.same(&ask("hz-strip a 11 2 4 3 60 7")));
     }
 
     #[test]

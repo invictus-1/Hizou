@@ -72,13 +72,15 @@ local function draw_thumb(t, dur, bar_y)
   local f = math.min(220 * st.s / vw, 160 * st.s / vh)
   local w, h = math.max(2, math.floor(vw * f)), math.max(2, math.floor(vh * f))
   -- thumbs.rs keeps the pictures of one file at one size, so older addresses mustn't be used again.
-  if thumbs.path ~= path or thumbs.w ~= w or thumbs.h ~= h then thumbs.path, thumbs.w, thumbs.h, thumbs.map, thumbs.asked = path, w, h, {}, nil end
+  if thumbs.path ~= path or thumbs.w ~= w or thumbs.h ~= h then
+    thumbs.path, thumbs.w, thumbs.h, thumbs.map, thumbs.asked, thumbs.ask = path, w, h, {}, nil, (thumbs.ask or 0) + 1
+  end
   local step = math.max(dur / 200, 0.5)
   local key = math.floor(t / step)
   local id = key .. ':' .. w .. 'x' .. h
   if not thumbs.map[id] and thumbs.asked ~= id then
     thumbs.asked = id
-    host('hz-thumb', path, tostring(key), string.format('%.4f', step), tostring(w), tostring(h))
+    host('hz-thumb', path, tostring(key), string.format('%.4f', step), tostring(w), tostring(h), tostring(thumbs.ask))
   end
   local th = thumbs.map[id]
   for d = 1, 3 do th = th or thumbs.map[(key - d) .. ':' .. w .. 'x' .. h] or thumbs.map[(key + d) .. ':' .. w .. 'x' .. h] end
@@ -92,8 +94,10 @@ local function draw_thumb(t, dur, bar_y)
   end
 end
 
-mp.register_script_message('hz-thumb-ready', function(path, key, addr, w, h)
-  if path ~= thumbs.path then return end
+-- `ask` says which question this answers. The same video can be back after two others, and an answer from before that
+-- still be on its way: the picture it speaks of is gone by then, and reading it would end Hizou.
+mp.register_script_message('hz-thumb-ready', function(path, key, addr, w, h, ask)
+  if path ~= thumbs.path or tonumber(ask) ~= thumbs.ask then return end
   thumbs.map[key .. ':' .. w .. 'x' .. h] = addr
   render()
 end)
@@ -135,12 +139,14 @@ end
 local glide
 local function draw_strip(p, y)
   local s, path = st.s, mp.get_property('path')
+  -- The video can go while this is being drawn.
+  if not path then return drop_strip() end
   local sig = table.concat({ path, p.n, p.w, p.h, p.gap }, '|')
   if strip.sig ~= sig then
     strip.sig, strip.path, strip.addr, strip.look = sig, path, nil, nil
     strip.n, strip.w, strip.h = p.n, p.w, p.h
-    strip.jump = true
-    host('hz-strip', path, tostring(p.n), tostring(p.gap), tostring(p.w), tostring(p.h), string.format('%.3f', p.dur))
+    strip.jump, strip.ask = true, (strip.ask or 0) + 1
+    host('hz-strip', path, tostring(p.n), tostring(p.gap), tostring(p.w), tostring(p.h), string.format('%.3f', p.dur), tostring(strip.ask))
   end
   local goal = strip_goal(p)
   if strip.jump or st.drag == 'strip' then strip.x, strip.jump = goal, false end
@@ -177,8 +183,8 @@ local function draw_strip(p, y)
   end
 end
 
-mp.register_script_message('hz-strip-ready', function(path, n, w, h, addr)
-  if path ~= strip.path or tonumber(n) ~= strip.n or tonumber(w) ~= strip.w or tonumber(h) ~= strip.h then return end
+mp.register_script_message('hz-strip-ready', function(path, n, w, h, addr, ask)
+  if tonumber(ask) ~= strip.ask or path ~= strip.path or tonumber(n) ~= strip.n or tonumber(w) ~= strip.w or tonumber(h) ~= strip.h then return end
   strip.addr, strip.version = addr, (strip.version or 0) + 1
   if st.shown then render() end
 end)
@@ -425,7 +431,10 @@ render = function()
     drop_thumb(); drop_strip()
     return overlay:remove()
   end
-  if st.shown and mp.get_property('path') then draw_controls() else drop_thumb(); drop_strip() end
+  -- A mistake in here may cost a picture of the controls, never the player's keys: mpv ends the whole script for one.
+  local fine, why = true, nil
+  if st.shown and mp.get_property('path') then fine, why = pcall(draw_controls) else drop_thumb(); drop_strip() end
+  if not fine then mp.msg.error('drawing: ' .. tostring(why)) end
   if st.toast then
     local w = (#st.toast * 8.5 + 32) * st.s
     local y = (#info.tabs > 0 and 106 or 70) * st.s
