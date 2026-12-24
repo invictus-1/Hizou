@@ -41,6 +41,8 @@ mod folderhost;
 #[cfg(desktop)]
 mod leave;
 #[cfg(desktop)]
+mod shutdown;
+#[cfg(desktop)]
 mod tagger;
 #[cfg(desktop)]
 mod update;

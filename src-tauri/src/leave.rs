@@ -2,7 +2,7 @@
 //! waits for a safe end first. F9 has nothing to do with either: it hides at once.
 
 use crate::db::Lib;
-use crate::{files, media, safe, secure, tagger};
+use crate::{files, media, safe, secure, shutdown, tagger};
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
@@ -23,11 +23,15 @@ pub fn unsaved_now() -> bool {
 /// It's gone, or doesn't matter any more (F9).
 pub fn forget_unsaved() {
     UNSAVED.store(false, Ordering::SeqCst);
+    shutdown::saved();
 }
 
 #[tauri::command]
 pub fn unsaved(on: bool) {
     UNSAVED.store(on, Ordering::SeqCst);
+    if !on {
+        shutdown::saved();
+    }
 }
 
 #[tauri::command]
@@ -42,8 +46,9 @@ pub fn leave_now(window: WebviewWindow) {
     let _ = window.close();
 }
 
-/// The window was asked to close: has the page ask. If it doesn't within a second, Hizou closes as ever.
-pub fn ask(win: &tauri::Window) {
+/// The window was asked to close, or Windows shuts down (shutdown.rs): has the page ask. If it doesn't within `patience`,
+/// Hizou closes as ever.
+pub fn ask(win: &WebviewWindow, patience: Duration) {
     ASKED.store(false, Ordering::SeqCst);
     if win.is_minimized().unwrap_or(false) {
         let _ = win.unminimize();
@@ -52,7 +57,7 @@ pub fn ask(win: &tauri::Window) {
     let _ = win.emit("leave", ());
     let win = win.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(1));
+        std::thread::sleep(patience);
         if !ASKED.load(Ordering::SeqCst) {
             forget_unsaved();
             let _ = win.close();

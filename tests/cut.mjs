@@ -140,7 +140,11 @@ try {
   await h.key('Escape', 'Escape', 27); await h.calm();
   check('leaving asks first', /Leave without saving/.test(await text('.hz-dialog')));
   await shot('4-leaving');
-  await button('Leave', '.hz-dialog'); await h.calm();
+  await button('Go on cutting', '.hz-dialog'); await h.calm();
+  check('a shutdown of Windows waits for a cut', !h.mayShutDown()); await h.until(`document.querySelector('.hz-dialog')?.textContent.includes('Close Hizou')`);
+  await button('Go on cutting', '.hz-dialog'); await h.calm();
+  await h.key('Escape', 'Escape', 27); await h.calm(); await button('Leave', '.hz-dialog'); await h.calm();
+  check('and for nothing else', h.mayShutDown());
   check('and leaves', !(await has('.hz-cutter')));
 
   // Joining

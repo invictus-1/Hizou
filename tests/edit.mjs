@@ -157,6 +157,12 @@ try {
   check('closing the window asks first', h.app.exitCode === null && (await h.run(`return document.querySelector('.hz-editor [role=dialog]').textContent.includes('Close Hizou')`)));
   check('an update waits too', /Save or leave/.test(await h.invoke('install_update').then(() => '', (e) => e.message)));
   await button('Keep editing'); await h.calm(); check('and it can go on', (await has('.hz-editor')) && h.app.exitCode === null);
+  // Windows shuts down: it's told to wait, and the same question comes. With nothing unsaved it isn't held up.
+  check('a shutdown waits for an edit', !h.mayShutDown()); await h.until(`document.querySelector('.hz-editor [role=dialog]')`);
+  await button('Keep editing'); await h.calm(); check('and the edit is still there', (await has('.hz-editor')) && h.app.exitCode === null);
+  await h.key('Escape', 'Escape', 27); await h.calm(); await button('Leave'); await h.calm();
+  check('nothing unsaved: it goes on', h.mayShutDown() && h.app.exitCode === null);
+  await h.key('e', 'KeyE', 69); await editorReady(); await h.key('r', 'KeyR', 82); await h.calm();
   check('no errors on the page', h.errors.length === 0, h.errors.join(' | '));
   shutWindow(); await h.until(`document.querySelector('.hz-editor [role=dialog]')`);
   const gone = new Promise((r) => h.app.once('exit', r)); await button('Close Hizou').catch(() => {});

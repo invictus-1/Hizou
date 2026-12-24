@@ -1,6 +1,6 @@
 //! Hizou on the PC: the window, the commands and starting up.
 
-use crate::{ai, clip, db, dupes, edit, files, folderhost, gate, import, leave, library, media, player, safe, scan, secure, tagger, tags, trash, trouble, update, vault, win, winstate};
+use crate::{ai, clip, db, dupes, edit, files, folderhost, gate, import, leave, library, media, player, safe, scan, secure, shutdown, tagger, tags, trash, trouble, update, vault, win, winstate};
 use crate::db::Lib;
 use crate::problem_list::Problem;
 use crate::problems::{self, note, Detail};
@@ -527,6 +527,9 @@ pub fn run() {
             winstate::restore(&win);
             let own = app.handle().clone();
             let _ = win::AT_SHUTDOWN.set(Box::new(move || winstate::save(&own)));
+            // (More patience than for a close: everything on the PC ends at once then.)
+            let own = win.clone();
+            shutdown::listen(win.hwnd().map_or(0, |h| h.0 as isize), move || leave::ask(&own, Duration::from_secs(10)));
             let own = app.handle().clone();
             let _ = win::AT_KEYBOARD.set(Box::new(move || pass_the_keyboard_on(&own)));
             winstate::show_anyway(&win, quitting);
@@ -558,7 +561,9 @@ pub fn run() {
             tauri::WindowEvent::CloseRequested { api, .. } if leave::unsaved_now() => {
                 win::close_asked();
                 api.prevent_close();
-                leave::ask(win);
+                if let Some(w) = win.get_webview_window("main") {
+                    leave::ask(&w, Duration::from_secs(1));
+                }
             }
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 quit(win::close_asked());
