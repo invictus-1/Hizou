@@ -73,8 +73,10 @@ export async function launch(data, { exe = 'src-tauri/target/release/hizou.exe',
   };
   /** Nobody will answer any more. */
   const over = (why) => { for (const r of waiting.values()) r({ result: { exceptionDetails: { text: why, exception: { value: why } } } }); waiting.clear(); };
-  ws.onclose = () => over('Hizou is closed');
-  const send = (method, params = {}) => new Promise((r, no) => { if (ws.readyState > 1) return no(new Error('Hizou is closed')); waiting.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+  /** How it ended: 0 is a normal end, a big number a crash, nothing at all means only its page is gone. */
+  const gone = () => `Hizou is closed (${app.exitCode === null && app.signalCode === null ? 'the program itself still runs' : `it ended with ${app.signalCode ?? app.exitCode}`})`;
+  ws.onclose = () => setTimeout(() => over(gone()), 300);
+  const send = (method, params = {}) => new Promise((r, no) => { if (ws.readyState > 1) return setTimeout(() => no(new Error(gone())), 300); waiting.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
   await send('Inspector.enable'); await send('Runtime.enable'); await send('Log.enable'); await send('Network.enable');
   const run = async (code) => {
     let late;
