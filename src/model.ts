@@ -1,6 +1,7 @@
 // The library in memory. Everything the UI shows is sorted and filtered from here, so it never
 // waits on the database.
 import { invoke } from '@tauri-apps/api/core';
+import { counted, key, locale, num, tr, trn } from './words';
 
 export type Row = {
   id: number; item: number; video: boolean; main: boolean; folder: number; name: string; title: string | null;
@@ -82,12 +83,12 @@ export function retag(lib: Library, items: number[], tag: number, on: boolean): 
   return { ...lib, ...withCounts({ ...lib, edits }) };
 }
 
-const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const names = new Intl.Collator(locale(), { numeric: true, sensitivity: 'base' });
 export const label = (r: Row) => r.title || r.name.replace(/\.[^.]+$/, '');
 
 /** `<Vault>` is on no disk. Where a path is shown, it reads like a folder's name. */
 export const inVault = (path: string) => /^\/?<Vault>(?=[\\/]|$)/.test(path);
-export const shownPath = (path: string) => path.replace(/^\/?<Vault>(?=[\\/]|$)/, 'Vault');
+export const shownPath = (path: string) => path.replace(/^\/?<Vault>(?=[\\/]|$)/, tr('Vault'));
 /** The folder that all the others are in. There's none before the first file goes in. */
 export const vaultTop = (lib: Library) => [...lib.folders.values()].find((f) => f.safe === 1 && f.parent == null);
 
@@ -98,7 +99,7 @@ export async function loadLibrary(): Promise<Library> {
   const shut = new Map<number, string>(v.roots.filter((r: Root) => r.private).map((r: Root) => [r.id, r.path]));
   for (const [id, root, parent, name, path] of v.folders) {
     const safe = !inVault(path) ? 0 : served && !path.startsWith('/') ? 2 : 1, hidden = !shut.has(root) ? 0 : shut.get(root) === path ? 1 : 2;
-    folders.set(id, { id, root, parent, name: safe === 2 && parent == null ? 'Vault on the PC' : name, path: shownPath(path), safe, hidden, kids: [], videos: 0, images: 0, size: 0, modified: 0, created: 0, added: 0, played: 0, plays: 0, o: 0, dur: 0, cover: null });
+    folders.set(id, { id, root, parent, name: safe && parent == null ? (safe === 2 ? tr('Vault on the PC') : tr('Vault')) : name, path: shownPath(path), safe, hidden, kids: [], videos: 0, images: 0, size: 0, modified: 0, created: 0, added: 0, played: 0, plays: 0, o: 0, dur: 0, cover: null });
   }
   const inCollection = new Map<number, number[]>();
   for (const [c, item] of v.collectionItems) (inCollection.get(c) ?? inCollection.set(c, []).get(c)!).push(item);
@@ -156,8 +157,8 @@ export function newCovers(made: number[][]) {
 
 /* ---------- Sorting ---------- */
 export const SORTS = {
-  name: 'Name', modified: 'Date modified', created: 'Date created', added: 'Date added', played: 'Last played',
-  plays: 'Most played', o: 'O-count', dur: 'Length', size: 'Size', random: 'Shuffle',
+  name: tr('Name'), modified: tr('Date modified'), created: tr('Date created'), added: tr('Date added'), played: tr('Last played'),
+  plays: tr('Most played'), o: tr('O-count'), dur: tr('Length'), size: tr('Size'), random: tr('Shuffle'),
 } as const;
 export type SortKey = keyof typeof SORTS;
 export type Sort = { by: SortKey; desc: boolean; seed: number };
@@ -292,14 +293,15 @@ export const clock = (s: number) => {
   return h ? `${h}:${pad(m)}:${pad(t % 60)}` : `${m}:${pad(t % 60)}`;
 };
 export const bytes = (n: number) => {
-  const i = n < 1024 ? 0 : Math.min(4, Math.floor(Math.log2(n) / 10));
-  return `${(n / 1024 ** i).toFixed(i > 1 && n / 1024 ** i < 100 ? 1 : 0)} ${['B', 'KB', 'MB', 'GB', 'TB'][i]}`;
+  const i = n < 1024 ? 0 : Math.min(4, Math.floor(Math.log2(n) / 10)), more = i > 1 && n / 1024 ** i < 100 ? 1 : 0;
+  return tr([key('{n} B'), key('{n} KB'), key('{n} MB'), key('{n} GB'), key('{n} TB')][i], { n: num(n / 1024 ** i, { minimumFractionDigits: more, maximumFractionDigits: more, useGrouping: false }) });
 };
-/** Dates go with the words around them, and those are English for now. */
-export const WORDS = navigator.languages.find((l) => l.startsWith('en')) ?? 'en';
-const day = new Intl.DateTimeFormat(WORDS, { year: 'numeric', month: 'short', day: 'numeric' });
-const minute = new Intl.DateTimeFormat(WORDS, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+// Dates go with the words around them.
+const day = new Intl.DateTimeFormat(locale(), { year: 'numeric', month: 'short', day: 'numeric' });
+const minute = new Intl.DateTimeFormat(locale(), { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 export const date = (ms: number) => (ms ? day.format(ms) : '');
 export const dateTime = (ms: number) => minute.format(ms);
-export const many = (n: number, one: string, more = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : more}`;
+const THINGS = { file: counted('{n} files'), folder: counted('{n} folders'), video: counted('{n} videos'), image: counted('{n} images'), play: counted('{n} plays'), tag: counted('{n} tags'), match: counted('{n} matches') };
+/** A number of things on its own. In a sentence, the whole sentence is translated. */
+export const many = (n: number, what: keyof typeof THINGS) => trn(THINGS[what], n);
 export const quality = (r: Row) => { const s = Math.min(r.w, r.h); return s >= 2160 ? '4K' : s >= 1440 ? '1440p' : s >= 1080 ? '1080p' : s >= 720 ? '720p' : ''; };

@@ -14,6 +14,8 @@
 mod alt;
 mod guard;
 mod webview2;
+#[path = "../../../src-tauri/src/words.rs"]
+mod words;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -78,7 +80,7 @@ struct Payload {
 
 impl Payload {
     fn open() -> std::io::Result<Payload> {
-        let bad = || std::io::Error::new(ErrorKind::InvalidData, "this setup file is incomplete, download it again");
+        let bad = || std::io::Error::new(ErrorKind::InvalidData, words::tr("This setup file is incomplete. Download it again."));
         let mut exe = File::open(std::env::current_exe()?)?;
         let end = exe.seek(SeekFrom::End(-20)).map_err(|_| bad())?;
         let mut tail = [0u8; 20];
@@ -105,7 +107,7 @@ impl Payload {
     fn unpack(mut self, dir: &Path, progress: impl Fn(f32)) -> std::io::Result<()> {
         self.exe.seek(SeekFrom::Start(self.start))?;
         let total = self.total() as f32;
-        let wrong = |e: String| std::io::Error::new(ErrorKind::InvalidData, format!("this setup file is damaged, download it again ({e})"));
+        let wrong = |e: String| std::io::Error::new(ErrorKind::InvalidData, words::fill("This setup file is damaged. Download it again. ({e})", &[("e", &e)]));
         let source = std::io::BufReader::with_capacity(1 << 20, (&mut self.exe).take(self.len));
         let mut stream = ruzstd::decoding::StreamingDecoder::new(source).map_err(|e| wrong(e.to_string()))?;
         let mut buf = vec![0u8; 1 << 20];
@@ -180,6 +182,8 @@ struct Info {
     size_mb: f32,
     /// The world shown last time (ui/worlds.js).
     world: String,
+    lang: &'static str,
+    words: serde_json::Value,
 }
 
 #[derive(Serialize, Clone)]
@@ -204,6 +208,8 @@ fn info(state: State<AppState>) -> Info {
         installed: RegKey::predef(HKEY_CURRENT_USER).open_subkey(UNINSTALL_KEY).and_then(|k| k.get_value("DisplayVersion")).ok(),
         size_mb: Payload::open().map(|p| p.total() as f32 / 1_048_576.0).unwrap_or(0.0),
         world: fs::read_to_string(install_dir().join(WORLD)).unwrap_or_default(),
+        lang: words::now().tag(),
+        words: words::all(words::now()),
     }
 }
 
@@ -214,7 +220,7 @@ fn in_use(exe: &Path) -> bool {
 }
 
 fn err<E: std::fmt::Display>(what: &str) -> impl FnOnce(E) -> String + '_ {
-    move |e| format!("{what}: {e}")
+    move |e| words::fill("{what}: {e}", &[("what", &words::tr(what)), ("e", &e)])
 }
 
 #[tauri::command]
@@ -300,12 +306,12 @@ fn refresh_icons() {
 }
 
 fn make_link(exe: &Path, at: &Path) -> Result<(), String> {
-    let _parents = guard::chain(at.parent().ok_or("Missing shortcut folder")?, true).map_err(err("Check the shortcut folder"))?;
+    let _parents = guard::chain(at.parent().ok_or_else(|| words::tr("There is no folder for the shortcut."))?, true).map_err(err("Check the shortcut folder"))?;
     let (reserved, tmp) = guard::stage(at).map_err(err("Could not reserve a shortcut"))?;
-    let mut link = mslnk::ShellLink::new(exe).map_err(|e| format!("Couldn't create a shortcut: {e:?}"))?;
+    let mut link = mslnk::ShellLink::new(exe).map_err(|e| err("Couldn't create a shortcut")(format!("{e:?}")))?;
     link.set_working_dir(exe.parent().map(|p| p.display().to_string()));
-    link.set_name(Some("Your video and image library".into()));
-    link.create_lnk(&tmp).map_err(|e| format!("Couldn't create a shortcut: {e:?}"))?;
+    link.set_name(Some(words::tr("Your video and image library")));
+    link.create_lnk(&tmp).map_err(|e| err("Couldn't create a shortcut")(format!("{e:?}")))?;
     drop(reserved);
     fs::rename(tmp, at).map_err(err("Could not save the shortcut"))
 }
@@ -404,7 +410,7 @@ fn launch() -> Result<(), String> {
         .creation_flags(DETACHED_PROCESS)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("Couldn't start Hizou: {e}"))
+        .map_err(err("Couldn't start Hizou"))
 }
 
 /// By closing the window. Ended with the window still there, its browser holds on to its folder in Temp.
@@ -530,6 +536,8 @@ fn main() {
     // A setup runs from Downloads, where anything can lie next to it. Windows parts only come from Windows.
     const SYSTEM32: u32 = 0x800;
     unsafe { SetDefaultDllDirectories(SYSTEM32) };
+    // As chosen in Hizou, if it was here before, or else as Windows.
+    words::start(&library_dir(), None);
     let me = std::env::current_exe().ok();
     let named_uninstaller = me.as_ref().and_then(|p| p.file_name()).is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(UNINSTALLER));
     let has = |flag: &str| std::env::args().any(|a| a == flag);
@@ -571,11 +579,11 @@ fn main() {
             }
             let config = app.config().app.windows.first().cloned().expect("window config");
             let window = WebviewWindowBuilder::from_config(app.handle(), &config)?
-                .title(match mode {
+                .title(words::tr(match mode {
                     Mode::Install => "Hizou Setup",
                     Mode::Update => "Updating Hizou",
                     Mode::Uninstall => "Uninstall Hizou",
-                })
+                }))
                 // Keep the setup's WebView data out of the install folder.
                 .data_directory(browser)
                 .build()?;

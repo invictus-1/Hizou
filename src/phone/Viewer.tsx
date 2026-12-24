@@ -10,6 +10,7 @@ import { cx, IconButton } from '../ui';
 import { useBack } from './back';
 import { Still } from './Still';
 import { editable } from '../edit/Editor';
+import { tr } from '../words';
 
 const GAP = 16, MOST = 8, EASE = 'transform 220ms cubic-bezier(.2,.8,.2,1)';
 type Point = { x: number; y: number };
@@ -131,19 +132,19 @@ export function Viewer({ enter, lib, rows, i, setI, film, onClose, favorite, det
   // The page number stays right while scrolling.
   const track = () => { const el = document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest<HTMLElement>('[data-p]'); if (el) setI(Number(el.dataset.p)); };
   return (
-    <div ref={shell} className={cx('ph-viewer', !bars && 'bare')} role="dialog" aria-label="Image viewer">
+    <div ref={shell} className={cx('ph-viewer', !bars && 'bare')} role="dialog" aria-label={tr('Image viewer')}>
       {strip ? <div ref={reel} className="ph-reel" onScroll={track} onClick={() => setBars(!bars)}>{rows.map((p, n) => !p.video && <img key={p.id} data-p={n} src={fileUrl(lib, p)} alt="" loading="lazy" style={{ aspectRatio: p.w && p.h ? `${p.w} / ${p.h}` : '3 / 4' }} />)}</div>
         : <div className="ph-stagehand" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}><div ref={belt} className="ph-belt">
           {[-1, 0, 1].map((by) => rows[i + by] && <div key={rows[i + by].id} data-at={by} className={cx('ph-one', by === 0 && 'hz-page')} style={{ transform: `translateX(calc(${by * 100}% + ${by * GAP}px))` }}><Still lib={lib} r={rows[i + by]} play={by === 0 ? () => play(rows[i]) : undefined} /></div>)}</div></div>}
-      <div className="ph-vbar top"><IconButton icon="back" label="Back" onClick={close} /><span>{label(r)}</span><em>{(i + 1).toLocaleString()} / {rows.length.toLocaleString()}</em></div>
+      <div className="ph-vbar top"><IconButton icon="back" label={tr('Back')} onClick={close} /><span>{label(r)}</span><em>{(i + 1).toLocaleString()} / {rows.length.toLocaleString()}</em></div>
       <div className="ph-vbar low">
         {film && !strip && rows.length > 1 && <Filmstrip {...{ lib, rows }} at={i} go={setI} />}<div className="ph-vacts">
-        <IconButton icon={r.fav ? 'heart-on' : 'heart'} label={r.fav ? 'Remove from favorites' : 'Add to favorites'} active={r.fav} onClick={() => favorite(r)} />
-        <IconButton icon="plus" label="Add one to the O-count" onClick={() => invoke('count_o', { item: r.item, up: true }).then(() => say('Counted'), say)} />
-        {rows.some((x) => x !== r && !x.video) && !r.video && <IconButton icon={strip ? 'image' : 'list'} label={strip ? 'One page at a time' : 'Scroll all pages'} onClick={() => setStrip(!strip)} />}
-        {!strip && editable(r, true) && <IconButton icon="pen" label="Edit" onClick={() => edit(r)} />}
-        {del && <IconButton icon="trash" label="Delete" onClick={() => del(r)} />}
-        <IconButton icon="info" label="Details" onClick={() => details(r)} /></div></div>
+        <IconButton icon={r.fav ? 'heart-on' : 'heart'} label={r.fav ? tr('Remove from favorites') : tr('Add to favorites')} active={r.fav} onClick={() => favorite(r)} />
+        <IconButton icon="plus" label={tr('Add one to the O-count')} onClick={() => invoke('count_o', { item: r.item, up: true }).then(() => say(tr('Counted')), say)} />
+        {rows.some((x) => x !== r && !x.video) && !r.video && <IconButton icon={strip ? 'image' : 'list'} label={strip ? tr('One page at a time') : tr('Scroll all pages')} onClick={() => setStrip(!strip)} />}
+        {!strip && editable(r, true) && <IconButton icon="pen" label={tr('Edit')} onClick={() => edit(r)} />}
+        {del && <IconButton icon="trash" label={tr('Delete')} onClick={() => del(r)} />}
+        <IconButton icon="info" label={tr('Details')} onClick={() => details(r)} /></div></div>
     </div>
   );
 }

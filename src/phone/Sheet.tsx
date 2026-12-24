@@ -44,9 +44,9 @@ export function Sheet({ title, tall, children, onClose }: { title: string; tall?
 }
 
 /** A row of choices, all in view. */
-export function Choice<T extends string | number>({ label, value, options, onChange }: { label: string; value: T; options: Array<[T, string]>; onChange: (v: T) => void }) {
+export function Choice<T extends string | number>({ label, bare, value, options, onChange }: { label: string; /** What stands above it says so already. */ bare?: boolean; value: T; options: Array<[T, string]>; onChange: (v: T) => void }) {
   return (
-    <div className="ph-choice"><span>{label}</span><div role="radiogroup" aria-label={label}>
+    <div className="ph-choice">{!bare && <span>{label}</span>}<div role="radiogroup" aria-label={label}>
       {options.map(([k, name]) => <button key={k} type="button" role="radio" aria-checked={value === k} onClick={() => onChange(k)}>{name}</button>)}</div></div>
   );
 }

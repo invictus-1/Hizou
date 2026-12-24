@@ -1,5 +1,6 @@
 // Small shared pieces, in the suite's look (Gazou's design tokens).
 import React, { useLayoutEffect, useRef, useState } from 'react';
+import { keys, lang } from './words';
 
 export const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(' ');
 
@@ -104,7 +105,7 @@ export function Menu({ x, y, items, onDone }: { x: number; y: number; items: Men
       <div ref={ref} className="gz-menu hz-menu" role="menu" style={at} onKeyDown={move}>
         {items.map((it, i) => it === '-' ? <div key={i} className="gz-menu-sep" /> : (
           <button key={i} type="button" role="menuitem" className="gz-menu-item" onClick={() => { onDone(); it.run(); }}>
-            <Icon name={it.icon} /><span className="gz-menu-item-label">{it.label}</span>{it.keys && <kbd className="gz-kbd">{it.keys}</kbd>}
+            <Icon name={it.icon} /><span className="gz-menu-item-label">{it.label}</span>{it.keys && <kbd className="gz-kbd">{keys(it.keys)}</kbd>}
           </button>
         ))}
       </div>
@@ -124,7 +125,7 @@ export function Dialog({ title, children, onClose }: { title: string; children: 
 export function Ticker({ n }: { n: number }) {
   const was = useRef(n), by = Math.sign(n - was.current);
   useLayoutEffect(() => { was.current = n; });
-  return <b className="hz-ticker"><span key={n} className={cx(by > 0 && 'up', by < 0 && 'down')}>{n.toLocaleString()}</span></b>;
+  return <b className="hz-ticker"><span key={n} className={cx(by > 0 && 'up', by < 0 && 'down')}>{n.toLocaleString(lang)}</span></b>;
 }
 
 /** State that is remembered between runs. */

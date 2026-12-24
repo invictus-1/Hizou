@@ -54,7 +54,7 @@ object Finger {
     /** Asks for the finger, then encrypts the password. `done` gets the result, or why there is none. */
     fun keep(activity: Activity, secret: String, done: (String?, String?) -> Unit) {
         val cipher = try { Cipher.getInstance(HOW).apply { init(Cipher.ENCRYPT_MODE, fresh()) } } catch (e: Exception) { drop(); return done(null, "broken") }
-        ask(activity, "Open Hizou with your fingerprint", cipher, done) { c ->
+        ask(activity, activity.said(R.string.finger_keep), cipher, done) { c ->
             val text = c.doFinal(secret.toByteArray())
             Base64.encodeToString(byteArrayOf(c.iv.size.toByte()) + c.iv + text, Base64.NO_WRAP)
         }
@@ -71,12 +71,12 @@ object Finger {
         } catch (e: Exception) {
             return done(null, "gone")
         }
-        ask(activity, "Open Hizou", cipher, done) { c -> String(c.doFinal(all, 1 + all[0], all.size - 1 - all[0])) }
+        ask(activity, activity.said(R.string.finger_open), cipher, done) { c -> String(c.doFinal(all, 1 + all[0], all.size - 1 - all[0])) }
     }
 
     private fun ask(activity: Activity, title: String, cipher: Cipher, done: (String?, String?) -> Unit, use: (Cipher) -> String) {
         val turn = activity.mainExecutor
-        val ask = BiometricPrompt.Builder(activity).setTitle(title).setNegativeButton("Use the password", turn) { _, _ -> done(null, "") }
+        val ask = BiometricPrompt.Builder(activity).setTitle(title).setNegativeButton(activity.said(R.string.finger_password), turn) { _, _ -> done(null, "") }
         if (Build.VERSION.SDK_INT >= 29) ask.setConfirmationRequired(false)
         if (Build.VERSION.SDK_INT >= 30) ask.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
         try {

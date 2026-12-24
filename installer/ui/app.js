@@ -1,4 +1,5 @@
 // Hizou Setup front end. Plain JS: the Tauri API comes from window.__TAURI__.
+import { dress, key, speak, tr } from './words.js';
 import { anyWorld, gate, scene, worldOf } from './worlds.js';
 
 const { invoke } = window.__TAURI__.core;
@@ -12,8 +13,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, reduced ? 0 : ms));
 
 // What each part of the work is called, and the least time it stays on screen. Part n is over once
 // the backend reports step n.
-const INSTALL = [['Checking Hizou is closed', 500], ['Unpacking Hizou and its player', 2400], ['Adding shortcuts', 600], ['Finishing up', 500]];
-const REMOVE = [['Checking Hizou is closed', 500], ['Removing shortcuts', 600], ['Removing Hizou', 1100], ['Finishing up', 500]];
+const INSTALL = [[key('Checking Hizou is closed'), 500], [key('Unpacking Hizou and its player'), 2400], [key('Adding shortcuts'), 600], [key('Finishing up'), 500]];
+const REMOVE = [[key('Checking Hizou is closed'), 500], [key('Removing shortcuts'), 600], [key('Removing Hizou'), 1100], [key('Finishing up'), 500]];
 
 let info, busy = false, retry = null;
 
@@ -62,7 +63,7 @@ async function run(parts, removing, job) {
   let before = 0;
   for (let i = 0; i < parts.length && !failed; i++) {
     const [label, ms] = parts[i];
-    $('progStep').textContent = label;
+    $('progStep').textContent = tr(label);
     const start = performance.now();
     await new Promise((resolve) => {
       const tick = () => {
@@ -90,7 +91,7 @@ async function go(removing) {
   room.classList.remove('cheer', 'trouble');
   if (!removing) room.classList.remove('lit');
   const updating = info.mode === 'update';
-  $('progTitle').textContent = removing ? 'Packing up' : updating ? `Updating to ${info.version}` : 'Getting it ready';
+  $('progTitle').textContent = removing ? tr('Packing up') : updating ? tr('Updating to {version}', { version: info.version }) : tr('Getting it ready');
   setProgress(0, removing);
   show('s-progress');
   await wait(400);
@@ -108,12 +109,12 @@ async function go(removing) {
     show('s-removed', 1100);
   } else if (updating) {
     room.classList.add('lit', 'cheer');
-    $('progStep').textContent = 'Opening Hizou';
+    $('progStep').textContent = tr('Opening Hizou');
     await wait(1300);
     launch();
   } else {
     room.classList.add('lit', 'cheer');
-    $('doneLead').textContent = info.has_library ? 'Your library is where you left it.' : 'Open it to bring your Stash library over, or add a folder.';
+    $('doneLead').textContent = info.has_library ? tr('Your library is where you left it.') : tr('Open it to bring your Stash library over, or add a folder.');
     show('s-done');
   }
 }
@@ -122,8 +123,8 @@ function fail(err, again) {
   retry = again;
   $('btnRetry').hidden = !again;
   room.classList.add('trouble');
-  $('errTitle').textContent = err === 'in_use' ? 'Hizou is open' : 'Something went wrong';
-  $('errText').textContent = err === 'in_use' ? 'Close it, then try again.' : err;
+  $('errTitle').textContent = err === 'in_use' ? tr('Hizou is open') : tr('Something went wrong');
+  $('errText').textContent = err === 'in_use' ? tr('Close it, then try again.') : err;
   show('s-error');
 }
 
@@ -145,23 +146,25 @@ const newer = (a, b) => { const [x, y] = [a, b].map((v) => v.split('.').map(Numb
 
 async function start() {
   info = await invoke('info');
+  speak(info.lang, info.words);
+  dress();
   // A different world each time. Removing shows the one it came in with.
   enter(info.mode === 'uninstall' ? worldOf(info.world) : anyWorld(info.world));
   $('whereText').textContent = info.dir;
   $('libraryText').textContent = info.library;
   const removing = info.mode === 'uninstall';
   if (removing) {
-    $('barTitle').textContent = 'Uninstall Hizou';
+    $('barTitle').textContent = tr('Uninstall Hizou');
     setProgress(0, true);
     room.classList.add('lit');
   } else if (info.mode === 'update') {
-    $('barTitle').textContent = 'Updating Hizou';
+    $('barTitle').textContent = tr('Updating Hizou');
   } else {
-    $('barTitle').textContent = `Hizou Setup ${info.version}`;
+    $('barTitle').textContent = tr('Hizou Setup {version}', { version: info.version });
     if (info.installed) {
-      const same = info.installed === info.version, older = newer(info.installed, info.version);
-      $('welcomeLead').textContent = same ? `Hizou ${info.installed} is already installed. Install it again to repair it. Your library stays.` : older ? `Hizou ${info.installed} is installed, and this is the older ${info.version}. Your library stays, but you don't need this one.` : `Hizou ${info.installed} is installed. This updates it to ${info.version}. Your library stays.`;
-      $('btnInstall').textContent = same ? 'Reinstall' : older ? 'Install the older one' : 'Update';
+      const same = info.installed === info.version, older = newer(info.installed, info.version), at = { old: info.installed, new: info.version };
+      $('welcomeLead').textContent = same ? tr('Hizou {old} is already installed. Install it again to repair it. Your library stays.', at) : older ? tr("Hizou {old} is installed, and this is the older {new}. Your library stays, but you don't need this one.", at) : tr('Hizou {old} is installed. This updates it to {new}. Your library stays.', at);
+      $('btnInstall').textContent = same ? tr('Reinstall') : older ? tr('Install the older one') : tr('Update');
     }
   }
   await document.fonts.ready;

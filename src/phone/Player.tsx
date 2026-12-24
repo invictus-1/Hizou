@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Filmstrip } from '../Filmstrip';
-import { clock, WORDS, type Library, type Row } from '../model';
+import { clock, type Library, type Row } from '../model';
 import { hearts, still } from '../motion';
 import { sheetOf, shotsOf, type Shot } from '../Panels';
 import { cx, Icon, IconButton, Ticker } from '../ui';
@@ -12,6 +12,7 @@ import { useBack } from './back';
 import { Scenes } from './Scenes';
 import { Choice, Sheet } from './Sheet';
 import { Still } from './Still';
+import { lang, locale, tr } from '../words';
 
 export type Playing = { title: string; plays: number; o: number; index: number; total: number; marks: Array<{ t: number; name: string }>; resumed: boolean; autoplay: boolean; repeat: boolean };
 type Time = { pos: number; dur: number; paused: boolean; end: boolean; busy: boolean; w: number | null; h: number | null; speed: number | null };
@@ -19,8 +20,8 @@ type Track = { id: number; type: string; lang?: string; title?: string; selected
 
 const tell = (what: string, value?: string | number) => invoke('player_do', { what, value: value == null ? null : String(value) }).catch(() => {});
 const SPEEDS: Array<[number, string]> = [[0.5, '0.5×'], [0.75, '0.75×'], [1, '1×'], [1.25, '1.25×'], [1.5, '1.5×'], [2, '2×']];
-const trackName = (t: Track, n: number) => [t.title, t.lang && languageOf(t.lang)].filter(Boolean).join(', ') || `Track ${n + 1}`;
-const languageOf = (code: string) => { try { return new Intl.DisplayNames(WORDS, { type: 'language' }).of(code) ?? code; } catch { return code; } };
+const trackName = (t: Track, n: number) => [t.title, t.lang && languageOf(t.lang)].filter(Boolean).join(', ') || tr('Track {n}', { n: n + 1 });
+const languageOf = (code: string) => { try { return new Intl.DisplayNames(locale(), { type: 'language' }).of(code) ?? code; } catch { return code; } };
 
 /** The little picture for a moment, above the finger. */
 function Peek({ shots, item, at, t }: { shots: Shot[]; item: number; at: number; t: number }) {
@@ -147,7 +148,7 @@ export function Player({ lib, info, row, rows, i, go, film, scenes, setScenes, f
   const sound = tracks.filter((x) => x.type === 'audio'), subs = tracks.filter((x) => x.type === 'sub');
   const choose = (what: 'aid' | 'sid', id: number) => { tell(what, id || 'no'); setTracks(tracks.map((x) => (x.type === (what === 'aid' ? 'audio' : 'sub') ? { ...x, selected: x.id === id } : x))); };
   return (
-    <div className={cx('ph-player', !seen && 'bare')} role="dialog" aria-label="Video player">
+    <div className={cx('ph-player', !seen && 'bare')} role="dialog" aria-label={tr('Video player')}>
       {hidden && row && <div className="ph-panel"><Still lib={lib} r={row} /></div>}
       <div ref={dusk} className="ph-dusk" />
       <div ref={side} className="ph-sides">{!away && [-1, 1].map((by) => rows[i + by] && <div key={rows[i + by].id} className="ph-panel" style={{ transform: `translateX(${by * 100}%)` }}><Still lib={lib} r={rows[i + by]} /></div>)}</div>
@@ -155,34 +156,34 @@ export function Player({ lib, info, row, rows, i, go, film, scenes, setScenes, f
       <div className="ph-hand" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} />
       {jump !== 0 && <div className={cx('ph-jump', jump < 0 ? 'l' : 'r')}><Icon name={jump < 0 ? 'back' : 'next'} size={30} />{Math.abs(jump)} s</div>}
       {fast && <div className="ph-fastnote">2×</div>}
-      {time.busy && !time.paused && drag == null && <div className="ph-spin" role="status" aria-label="Loading" />}
-      <div className="ph-vbar top"><IconButton icon="back" label="Close the video" onClick={() => tell('close')} /><span>{info.title.replace(/\.[^.\s]{2,4}$/, '')}</span>{rows.length > 1 && <em>{(i + 1).toLocaleString()} / {rows.length.toLocaleString()}</em>}{row && <IconButton icon="info" label="Details" onClick={() => details(row)} />}<IconButton icon="settings" label="Speed, sound and subtitles" onClick={openMore} /></div>
+      {time.busy && !time.paused && drag == null && <div className="ph-spin" role="status" aria-label={tr('Loading')} />}
+      <div className="ph-vbar top"><IconButton icon="back" label={tr('Close the video')} onClick={() => tell('close')} /><span>{info.title.replace(/\.[^.\s]{2,4}$/, '')}</span>{rows.length > 1 && <em>{(i + 1).toLocaleString(lang)} / {rows.length.toLocaleString(lang)}</em>}{row && <IconButton icon="info" label={tr('Details')} onClick={() => details(row)} />}<IconButton icon="settings" label={tr('Speed, sound and subtitles')} onClick={openMore} /></div>
       <div className={cx('ph-mid', jump !== 0 && 'away')}>
-        {info.total > 1 && <button type="button" className="ph-round" aria-label="The video before" disabled={info.index <= 1} onClick={() => tell('prev')}><Icon name="last" /></button>}
-        <button type="button" className="ph-round big" aria-label={time.end ? 'Play again' : time.paused ? 'Play' : 'Pause'} onClick={toggle}><Icon name={time.end ? 'again' : time.paused ? 'play' : 'pause'} /></button>
-        {info.total > 1 && <button type="button" className="ph-round" aria-label="The next video" disabled={info.index >= info.total} onClick={() => tell('next')}><Icon name="following" /></button>}</div>
+        {info.total > 1 && <button type="button" className="ph-round" aria-label={tr('The video before')} disabled={info.index <= 1} onClick={() => tell('prev')}><Icon name="last" /></button>}
+        <button type="button" className="ph-round big" aria-label={time.end ? tr('Play again') : time.paused ? tr('Play') : tr('Pause')} onClick={toggle}><Icon name={time.end ? 'again' : time.paused ? 'play' : 'pause'} /></button>
+        {info.total > 1 && <button type="button" className="ph-round" aria-label={tr('The next video')} disabled={info.index >= info.total} onClick={() => tell('next')}><Icon name="following" /></button>}</div>
       <div className="ph-low">
-        {from && <button type="button" className="ph-pill" onClick={() => { seek(0); setFrom(false); }}>Carried on where you stopped. Start over?</button>}
-        <div className="ph-acts">{row && <IconButton icon={row.fav ? 'heart-on' : 'heart'} label={row.fav ? 'Remove from favorites' : 'Add to favorites'} active={row.fav} onClick={() => favorite(row)} />}
-          <button type="button" className="ph-o" aria-label="Add one to the O-count" onClick={() => { hearts(); tell('o'); }}>O <Ticker n={info.o} /></button><span />
-          {del && row && <IconButton icon="trash" label="Delete" onClick={() => del(row)} />}
-          <IconButton icon="fill" label={fill ? 'Show the whole picture' : 'Fill the screen'} active={fill} onClick={() => { setFill(!fill); tell('fill', fill ? 'no' : 'yes'); }} />
-          <IconButton icon="turn" label="Turn the picture" onClick={turn} /></div>
+        {from && <button type="button" className="ph-pill" onClick={() => { seek(0); setFrom(false); }}>{tr('Carried on where you stopped. Start over?')}</button>}
+        <div className="ph-acts">{row && <IconButton icon={row.fav ? 'heart-on' : 'heart'} label={row.fav ? tr('Remove from favorites') : tr('Add to favorites')} active={row.fav} onClick={() => favorite(row)} />}
+          <button type="button" className="ph-o" aria-label={tr('Add one to the O-count')} onClick={() => { hearts(); tell('o'); }}>O <Ticker n={info.o} /></button><span />
+          {del && row && <IconButton icon="trash" label={tr('Delete')} onClick={() => del(row)} />}
+          <IconButton icon="fill" label={fill ? tr('Show the whole picture') : tr('Fill the screen')} active={fill} onClick={() => { setFill(!fill); tell('fill', fill ? 'no' : 'yes'); }} />
+          <IconButton icon="turn" label={tr('Turn the picture')} onClick={turn} /></div>
         <div className="ph-time"><span>{clock(pos)}</span>
-          <div ref={line} className="ph-line" role="slider" tabIndex={0} aria-label="Where in the video" aria-valuemin={0} aria-valuemax={Math.round(time.dur)} aria-valuenow={Math.round(pos)} aria-valuetext={clock(pos)}
+          <div ref={line} className="ph-line" role="slider" tabIndex={0} aria-label={tr('Where in the video')} aria-valuemin={0} aria-valuemax={Math.round(time.dur)} aria-valuenow={Math.round(pos)} aria-valuetext={clock(pos)}
             onPointerDown={(e) => { g.current.kind = ''; e.currentTarget.setPointerCapture(e.pointerId); scrub(place(e)); }} onPointerMove={(e) => { if (held.current != null) scrub(place(e)); }} onPointerUp={release} onPointerCancel={release}>
             <i style={{ width: `${part}%` }} />{info.marks.map((m) => time.dur > 0 && <u key={m.t} style={{ left: `${(m.t / time.dur) * 100}%` }} />)}<b style={{ left: `${part}%` }} />
             {drag != null && <span className="ph-at" style={{ left: `clamp(75px, ${part}%, calc(100% - 75px))` }}>{shots.length > 0 && row && <Peek {...{ shots }} item={row.item} at={row.modified} t={drag} />}{clock(drag)}</span>}</div>
           <span>{clock(time.dur)}</span></div>
         {scenes && shots.length > 1 && row && <Scenes {...{ shots, pos }} item={row.item} at={row.modified} dur={time.dur} go={(to) => seek(to)} touched={wake} />}
         {film && rows.length > 1 && <Filmstrip {...{ lib, rows }} at={i} go={(to) => next.current(to)} touched={wake} />}</div>
-      {more && <Sheet title="This video" onClose={() => setMore(false)}>
-        <Choice label="Speed" value={speed} options={SPEEDS} onChange={(v) => { setSpeed(v); tell('speed', v); }} />
-        {sound.length > 1 && <Choice label="Sound" value={sound.find((x) => x.selected)?.id ?? 0} options={sound.map((x, n) => [x.id, trackName(x, n)])} onChange={(v) => choose('aid', v)} />}
-        {subs.length > 0 && <Choice label="Subtitles" value={subs.find((x) => x.selected)?.id ?? 0} options={[[0, 'Off'], ...subs.map((x, n): [number, string] => [x.id, trackName(x, n)])]} onChange={(v) => choose('sid', v)} />}
-        {info.marks.length > 0 && <div className="ph-choice"><span>Markers</span><div>{info.marks.map((m) => <button key={m.t} type="button" onClick={() => { seek(m.t); setMore(false); }}>{clock(m.t)} {m.name}</button>)}</div></div>}
-        {shots.length > 1 && <Choice label="Moments of the video" value={scenes ? 1 : 0} options={[[1, 'Show them'], [0, 'Leave them out']]} onChange={(v) => setScenes(!!v)} />}
-        <Choice label="When it ends" value={info.repeat ? 2 : info.autoplay ? 1 : 0} options={[[0, 'Stop'], [1, 'Play the next one'], [2, 'Play it again']]} onChange={(v) => { if ((v === 2) !== info.repeat) tell('repeat'); if (v !== 2 && !!v !== info.autoplay) tell('autoplay'); }} />
+      {more && <Sheet title={tr('This video')} onClose={() => setMore(false)}>
+        <Choice label={tr('Speed')} value={speed} options={SPEEDS} onChange={(v) => { setSpeed(v); tell('speed', v); }} />
+        {sound.length > 1 && <Choice label={tr('Sound')} value={sound.find((x) => x.selected)?.id ?? 0} options={sound.map((x, n) => [x.id, trackName(x, n)])} onChange={(v) => choose('aid', v)} />}
+        {subs.length > 0 && <Choice label={tr('Subtitles')} value={subs.find((x) => x.selected)?.id ?? 0} options={[[0, tr('Off')], ...subs.map((x, n): [number, string] => [x.id, trackName(x, n)])]} onChange={(v) => choose('sid', v)} />}
+        {info.marks.length > 0 && <div className="ph-choice"><span>{tr('Markers')}</span><div>{info.marks.map((m) => <button key={m.t} type="button" onClick={() => { seek(m.t); setMore(false); }}>{clock(m.t)} {m.name}</button>)}</div></div>}
+        {shots.length > 1 && <Choice label={tr('Moments of the video')} value={scenes ? 1 : 0} options={[[1, tr('Show them')], [0, tr('Leave them out')]]} onChange={(v) => setScenes(!!v)} />}
+        <Choice label={tr('When it ends')} value={info.repeat ? 2 : info.autoplay ? 1 : 0} options={[[0, tr('Stop')], [1, tr('Play the next one')], [2, tr('Play it again')]]} onChange={(v) => { if ((v === 2) !== info.repeat) tell('repeat'); if (v !== 2 && !!v !== info.autoplay) tell('autoplay'); }} />
       </Sheet>}
     </div>
   );

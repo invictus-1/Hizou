@@ -1,0 +1,9566 @@
+{
+ "-tag||typed into the search: a minus and a tag": {
+  "at": [
+   "src/Panels.tsx:357"
+  ],
+  "hint": "typed into the search: a minus and a tag"
+ },
+ "1 to 6": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "1080p and up": {
+  "at": [
+   "src/App.tsx:609",
+   "src/phone/Wall.tsx:84"
+  ]
+ },
+ "5 seconds (Ctrl: 1 minute)": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "5 to 20 min": {
+  "at": [
+   "src/phone/Wall.tsx:83"
+  ]
+ },
+ "720p and up": {
+  "at": [
+   "src/App.tsx:609",
+   "src/phone/Wall.tsx:84"
+  ]
+ },
+ "A different file is using a tagger name. Hizou kept it.": {
+  "at": [
+   "src-tauri/src/tagger.rs:277"
+  ]
+ },
+ "A different one every time": {
+  "at": [
+   "src/App.tsx:459",
+   "src/Panels.tsx:442",
+   "src/phone/Settings.tsx:19"
+  ]
+ },
+ "A drive is connected now. Open Hizou again to see its images full size.": {
+  "at": [
+   "src/App.tsx:208"
+  ]
+ },
+ "A file and an encrypted copy": {
+  "at": [
+   "src/Panels.tsx:97"
+  ]
+ },
+ "A folder can't go into itself.": {
+  "at": [
+   "src-tauri/src/safe.rs:138"
+  ]
+ },
+ "A longer job": {
+  "at": [
+   "src-tauri/src/problem_list.rs:33"
+  ]
+ },
+ "A name can't have any of these in it: < > : \" / \\ | ? *": {
+  "at": [
+   "src-tauri/src/safe.rs:77"
+  ]
+ },
+ "A storehouse on your phone": {
+  "at": [
+   "src/phone/Setup.tsx:34"
+  ]
+ },
+ "A tag needs a name.": {
+  "at": [
+   "src-tauri/src/tags.rs:185"
+  ]
+ },
+ "A to Z": {
+  "at": [
+   "src/App.tsx:590"
+  ]
+ },
+ "A video": {
+  "at": [
+   "src/Panels.tsx:445"
+  ]
+ },
+ "A video couldn't be opened.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:29"
+  ]
+ },
+ "A video you open from the library always plays at once.": {
+  "at": [
+   "src/Panels.tsx:448"
+  ]
+ },
+ "Add a fingerprint in your phone's own settings first.": {
+  "at": [
+   "src/phone/Settings.tsx:64"
+  ]
+ },
+ "Add a folder": {
+  "at": [
+   "src/Panels.tsx:347",
+   "src/Panels.tsx:430"
+  ]
+ },
+ "Add a tag": {
+  "at": [
+   "src/App.tsx:622",
+   "src/Panels.tsx:78",
+   "src/Panels.tsx:78"
+  ]
+ },
+ "Add a tag to the selected files": {
+  "at": [
+   "src/App.tsx:622"
+  ]
+ },
+ "Add an encrypted copy": {
+  "at": [
+   "src/phone/Safe.tsx:27"
+  ]
+ },
+ "Add encrypted copies": {
+  "at": [
+   "src/phone/Safe.tsx:42"
+  ]
+ },
+ "Add folders": {
+  "at": [
+   "src/App.tsx:559",
+   "src/phone/Settings.tsx:74"
+  ]
+ },
+ "Add folders to Hizou": {
+  "at": [
+   "src/App.tsx:450"
+  ]
+ },
+ "Add folders…": {
+  "at": [
+   "src/App.tsx:472"
+  ]
+ },
+ "Add one to the O-count": {
+  "at": [
+   "src/App.tsx:435",
+   "src/Panels.tsx:123",
+   "src/phone/Player.tsx:168",
+   "src/phone/Viewer.tsx:143"
+  ]
+ },
+ "Add the folders your videos and images are in. Your files stay where they are.": {
+  "at": [
+   "src/Panels.tsx:346"
+  ]
+ },
+ "Add this folder": {
+  "at": [
+   "src/phone/Own.tsx:29"
+  ]
+ },
+ "Add to favorites": {
+  "at": [
+   "src/App.tsx:434",
+   "src/Files.tsx:62",
+   "src/Panels.tsx:110",
+   "src/phone/Player.tsx:167",
+   "src/phone/Viewer.tsx:142"
+  ]
+ },
+ "Add {n} folders": {
+  "at": [
+   "src/phone/Own.tsx:29"
+  ],
+  "forms": [
+   "Add {n} folder",
+   "Add {n} folders"
+  ]
+ },
+ "Added": {
+  "at": [
+   "src/Browse.tsx:59",
+   "src/Panels.tsx:96"
+  ]
+ },
+ "Added {name} to {n} files.": {
+  "at": [
+   "src/App.tsx:415"
+  ],
+  "forms": [
+   "Added {name} to {n} file.",
+   "Added {name} to {n} files."
+  ]
+ },
+ "Adding new files": {
+  "at": [
+   "src-tauri/src/scan.rs:409"
+  ]
+ },
+ "Adding shortcuts": {
+  "at": [
+   "installer/ui/app.js:16"
+  ]
+ },
+ "Adding…": {
+  "at": [
+   "src/phone/Own.tsx:29"
+  ]
+ },
+ "After 15 minutes": {
+  "at": [
+   "src/phone/Settings.tsx:60"
+  ]
+ },
+ "After 30 days they go for good. If Hizou wasn't opened for over a month, they wait another 30.": {
+  "at": [
+   "src/Bin.tsx:99"
+  ]
+ },
+ "After 5 minutes": {
+  "at": [
+   "src/phone/Settings.tsx:60"
+  ]
+ },
+ "After a minute": {
+  "at": [
+   "src/phone/Settings.tsx:60"
+  ]
+ },
+ "All": {
+  "at": [
+   "src/phone/Wall.tsx:41"
+  ]
+ },
+ "All move at once": {
+  "at": [
+   "src/phone/Wall.tsx:79"
+  ]
+ },
+ "All the same size": {
+  "at": [
+   "src/phone/Wall.tsx:77"
+  ]
+ },
+ "Allow reading files": {
+  "at": [
+   "src/phone/Settings.tsx:66",
+   "src/phone/Setup.tsx:37"
+  ]
+ },
+ "Allow them": {
+  "at": [
+   "src/phone/Settings.tsx:80"
+  ]
+ },
+ "Also at {path}": {
+  "at": [
+   "src/Panels.tsx:129"
+  ]
+ },
+ "Also encrypted": {
+  "at": [
+   "src/phone/Safe.tsx:15",
+   "src/phone/Safe.tsx:15"
+  ]
+ },
+ "Also show nearly the same: versions of a picture with small changes": {
+  "at": [
+   "src/Duplicates.tsx:93"
+  ]
+ },
+ "Alt+Shift+← →, or drag": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Alt+←, mouse back": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "Among your recent apps it's always blank.": {
+  "at": [
+   "src/phone/Settings.tsx:81"
+  ]
+ },
+ "An antivirus may have stopped it. Download Hizou from its GitHub page.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:42"
+  ]
+ },
+ "An earlier Hizou on this phone left encrypted files behind.": {
+  "at": [
+   "src/phone/Settings.tsx:83"
+  ]
+ },
+ "An earlier Hizou on this phone left encrypted files.": {
+  "at": [
+   "src/phone/Safe.tsx:41"
+  ]
+ },
+ "An earlier Hizou on this phone left them. If you still know their password, open them first, and the new ones go with them. If not, Hizou makes a second folder and leaves that one alone.": {
+  "at": [
+   "src/phone/Safe.tsx:110"
+  ]
+ },
+ "An earlier Hizou on this phone left them. Your password opens them again": {
+  "at": [
+   "src/phone/Setup.tsx:44"
+  ]
+ },
+ "An earlier version of a picture couldn't be opened. It's damaged, or was encrypted with other keys, so it stays as it is.": {
+  "at": [
+   "src-tauri/src/secure.rs:2609"
+  ]
+ },
+ "An encrypted copy of your PC's library opens here too, next to what's on the phone.": {
+  "at": [
+   "src/phone/Settings.tsx:87"
+  ]
+ },
+ "An encrypted copy you put on this phone": {
+  "at": [
+   "src/phone/Setup.tsx:46"
+  ]
+ },
+ "An image": {
+  "at": [
+   "src/Panels.tsx:445"
+  ]
+ },
+ "An older copy of this list is still readable on your disk, because another program has it open. Hizou keeps trying to delete it.": {
+  "at": [
+   "src/Problems.tsx:34"
+  ]
+ },
+ "An ordinary file that was deleted along with it is still in the Windows Recycle Bin, until you empty that too.": {
+  "at": [
+   "src/Bin.tsx:110"
+  ]
+ },
+ "And again": {
+  "at": [
+   "src/Panels.tsx:397"
+  ]
+ },
+ "Android doesn't let Hizou read your files any more, so nothing new can be shown.": {
+  "at": [
+   "src/phone/Settings.tsx:66"
+  ]
+ },
+ "Android doesn't let Hizou read your files any more. Allow it again in Hizou's settings.": {
+  "at": [
+   "src-tauri/src/phone/own.rs:252"
+  ]
+ },
+ "Another app is using the clipboard. Try again.": {
+  "at": [
+   "src-tauri/src/files.rs:98"
+  ]
+ },
+ "Another app trimmed this video before, so it begins at {time}.": {
+  "at": [
+   "src/cut/Cutter.tsx:292"
+  ]
+ },
+ "Another folder": {
+  "at": [
+   "src/Store.tsx:96"
+  ]
+ },
+ "Another folder…": {
+  "at": [
+   "src/Files.tsx:103",
+   "src/phone/Own.tsx:28"
+  ]
+ },
+ "Another program is using the files in {1}, so encryption couldn't be turned off completely. Close that program and Hizou, rename library.vdb in that folder, and start Hizou again.": {
+  "at": [
+   "src-tauri/src/secure.rs:831"
+  ]
+ },
+ "Any": {
+  "at": [
+   "src/App.tsx:606",
+   "src/App.tsx:607",
+   "src/App.tsx:608",
+   "src/App.tsx:609",
+   "src/App.tsx:610",
+   "src/phone/Wall.tsx:81",
+   "src/phone/Wall.tsx:82",
+   "src/phone/Wall.tsx:83",
+   "src/phone/Wall.tsx:84"
+  ]
+ },
+ "Anywhere: go to Settings or any other page": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "Arrow (Shift: straight)": {
+  "at": [
+   "src/edit/Markup.tsx:209"
+  ]
+ },
+ "Arrows, Enter": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "As it is ({shortNow}p)": {
+  "at": [
+   "src/cut/Cutter.tsx:290"
+  ]
+ },
+ "As they are": {
+  "at": [
+   "src/phone/Safe.tsx:15"
+  ]
+ },
+ "At once": {
+  "at": [
+   "src/phone/Settings.tsx:60"
+  ]
+ },
+ "Audio: {what}": {
+  "at": [
+   "src-tauri/src/player.rs:393",
+   "src-tauri/player/player.lua:489"
+  ]
+ },
+ "Automatic tagging doesn't use these any more. Click one to allow it again.": {
+  "at": [
+   "src/Tags.tsx:128"
+  ]
+ },
+ "Automatic tags": {
+  "at": [
+   "src/Tags.tsx:78",
+   "src-tauri/src/problem_list.rs:36"
+  ]
+ },
+ "Autoplay": {
+  "at": [
+   "src-tauri/src/player.rs:394",
+   "src-tauri/player/player.lua:397",
+   "src-tauri/player/player.lua:431"
+  ]
+ },
+ "Autoplay off": {
+  "at": [
+   "src-tauri/src/player.rs:395",
+   "src-tauri/player/player.lua:527"
+  ]
+ },
+ "Autoplay on: the next tab plays when this one ends": {
+  "at": [
+   "src-tauri/src/player.rs:396",
+   "src-tauri/player/player.lua:527"
+  ]
+ },
+ "Autoplay on: the next video plays when this one ends": {
+  "at": [
+   "src-tauri/src/player.rs:397",
+   "src-tauri/player/player.lua:527"
+  ]
+ },
+ "Autoplay: the next video plays when one ends": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Back": {
+  "at": [
+   "src/App.tsx:583",
+   "src/phone/Own.tsx:24",
+   "src/phone/Own.tsx:38",
+   "src/phone/Phone.tsx:314",
+   "src/phone/Safe.tsx:67",
+   "src/phone/Safe.tsx:109",
+   "src/phone/Safe.tsx:149",
+   "src/phone/Safe.tsx:161",
+   "src/phone/Settings.tsx:57",
+   "src/phone/Setup.tsx:33",
+   "src/phone/Setup.tsx:58",
+   "src/phone/Setup.tsx:63",
+   "src/phone/Setup.tsx:83",
+   "src/phone/Viewer.tsx:139",
+   "src/phone/Wall.tsx:42"
+  ]
+ },
+ "Back (Esc)": {
+  "at": [
+   "src/Files.tsx:66",
+   "src/Panels.tsx:254"
+  ]
+ },
+ "Back to the library. Your tabs stay open": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Back to where it was": {
+  "at": [
+   "src/Store.tsx:96"
+  ]
+ },
+ "Back to where they were": {
+  "at": [
+   "src/Store.tsx:96"
+  ]
+ },
+ "Back up first…": {
+  "at": [
+   "src/Vault.tsx:53"
+  ]
+ },
+ "Back up now": {
+  "at": [
+   "src/Vault.tsx:141"
+  ]
+ },
+ "Back up somewhere else…": {
+  "at": [
+   "src/Vault.tsx:142"
+  ]
+ },
+ "Back up the vault…": {
+  "at": [
+   "src/Vault.tsx:142",
+   "src/phone/Setup.tsx:59"
+  ]
+ },
+ "Backed up {n} files ({size}).": {
+  "at": [
+   "src/vaultText.ts:62"
+  ],
+  "forms": [
+   "Backed up {n} file ({size}).",
+   "Backed up {n} files ({size})."
+  ]
+ },
+ "Backing up encrypted files": {
+  "at": [
+   "src-tauri/src/secure.rs:1664"
+  ]
+ },
+ "Backing up the library": {
+  "at": [
+   "src-tauri/src/secure.rs:1613"
+  ]
+ },
+ "Before sleep or hibernation, choose “Close and lock”: it waits until everything has a safe end.": {
+  "at": [
+   "src/Vault.tsx:101"
+  ]
+ },
+ "Begin": {
+  "at": [
+   "src/Vault.tsx:78"
+  ]
+ },
+ "Begin encrypting {n} files": {
+  "at": [
+   "src/Vault.tsx:136"
+  ],
+  "forms": [
+   "Begin encrypting {n} file",
+   "Begin encrypting {n} files"
+  ]
+ },
+ "Begins at": {
+  "at": [
+   "src/cut/Cutter.tsx:243"
+  ]
+ },
+ "Bin": {
+  "at": [
+   "src/App.tsx:468",
+   "src/App.tsx:540",
+   "src/App.tsx:572",
+   "src/phone/Phone.tsx:314",
+   "src/phone/Settings.tsx:91",
+   "src/phone/Wall.tsx:66"
+  ]
+ },
+ "Blur, to hide names, faces or numbers": {
+  "at": [
+   "src/edit/Markup.tsx:213"
+  ]
+ },
+ "Brightness": {
+  "at": [
+   "src/edit/Editor.tsx:25"
+  ]
+ },
+ "Bring back": {
+  "at": [
+   "src/Panels.tsx:170"
+  ]
+ },
+ "Bringing a library over from Stash": {
+  "at": [
+   "src-tauri/src/problem_list.rs:34"
+  ]
+ },
+ "Bringing over covers and previews": {
+  "at": [
+   "src-tauri/src/import.rs:528"
+  ]
+ },
+ "Brought back. The one it replaced is kept for 30 days.": {
+  "at": [
+   "src/Bin.tsx:64",
+   "src/Panels.tsx:163"
+  ]
+ },
+ "Brush": {
+  "at": [
+   "src/edit/Markup.tsx:216"
+  ]
+ },
+ "Busiest month: {n}": {
+  "at": [
+   "src/Panels.tsx:286"
+  ]
+ },
+ "Can't be reached. Is the SD card in?": {
+  "at": [
+   "src/phone/Settings.tsx:68"
+  ]
+ },
+ "Cancel": {
+  "at": [
+   "src/App.tsx:633",
+   "src/Files.tsx:103",
+   "src/Store.tsx:72",
+   "src/Store.tsx:114",
+   "src/Store.tsx:119",
+   "src/Tags.tsx:142",
+   "src/Vault.tsx:26",
+   "src/Vault.tsx:78",
+   "src/Vault.tsx:89",
+   "src/cut/Join.tsx:39",
+   "src/cut/Tools.tsx:77",
+   "src/phone/Safe.tsx:200"
+  ]
+ },
+ "Carried on where you stopped. Start over?": {
+  "at": [
+   "src/phone/Player.tsx:166"
+  ]
+ },
+ "Carry on tagging": {
+  "at": [
+   "src/Tags.tsx:82"
+  ]
+ },
+ "Change PIN": {
+  "at": [
+   "src/Panels.tsx:439"
+  ]
+ },
+ "Change it": {
+  "at": [
+   "src/phone/Safe.tsx:138",
+   "src/phone/Safe.tsx:152"
+  ]
+ },
+ "Change password": {
+  "at": [
+   "src/Panels.tsx:398"
+  ]
+ },
+ "Change the PIN": {
+  "at": [
+   "src/phone/Safe.tsx:134",
+   "src/phone/Settings.tsx:78"
+  ]
+ },
+ "Change the colours": {
+  "at": [
+   "src/cut/Tools.tsx:30"
+  ]
+ },
+ "Change the colours?": {
+  "at": [
+   "src/cut/Tools.tsx:26"
+  ]
+ },
+ "Change the password": {
+  "at": [
+   "src/phone/Safe.tsx:149",
+   "src/phone/Settings.tsx:62"
+  ]
+ },
+ "Change world": {
+  "at": [
+   "src/Home.tsx:154",
+   "src/phone/Hall.tsx:38",
+   "src/phone/Phone.tsx:348"
+  ]
+ },
+ "Change world…": {
+  "at": [
+   "src/App.tsx:471"
+  ]
+ },
+ "Change {name}": {
+  "at": [
+   "src/Tags.tsx:125"
+  ]
+ },
+ "Characters": {
+  "at": [
+   "src/Tags.tsx:107"
+  ]
+ },
+ "Check every file": {
+  "at": [
+   "src/Vault.tsx:143",
+   "src/phone/Safe.tsx:204"
+  ]
+ },
+ "Check for changes": {
+  "at": [
+   "src/Panels.tsx:430"
+  ]
+ },
+ "Check for updates": {
+  "at": [
+   "src/App.tsx:473",
+   "src/Home.tsx:158",
+   "src/Panels.tsx:376"
+  ]
+ },
+ "Check that its drive is connected. If other programs can't play it either, the file is damaged.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:29"
+  ]
+ },
+ "Check that the disk isn't full and that no other program is using Hizou's folder, then start Hizou again.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:23"
+  ]
+ },
+ "Check that the disk isn't full, then try again.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:31",
+   "src-tauri/src/problem_list.rs:32"
+  ]
+ },
+ "Check that the disk isn't full.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:25",
+   "src-tauri/src/problem_list.rs:40"
+  ]
+ },
+ "Check the disk if it happens again.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:24"
+  ]
+ },
+ "Check the installation and data folders for links or unexpected files.": {
+  "at": [
+   "installer/src-tauri/src/guard.rs:36"
+  ]
+ },
+ "Check the installation folder": {
+  "at": [
+   "installer/src-tauri/src/main.rs:232",
+   "installer/src-tauri/src/main.rs:388"
+  ]
+ },
+ "Check the internet connection and try again.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:39"
+  ]
+ },
+ "Check the internet connection, or try again later.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:38"
+  ]
+ },
+ "Check the shortcut folder": {
+  "at": [
+   "installer/src-tauri/src/main.rs:309"
+  ]
+ },
+ "Check twice a day": {
+  "at": [
+   "src/Panels.tsx:377"
+  ]
+ },
+ "Checked {n} files.": {
+  "at": [
+   "src/vaultText.ts:59"
+  ],
+  "forms": [
+   "Checked {n} file.",
+   "Checked {n} files."
+  ]
+ },
+ "Checking": {
+  "at": [
+   "src-tauri/src/clip.rs:349"
+  ]
+ },
+ "Checking Hizou is closed": {
+  "at": [
+   "installer/ui/app.js:16",
+   "installer/ui/app.js:17"
+  ]
+ },
+ "Checking encrypted files": {
+  "at": [
+   "src-tauri/src/secure.rs:1526"
+  ]
+ },
+ "Checking for updates…": {
+  "at": [
+   "src/App.tsx:457"
+  ]
+ },
+ "Checking that they fit together…": {
+  "at": [
+   "src/cut/Join.tsx:38"
+  ]
+ },
+ "Checking which way up photos are": {
+  "at": [
+   "src-tauri/src/media.rs:148"
+  ]
+ },
+ "Checking your folders…": {
+  "at": [
+   "src/Panels.tsx:331"
+  ]
+ },
+ "Checking…": {
+  "at": [
+   "src/Home.tsx:158",
+   "src/Panels.tsx:376"
+  ]
+ },
+ "Choose a PIN": {
+  "at": [
+   "src/Panels.tsx:438",
+   "src/phone/Safe.tsx:134",
+   "src/phone/Settings.tsx:78"
+  ]
+ },
+ "Choose a folder for the encrypted files first.": {
+  "at": [
+   "src-tauri/src/secure.rs:367",
+   "src-tauri/src/secure.rs:368"
+  ]
+ },
+ "Choose a folder on this phone or its SD card.": {
+  "at": [
+   "src-tauri/src/phone/own.rs:172"
+  ]
+ },
+ "Choose a folder outside the vault, best on another drive.": {
+  "at": [
+   "src-tauri/src/secure.rs:1603"
+  ]
+ },
+ "Choose a folder outside {r}, which is in your library.": {
+  "at": [
+   "src-tauri/src/secure.rs:434"
+  ]
+ },
+ "Choose a folder…": {
+  "at": [
+   "src/Vault.tsx:125"
+  ]
+ },
+ "Choose a password": {
+  "at": [
+   "src/Panels.tsx:396",
+   "src/phone/Safe.tsx:68"
+  ]
+ },
+ "Choose another folder": {
+  "at": [
+   "src/Panels.tsx:337"
+  ]
+ },
+ "Choose another folder.": {
+  "at": [
+   "src-tauri/src/safe.rs:1856"
+  ]
+ },
+ "Choose another name. It can't begin with a dot, and 120 letters is the longest.": {
+  "at": [
+   "src-tauri/src/safe.rs:80"
+  ]
+ },
+ "Choose one with the button below.": {
+  "at": [
+   "src/Files.tsx:102"
+  ]
+ },
+ "Choose the folder that has stash-go.sqlite in it.": {
+  "at": [
+   "src/Panels.tsx:335"
+  ]
+ },
+ "Choose the folder you copied from your PC. The ones Hizou can open have a gate in front of them.": {
+  "at": [
+   "src/phone/Setup.tsx:64"
+  ]
+ },
+ "Choose this phone or its SD card.": {
+  "at": [
+   "src-tauri/src/phone/own.rs:453"
+  ]
+ },
+ "Choose which folders to show": {
+  "at": [
+   "src/phone/Setup.tsx:45"
+  ]
+ },
+ "Choose {name}": {
+  "at": [
+   "src/phone/Own.tsx:43"
+  ]
+ },
+ "Clear": {
+  "at": [
+   "src/App.tsx:612",
+   "src/phone/Wall.tsx:45"
+  ]
+ },
+ "Click to keep this one too": {
+  "at": [
+   "src/Duplicates.tsx:48"
+  ]
+ },
+ "Clockwork": {
+  "at": [
+   "src/worlds.ts:7"
+  ]
+ },
+ "Close": {
+  "at": [
+   "src/Tabs.tsx:57",
+   "src/cut/Cutter.tsx:251",
+   "src/edit/Editor.tsx:200",
+   "src-tauri/src/player.rs:398",
+   "src-tauri/player/player.lua:304",
+   "installer/ui/index.html",
+   "installer/ui/index.html",
+   "installer/ui/index.html",
+   "installer/ui/index.html"
+  ]
+ },
+ "Close (Esc)": {
+  "at": [
+   "src/cut/Cutter.tsx:251",
+   "src/edit/Editor.tsx:200"
+  ]
+ },
+ "Close Hizou": {
+  "at": [
+   "src/cut/Cutter.tsx:299",
+   "src/edit/Editor.tsx:274"
+  ]
+ },
+ "Close Hizou and open it again.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:20",
+   "src-tauri/src/problem_list.rs:21"
+  ]
+ },
+ "Close Stash and start it again.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:34"
+  ]
+ },
+ "Close a tab (right-click it for more)": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Close all": {
+  "at": [
+   "src/Tabs.tsx:76"
+  ]
+ },
+ "Close and lock": {
+  "at": [
+   "src/App.tsx:475",
+   "src/App.tsx:577"
+  ]
+ },
+ "Close details": {
+  "at": [
+   "src/Panels.tsx:103"
+  ]
+ },
+ "Close it before sleep or hibernation.": {
+  "at": [
+   "src/Vault.tsx:101"
+  ]
+ },
+ "Close it, then try again.": {
+  "at": [
+   "installer/ui/app.js:127"
+  ]
+ },
+ "Close now": {
+  "at": [
+   "src/App.tsx:649"
+  ]
+ },
+ "Close the gates": {
+  "at": [
+   "src/phone/Hall.tsx:27"
+  ]
+ },
+ "Close the gates now": {
+  "at": [
+   "src/phone/Settings.tsx:61"
+  ]
+ },
+ "Close the others": {
+  "at": [
+   "src/Tabs.tsx:58",
+   "src-tauri/src/player.rs:399",
+   "src-tauri/player/player.lua:305"
+  ]
+ },
+ "Close the video": {
+  "at": [
+   "src/phone/Player.tsx:160"
+  ]
+ },
+ "Close this window and open Hizou normally, without Run as administrator. This also applies to setup and removal.": {
+  "at": [
+   "src-tauri/src/win.rs:313"
+  ]
+ },
+ "Close this window and open Hizou's setup normally, without Run as administrator. This also applies to Hizou and to removing it.": {
+  "at": [
+   "installer/src-tauri/src/webview2.rs:59"
+  ]
+ },
+ "Close those to the right": {
+  "at": [
+   "src/Tabs.tsx:59",
+   "src-tauri/src/player.rs:400",
+   "src-tauri/player/player.lua:306"
+  ]
+ },
+ "Close {name}": {
+  "at": [
+   "src/App.tsx:73",
+   "src/Tabs.tsx:75"
+  ]
+ },
+ "Closes everything and asks for the password again": {
+  "at": [
+   "src/App.tsx:575"
+  ]
+ },
+ "Collections": {
+  "at": [
+   "src/App.tsx:561"
+  ]
+ },
+ "Colour": {
+  "at": [
+   "src/edit/Markup.tsx:240"
+  ]
+ },
+ "Come back here and choose it.": {
+  "at": [
+   "src/phone/Setup.tsx:59"
+  ]
+ },
+ "Coming from Stash? Bring your library over with its plays, O-counts, resume points, covers and previews. Stash itself isn't changed.": {
+  "at": [
+   "src/Panels.tsx:348"
+  ]
+ },
+ "Compare": {
+  "at": [
+   "src/App.tsx:624",
+   "src/Duplicates.tsx:59",
+   "src/Files.tsx:66"
+  ]
+ },
+ "Compare images": {
+  "at": [
+   "src/Files.tsx:65"
+  ]
+ },
+ "Compare {n} images": {
+  "at": [
+   "src/App.tsx:430"
+  ],
+  "forms": [
+   "Compare {n} image",
+   "Compare {n} images"
+  ]
+ },
+ "Comparing and removing originals": {
+  "at": [
+   "src-tauri/src/secure.rs:1171"
+  ]
+ },
+ "Comparing what looks alike": {
+  "at": [
+   "src-tauri/src/dupes.rs:278",
+   "src-tauri/src/dupes.rs:292"
+  ]
+ },
+ "Continue watching": {
+  "at": [
+   "src/App.tsx:34",
+   "src/Home.tsx:79",
+   "src/phone/Wall.tsx:18",
+   "src/phone/Wall.tsx:66"
+  ]
+ },
+ "Continue||a door on the phone, leads to what was begun": {
+  "at": [
+   "src/phone/Hall.tsx:33"
+  ],
+  "hint": "a door on the phone, leads to what was begun"
+ },
+ "Contrast": {
+  "at": [
+   "src/edit/Editor.tsx:25"
+  ]
+ },
+ "Copied": {
+  "at": [
+   "src/Panels.tsx:208"
+  ]
+ },
+ "Copied {n} files ({size}) into the vault.": {
+  "at": [
+   "src/vaultText.ts:55"
+  ],
+  "forms": [
+   "Copied {n} file ({size}) into the vault.",
+   "Copied {n} files ({size}) into the vault."
+  ]
+ },
+ "Copied {n} files. Paste them anywhere.": {
+  "at": [
+   "src/App.tsx:394"
+  ],
+  "forms": [
+   "Copied {n} file. Paste it anywhere.",
+   "Copied {n} files. Paste them anywhere."
+  ]
+ },
+ "Copied.": {
+  "at": [
+   "src/Problems.tsx:30"
+  ]
+ },
+ "Copied. It stays out of the clipboard history.": {
+  "at": [
+   "src/Panels.tsx:404",
+   "src/Vault.tsx:33"
+  ]
+ },
+ "Copied. Paste it into a drawing app.": {
+  "at": [
+   "src/App.tsx:441"
+  ]
+ },
+ "Copy": {
+  "at": [
+   "src/App.tsx:440",
+   "src/Panels.tsx:404",
+   "src/Store.tsx:64",
+   "src/Vault.tsx:33"
+  ]
+ },
+ "Copy (Ctrl+C)": {
+  "at": [
+   "src/App.tsx:625"
+  ]
+ },
+ "Copy as a picture": {
+  "at": [
+   "src/App.tsx:441"
+  ]
+ },
+ "Copy files into another app": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "Copy it here": {
+  "at": [
+   "src/Store.tsx:71"
+  ]
+ },
+ "Copy report": {
+  "at": [
+   "src/Problems.tsx:29"
+  ]
+ },
+ "Copy that folder to this phone or its SD card, with a cable for example.": {
+  "at": [
+   "src/phone/Setup.tsx:59"
+  ]
+ },
+ "Copy the vault's folder to another place now and then.": {
+  "at": [
+   "src/Store.tsx:68"
+  ]
+ },
+ "Copy them here": {
+  "at": [
+   "src/Store.tsx:71"
+  ]
+ },
+ "Copy {n} files": {
+  "at": [
+   "src/App.tsx:440"
+  ],
+  "forms": [
+   "Copy {n} file",
+   "Copy {n} files"
+  ]
+ },
+ "Could not encode the image.": {
+  "at": [
+   "src/edit/edit.ts:124"
+  ]
+ },
+ "Could not reserve a shortcut": {
+  "at": [
+   "installer/src-tauri/src/main.rs:310"
+  ]
+ },
+ "Could not save the shortcut": {
+  "at": [
+   "installer/src-tauri/src/main.rs:316"
+  ]
+ },
+ "Couldn't add Hizou to Installed apps": {
+  "at": [
+   "installer/src-tauri/src/main.rs:292"
+  ]
+ },
+ "Couldn't add the uninstaller": {
+  "at": [
+   "installer/src-tauri/src/main.rs:272"
+  ]
+ },
+ "Couldn't clear {1}: {e}": {
+  "at": [
+   "src-tauri/src/phone/bring.rs:233",
+   "src-tauri/src/phone/bring.rs:338"
+  ]
+ },
+ "Couldn't copy it. Hold your finger on the text above instead.": {
+  "at": [
+   "src/Problems.tsx:30"
+  ]
+ },
+ "Couldn't copy it. Select the text above instead.": {
+  "at": [
+   "src/Problems.tsx:30"
+  ]
+ },
+ "Couldn't copy the library: {e}": {
+  "at": [
+   "src-tauri/src/phone/bring.rs:48"
+  ]
+ },
+ "Couldn't copy {1}: {e}": {
+  "at": [
+   "src-tauri/src/secure.rs:1476"
+  ]
+ },
+ "Couldn't create a shortcut": {
+  "at": [
+   "installer/src-tauri/src/main.rs:311",
+   "installer/src-tauri/src/main.rs:314"
+  ]
+ },
+ "Couldn't create {1}: {e}": {
+  "at": [
+   "src-tauri/src/db.rs:154",
+   "src-tauri/src/secure.rs:438"
+  ]
+ },
+ "Couldn't create {dir}: {e}": {
+  "at": [
+   "src-tauri/src/safe.rs:1886"
+  ]
+ },
+ "Couldn't delete {1}: {e}": {
+  "at": [
+   "src-tauri/src/db.rs:363",
+   "src-tauri/src/language.rs:22",
+   "src-tauri/src/safe.rs:607",
+   "src-tauri/src/secure.rs:576",
+   "src-tauri/src/secure.rs:683",
+   "src-tauri/src/secure.rs:1187"
+  ]
+ },
+ "Couldn't download the tagger. Check your internet connection.": {
+  "at": [
+   "src-tauri/src/tagger.rs:298"
+  ]
+ },
+ "Couldn't download the update. Hizou will try again later.": {
+  "at": [
+   "src-tauri/src/update.rs:168"
+  ]
+ },
+ "Couldn't encrypt this file.": {
+  "at": [
+   "src-tauri/src/vault.rs:712"
+  ]
+ },
+ "Couldn't install Hizou": {
+  "at": [
+   "installer/src-tauri/src/main.rs:271"
+  ]
+ },
+ "Couldn't move {1}: {e}": {
+  "at": [
+   "src-tauri/src/db.rs:665",
+   "src-tauri/src/secure.rs:269",
+   "src-tauri/src/secure.rs:543"
+  ]
+ },
+ "Couldn't move {n}: {e}": {
+  "at": [
+   "src-tauri/src/phone/bring.rs:346"
+  ]
+ },
+ "Couldn't open Dōga: {e}": {
+  "at": [
+   "src-tauri/src/player.rs:1329"
+  ]
+ },
+ "Couldn't reach GitHub. Check your internet connection.": {
+  "at": [
+   "src-tauri/src/update.rs:193"
+  ]
+ },
+ "Couldn't read the setup file": {
+  "at": [
+   "installer/src-tauri/src/main.rs:257"
+  ]
+ },
+ "Couldn't read {1}: {e}": {
+  "at": [
+   "src-tauri/src/clip.rs:81",
+   "src-tauri/src/clip.rs:250",
+   "src-tauri/src/clip.rs:881",
+   "src-tauri/src/cut.rs:234",
+   "src-tauri/src/edit.rs:111",
+   "src-tauri/src/edit.rs:378",
+   "src-tauri/src/safe.rs:1478",
+   "src-tauri/src/safe.rs:1808",
+   "src-tauri/src/safe.rs:1905",
+   "src-tauri/src/secure.rs:767",
+   "src-tauri/src/secure.rs:1232",
+   "src-tauri/src/secure.rs:1394",
+   "src-tauri/src/secure.rs:1866",
+   "src-tauri/src/vault.rs:492",
+   "src-tauri/src/vault.rs:505"
+  ]
+ },
+ "Couldn't remove Hizou": {
+  "at": [
+   "installer/src-tauri/src/main.rs:375"
+  ]
+ },
+ "Couldn't save the tagger: {e}": {
+  "at": [
+   "src-tauri/src/tagger.rs:302",
+   "src-tauri/src/tagger.rs:311"
+  ]
+ },
+ "Couldn't save the update: {e}": {
+  "at": [
+   "src-tauri/src/update.rs:204"
+  ]
+ },
+ "Couldn't save {1}: {e}": {
+  "at": [
+   "src-tauri/src/edit.rs:223",
+   "src-tauri/src/secure.rs:524"
+  ]
+ },
+ "Couldn't save {1}: {e}. Another program may be using it.": {
+  "at": [
+   "src-tauri/src/clip.rs:701"
+  ]
+ },
+ "Couldn't seal a file's details.": {
+  "at": [
+   "src-tauri/src/vault.rs:570"
+  ]
+ },
+ "Couldn't seal a picture.": {
+  "at": [
+   "src-tauri/src/vault.rs:442"
+  ]
+ },
+ "Couldn't seal the key.": {
+  "at": [
+   "src-tauri/src/vault.rs:148"
+  ]
+ },
+ "Couldn't start Hizou": {
+  "at": [
+   "installer/src-tauri/src/main.rs:413"
+  ]
+ },
+ "Couldn't start the tagger: {e}": {
+  "at": [
+   "src-tauri/src/tagger.rs:364"
+  ]
+ },
+ "Couldn't start the update: {e}": {
+  "at": [
+   "src-tauri/src/update.rs:284"
+  ]
+ },
+ "Couldn't write": {
+  "at": [
+   "src-tauri/src/make.rs:280"
+  ]
+ },
+ "Couldn't write to {1}. Is there enough room?": {
+  "at": [
+   "src-tauri/src/make.rs:515",
+   "src-tauri/src/make.rs:519"
+  ]
+ },
+ "Couldn't write to {1}: {e}": {
+  "at": [
+   "src-tauri/src/clip.rs:336",
+   "src-tauri/src/secure.rs:1605"
+  ]
+ },
+ "Couldn't write {1}: {e}": {
+  "at": [
+   "src-tauri/src/clip.rs:521",
+   "src-tauri/src/clip.rs:880",
+   "src-tauri/src/clip.rs:939",
+   "src-tauri/src/cut.rs:330",
+   "src-tauri/src/language.rs:20",
+   "src-tauri/src/safe.rs:1909",
+   "src-tauri/src/secure.rs:1391",
+   "src-tauri/src/secure.rs:1574"
+  ]
+ },
+ "Couldn't write {1}: {why}": {
+  "at": [
+   "src-tauri/src/trash.rs:653",
+   "src-tauri/src/trash.rs:704"
+  ]
+ },
+ "Count, or take one back": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Counted": {
+  "at": [
+   "src/Panels.tsx:216",
+   "src/phone/Viewer.tsx:143",
+   "src-tauri/src/player.rs:401",
+   "src-tauri/player/player.lua:521"
+  ]
+ },
+ "Created": {
+  "at": [
+   "src/Browse.tsx:59",
+   "src/Panels.tsx:96"
+  ]
+ },
+ "Crimson manor": {
+  "at": [
+   "src/worlds.ts:7"
+  ]
+ },
+ "Crop": {
+  "at": [
+   "src/cut/Cutter.tsx:281"
+  ]
+ },
+ "Crop and turn": {
+  "at": [
+   "src/edit/Editor.tsx:22"
+  ]
+ },
+ "Cropped": {
+  "at": [
+   "src/cut/Cutter.tsx:281"
+  ]
+ },
+ "Ctrl or Shift+click": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "Ctrl+1 to 9": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Ctrl+C, or drag": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "Ctrl+Tab, Ctrl+1 to 9": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "Ctrl+W, middle-click": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Ctrl+wheel": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Ctrl||key": {
+  "at": [
+   "src-tauri/src/player.rs:402",
+   "src-tauri/player/player.lua:304",
+   "src-tauri/player/player.lua:308"
+  ],
+  "hint": "key"
+ },
+ "Current PIN": {
+  "at": [
+   "src/Panels.tsx:437",
+   "src/Panels.tsx:437"
+  ]
+ },
+ "Current password": {
+  "at": [
+   "src/Panels.tsx:395"
+  ]
+ },
+ "Current password or recovery key": {
+  "at": [
+   "src/Panels.tsx:395"
+  ]
+ },
+ "Cut out from": {
+  "at": [
+   "src/cut/Cutter.tsx:243"
+  ]
+ },
+ "Cut this part out": {
+  "at": [
+   "src/cut/Cutter.tsx:265"
+  ]
+ },
+ "Cutting": {
+  "at": [
+   "src-tauri/src/clip.rs:333",
+   "src-tauri/src/clip.rs:338"
+  ]
+ },
+ "Cutting {name}": {
+  "at": [
+   "src/cut/Cutter.tsx:249"
+  ]
+ },
+ "Date added": {
+  "at": [
+   "src/model.ts:160"
+  ]
+ },
+ "Date created": {
+  "at": [
+   "src/model.ts:160"
+  ]
+ },
+ "Date modified": {
+  "at": [
+   "src/model.ts:160"
+  ]
+ },
+ "Deep sea": {
+  "at": [
+   "src/worlds.ts:7"
+  ]
+ },
+ "Delete": {
+  "at": [
+   "src/App.tsx:445",
+   "src/Duplicates.tsx:50",
+   "src/Duplicates.tsx:100",
+   "src/Files.tsx:116",
+   "src/phone/Ask.tsx:30",
+   "src/phone/Phone.tsx:324",
+   "src/phone/Player.tsx:169",
+   "src/phone/Viewer.tsx:146"
+  ]
+ },
+ "Delete (Del)": {
+  "at": [
+   "src/App.tsx:626"
+  ]
+ },
+ "Delete (the files stay)": {
+  "at": [
+   "src/App.tsx:630"
+  ]
+ },
+ "Delete all": {
+  "at": [
+   "src/Problems.tsx:29"
+  ]
+ },
+ "Delete all exact copies": {
+  "at": [
+   "src/Duplicates.tsx:91"
+  ]
+ },
+ "Delete all exact copies?": {
+  "at": [
+   "src/Duplicates.tsx:98"
+  ]
+ },
+ "Delete for good": {
+  "at": [
+   "src/Bin.tsx:111"
+  ]
+ },
+ "Delete now": {
+  "at": [
+   "src/Bin.tsx:103",
+   "src/Bin.tsx:108"
+  ]
+ },
+ "Delete the originals": {
+  "at": [
+   "src/phone/Safe.tsx:180"
+  ]
+ },
+ "Delete them all": {
+  "at": [
+   "src/Bin.tsx:82"
+  ]
+ },
+ "Delete them for good": {
+  "at": [
+   "src/Vault.tsx:51",
+   "src/phone/Safe.tsx:176"
+  ]
+ },
+ "Delete this folder": {
+  "at": [
+   "src/Store.tsx:131"
+  ]
+ },
+ "Delete {name}": {
+  "at": [
+   "src/Files.tsx:62"
+  ]
+ },
+ "Delete {name} for good?": {
+  "at": [
+   "src/Bin.tsx:109"
+  ]
+ },
+ "Delete {name}?": {
+  "at": [
+   "src/Files.tsx:112",
+   "src/phone/Ask.tsx:23"
+  ]
+ },
+ "Delete {n} files": {
+  "at": [
+   "src/App.tsx:445"
+  ],
+  "forms": [
+   "Delete {n} file",
+   "Delete {n} files"
+  ]
+ },
+ "Delete {n} files for good?": {
+  "at": [
+   "src/Bin.tsx:109"
+  ],
+  "forms": [
+   "Delete {n} file for good?",
+   "Delete {n} files for good?"
+  ]
+ },
+ "Delete {n} files?": {
+  "at": [
+   "src/Files.tsx:112",
+   "src/phone/Ask.tsx:23"
+  ],
+  "forms": [
+   "Delete {n} file?",
+   "Delete {n} files?"
+  ]
+ },
+ "Deleted": {
+  "at": [
+   "src/Bin.tsx:99",
+   "src/Bin.tsx:105"
+  ]
+ },
+ "Deleted: {n} files.": {
+  "at": [
+   "src/Files.tsx:110"
+  ],
+  "forms": [
+   "Deleted: {n} file.",
+   "Deleted: {n} files."
+  ]
+ },
+ "Delete||key": {
+  "at": [
+   "src/Panels.tsx:357"
+  ],
+  "hint": "key"
+ },
+ "Deleting": {
+  "at": [
+   "src-tauri/src/phone/own.rs:366"
+  ]
+ },
+ "Deleting the extra ones frees {size}.": {
+  "at": [
+   "src/Duplicates.tsx:90"
+  ]
+ },
+ "Deleting…": {
+  "at": [
+   "src/Duplicates.tsx:91"
+  ]
+ },
+ "Desktop shortcut": {
+  "at": [
+   "installer/ui/index.html"
+  ]
+ },
+ "Details": {
+  "at": [
+   "src/App.tsx:429",
+   "src/Browse.tsx:51",
+   "src/Browse.tsx:51",
+   "src/Panels.tsx:102",
+   "src/Panels.tsx:103",
+   "src/Panels.tsx:357",
+   "src/phone/Phone.tsx:321",
+   "src/phone/Phone.tsx:338",
+   "src/phone/Player.tsx:160",
+   "src/phone/Viewer.tsx:147"
+  ]
+ },
+ "Did somebody copy your encrypted files together with the old password? A new one doesn't help against that.": {
+  "at": [
+   "src/phone/Safe.tsx:150"
+  ]
+ },
+ "Do you also use Hizou on a PC, with Maximum security?": {
+  "at": [
+   "src/phone/Safe.tsx:70"
+  ]
+ },
+ "Do you use Google Photos, OneDrive or Samsung Cloud?": {
+  "at": [
+   "src/Store.tsx:67",
+   "src/phone/Ask.tsx:28",
+   "src/phone/Safe.tsx:177"
+  ]
+ },
+ "Don't change anything in this folder. If Hizou is ever uninstalled, the folder stays, and Hizou opens it again with your password. Favorites, tags and counts don't come back then.": {
+  "at": [
+   "src/phone/Safe.tsx:201"
+  ]
+ },
+ "Don't encrypt anything": {
+  "at": [
+   "src/phone/Safe.tsx:78"
+  ]
+ },
+ "Done": {
+  "at": [
+   "src/App.tsx:626"
+  ]
+ },
+ "Downloading the tagger: {done} of {total}": {
+  "at": [
+   "src/Tags.tsx:71"
+  ]
+ },
+ "Draw": {
+  "at": [
+   "src/edit/Editor.tsx:22"
+  ]
+ },
+ "Drawn": {
+  "at": [
+   "src/App.tsx:610",
+   "src/phone/Wall.tsx:81"
+  ]
+ },
+ "Duplicates": {
+  "at": [
+   "src/App.tsx:468",
+   "src/App.tsx:540",
+   "src/App.tsx:571",
+   "src/Duplicates.tsx:89"
+  ]
+ },
+ "Dōga isn't installed.": {
+  "at": [
+   "src-tauri/src/player.rs:1328"
+  ]
+ },
+ "Each file is encrypted, read back and compared with its original before anything happens to that.": {
+  "at": [
+   "src/Store.tsx:66"
+  ]
+ },
+ "Each has its own way in, its own place behind it and its own colors. The home page changes them too.": {
+  "at": [
+   "src/Panels.tsx:441"
+  ]
+ },
+ "Each one is kept for 30 days after it was replaced.": {
+  "at": [
+   "src/Panels.tsx:172"
+  ]
+ },
+ "Earlier versions": {
+  "at": [
+   "src/Bin.tsx:100",
+   "src/Panels.tsx:166"
+  ]
+ },
+ "Edit": {
+  "at": [
+   "src/Panels.tsx:112",
+   "src/phone/Viewer.tsx:145"
+  ]
+ },
+ "Edit (E)": {
+  "at": [
+   "src/Panels.tsx:257"
+  ]
+ },
+ "Editing {name}": {
+  "at": [
+   "src/edit/Editor.tsx:198"
+  ]
+ },
+ "Ellipse (Shift: circle)": {
+  "at": [
+   "src/edit/Markup.tsx:211"
+  ]
+ },
+ "Empty": {
+  "at": [
+   "src/phone/Grid.tsx:30"
+  ]
+ },
+ "Empty||button, the bin": {
+  "at": [
+   "src/Bin.tsx:82"
+  ],
+  "hint": "button, the bin"
+ },
+ "Encrypt it": {
+  "at": [
+   "src/phone/Settings.tsx:72"
+  ]
+ },
+ "Encrypt them": {
+  "at": [
+   "src/phone/Safe.tsx:42",
+   "src/phone/Settings.tsx:72"
+  ]
+ },
+ "Encrypted": {
+  "at": [
+   "src/Vault.tsx:128"
+  ]
+ },
+ "Encrypted copy, originals stay": {
+  "at": [
+   "src/Vault.tsx:12"
+  ]
+ },
+ "Encrypted files": {
+  "at": [
+   "src/phone/Safe.tsx:195"
+  ]
+ },
+ "Encrypted files are kept in there, so it can't be a folder of photos too. Choose another one.": {
+  "at": [
+   "src-tauri/src/phone/own.rs:182"
+  ]
+ },
+ "Encrypted files from before": {
+  "at": [
+   "src/phone/Setup.tsx:44"
+  ]
+ },
+ "Encrypted files wait in Hizou. The others are in Android's bin, where other gallery apps can see them too.": {
+  "at": [
+   "src/Bin.tsx:99"
+  ]
+ },
+ "Encrypted {n} files ({size}). Every one was read back and checked.": {
+  "at": [
+   "src/vaultText.ts:52"
+  ],
+  "forms": [
+   "Encrypted {n} file ({size}). Every one was read back and checked.",
+   "Encrypted {n} files ({size}). Every one was read back and checked."
+  ]
+ },
+ "Encrypted, with the originals removed. After that, other apps and the gallery can't open them.": {
+  "at": [
+   "src/phone/Safe.tsx:28"
+  ]
+ },
+ "Encrypting": {
+  "at": [
+   "src-tauri/src/clip.rs:362",
+   "src-tauri/src/secure.rs:1006"
+  ]
+ },
+ "Encrypting an earlier version of a video": {
+  "at": [
+   "src-tauri/src/secure.rs:647"
+  ]
+ },
+ "Encrypting covers and previews": {
+  "at": [
+   "src-tauri/src/secure.rs:662"
+  ]
+ },
+ "Encrypting everything below takes {size}. It stops when there's no more room. Then you can remove the originals of what's done, and go on.": {
+  "at": [
+   "src/Vault.tsx:126"
+  ]
+ },
+ "Encrypting your backups": {
+  "at": [
+   "src-tauri/src/secure.rs:609"
+  ]
+ },
+ "Encrypting your library. This can take a minute.": {
+  "at": [
+   "src/Vault.tsx:39"
+  ]
+ },
+ "Encrypting your library…": {
+  "at": [
+   "src/phone/Safe.tsx:84"
+  ]
+ },
+ "Encryption can be turned off once the Bin is empty.": {
+  "at": [
+   "src/phone/Safe.tsx:205"
+  ]
+ },
+ "Encryption is off.": {
+  "at": [
+   "src/vaultText.ts:63"
+  ]
+ },
+ "Encryption is on already.": {
+  "at": [
+   "src-tauri/src/secure.rs:2281"
+  ]
+ },
+ "Encryption is on. Without your password or your recovery key, nobody can read your library or the files below.": {
+  "at": [
+   "src/Vault.tsx:119"
+  ]
+ },
+ "Encryption isn't on.": {
+  "at": [
+   "src-tauri/src/safe.rs:107",
+   "src-tauri/src/safe.rs:1339",
+   "src-tauri/src/safe.rs:1735",
+   "src-tauri/src/secure.rs:726",
+   "src-tauri/src/secure.rs:963",
+   "src-tauri/src/secure.rs:1061",
+   "src-tauri/src/secure.rs:1092",
+   "src-tauri/src/secure.rs:1287",
+   "src-tauri/src/secure.rs:1514",
+   "src-tauri/src/secure.rs:1599",
+   "src-tauri/src/secure.rs:2043"
+  ]
+ },
+ "Encrypts your library with your password (256-bit AES), so nobody can read it by looking in Hizou's folder. Then you choose for each of your folders: leave it as it is, add an encrypted copy, or keep it only in Hizou, with the originals removed. Nothing is encrypted or removed until you press the button for it.": {
+  "at": [
+   "src/Vault.tsx:107"
+  ]
+ },
+ "Ends at": {
+  "at": [
+   "src/cut/Cutter.tsx:243"
+  ]
+ },
+ "Eraser": {
+  "at": [
+   "src/edit/Markup.tsx:227",
+   "src/edit/Markup.tsx:231"
+  ]
+ },
+ "Esc||key": {
+  "at": [
+   "src/Panels.tsx:358"
+  ],
+  "hint": "key"
+ },
+ "Every file goes back to where it was, and is checked there before its encrypted copy goes.": {
+  "at": [
+   "src/phone/Safe.tsx:32"
+  ]
+ },
+ "Every file goes back to where it was, as an ordinary file": {
+  "at": [
+   "src/Vault.tsx:132"
+  ]
+ },
+ "Every finger your phone knows can open Hizou then, so also one of somebody else's, if you added it. Adding another finger later turns this off by itself.": {
+  "at": [
+   "src/phone/Safe.tsx:122"
+  ]
+ },
+ "Everything": {
+  "at": [
+   "src/phone/Wall.tsx:80"
+  ]
+ },
+ "Everything is encrypted": {
+  "at": [
+   "src/Vault.tsx:136"
+  ]
+ },
+ "Everything is encrypted already.": {
+  "at": [
+   "src/vaultText.ts:52"
+  ]
+ },
+ "Everything is ordinary again.": {
+  "at": [
+   "src/vaultText.ts:63"
+  ]
+ },
+ "Everything is tagged": {
+  "at": [
+   "src/Tags.tsx:78"
+  ]
+ },
+ "Exact cut": {
+  "at": [
+   "src/cut/Cutter.tsx:280"
+  ]
+ },
+ "F, double-click": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Favorite": {
+  "at": [
+   "src/Duplicates.tsx:54",
+   "src/phone/Phone.tsx:320"
+  ]
+ },
+ "Favorites": {
+  "at": [
+   "src/App.tsx:34",
+   "src/Home.tsx:80",
+   "src/phone/Wall.tsx:18",
+   "src/phone/Wall.tsx:66"
+  ]
+ },
+ "File": {
+  "at": [
+   "src/Panels.tsx:128"
+  ]
+ },
+ "Files missing": {
+  "at": [
+   "src/phone/Safe.tsx:15"
+  ]
+ },
+ "Files that aren't encrypted go to the Windows Recycle Bin. Open it on your desktop to get those back.": {
+  "at": [
+   "src/Bin.tsx:101"
+  ]
+ },
+ "Fill the screen": {
+  "at": [
+   "src/phone/Player.tsx:170"
+  ]
+ },
+ "Filter": {
+  "at": [
+   "src/App.tsx:598"
+  ]
+ },
+ "Filtered": {
+  "at": [
+   "src/App.tsx:598"
+  ]
+ },
+ "Find a folder": {
+  "at": [
+   "src/Files.tsx:101",
+   "src/Files.tsx:101",
+   "src/Store.tsx:97",
+   "src/Store.tsx:97"
+  ]
+ },
+ "Find a tag": {
+  "at": [
+   "src/Tags.tsx:117",
+   "src/Tags.tsx:117"
+  ]
+ },
+ "Find duplicates": {
+  "at": [
+   "src/Duplicates.tsx:89",
+   "src/Duplicates.tsx:92"
+  ]
+ },
+ "Find it…": {
+  "at": [
+   "src/Vault.tsx:120"
+  ]
+ },
+ "Finds the same picture or video saved more than once, even in another size, quality or format. The first time takes a while; after that only new files are looked at.": {
+  "at": [
+   "src/Duplicates.tsx:90"
+  ]
+ },
+ "Finishing up": {
+  "at": [
+   "installer/ui/app.js:16",
+   "installer/ui/app.js:17"
+  ]
+ },
+ "Fit again (0)": {
+  "at": [
+   "src/Files.tsx:68"
+  ]
+ },
+ "Flip sideways": {
+  "at": [
+   "src/edit/Editor.tsx:244"
+  ]
+ },
+ "Flip sideways (H)": {
+  "at": [
+   "src/edit/Editor.tsx:244"
+  ]
+ },
+ "Flip upside down": {
+  "at": [
+   "src/edit/Editor.tsx:245"
+  ]
+ },
+ "Flip upside down (V)": {
+  "at": [
+   "src/edit/Editor.tsx:245"
+  ]
+ },
+ "Flow: everything keeps its own shape": {
+  "at": [
+   "src/App.tsx:601"
+  ]
+ },
+ "Folder": {
+  "at": [
+   "src/Browse.tsx:59",
+   "src/Panels.tsx:425",
+   "src/Store.tsx:98",
+   "src/Vault.tsx:128"
+  ]
+ },
+ "Folders": {
+  "at": [
+   "src/App.tsx:43",
+   "src/App.tsx:56",
+   "src/App.tsx:469",
+   "src/App.tsx:558",
+   "src/Home.tsx:81",
+   "src/phone/Wall.tsx:16",
+   "src/phone/Wall.tsx:18"
+  ]
+ },
+ "Folders on this phone": {
+  "at": [
+   "src/phone/Settings.tsx:67"
+  ]
+ },
+ "Folders ticked Private stay out of sight, with their plays and stats, until you enter the PIN. This hides them inside Hizou, and doesn't encrypt anything by itself.": {
+  "at": [
+   "src/Panels.tsx:436"
+  ]
+ },
+ "For that, Android asks whether Hizou may manage all files. Hizou only looks in the folders you choose, and leaves your files as they are unless you ask for something else. It has no permission for the internet at all, so nothing can leave the phone.": {
+  "at": [
+   "src/phone/Setup.tsx:36"
+  ]
+ },
+ "For this, the video is made again.": {
+  "at": [
+   "src/cut/Cutter.tsx:291"
+  ]
+ },
+ "Forest": {
+  "at": [
+   "src/Panels.tsx:356"
+  ]
+ },
+ "Forget it…": {
+  "at": [
+   "src/vaultText.ts:32"
+  ]
+ },
+ "Forget this folder?": {
+  "at": [
+   "src/vaultText.ts:32"
+  ]
+ },
+ "Format": {
+  "at": [
+   "src/Panels.tsx:99"
+  ]
+ },
+ "Free": {
+  "at": [
+   "src/cut/Tools.tsx:39",
+   "src/edit/Editor.tsx:20"
+  ]
+ },
+ "From before": {
+  "at": [
+   "src/phone/Settings.tsx:83"
+  ]
+ },
+ "From where you wrote it down, so you know it's right. Capitals and dashes don't matter.": {
+  "at": [
+   "src/phone/Safe.tsx:82"
+  ]
+ },
+ "Full screen": {
+  "at": [
+   "src/phone/Settings.tsx:90"
+  ]
+ },
+ "Fullscreen": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Getting it onto the phone": {
+  "at": [
+   "src/phone/Setup.tsx:58"
+  ]
+ },
+ "Getting it ready": {
+  "at": [
+   "installer/ui/app.js:94",
+   "installer/ui/index.html"
+  ]
+ },
+ "Getting ready…": {
+  "at": [
+   "src/cut/Cutter.tsx:254",
+   "src/cut/Cutter.tsx:293",
+   "src/cut/Join.tsx:39"
+  ]
+ },
+ "Getting the picture…": {
+  "at": [
+   "src/cut/Tools.tsx:72"
+  ]
+ },
+ "GitHub answered with an error ({code}). Try again later.": {
+  "at": [
+   "src-tauri/src/update.rs:190"
+  ]
+ },
+ "GitHub couldn't be reached, or didn't answer properly.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:38"
+  ]
+ },
+ "GitHub is limiting update checks right now. Try again in a while.": {
+  "at": [
+   "src-tauri/src/update.rs:187"
+  ]
+ },
+ "GitHub sent something unexpected. Try again later.": {
+  "at": [
+   "src-tauri/src/update.rs:185"
+  ]
+ },
+ "Go back": {
+  "at": [
+   "src/App.tsx:649",
+   "src/Panels.tsx:357",
+   "src/cut/Tools.tsx:30"
+  ]
+ },
+ "Go on": {
+  "at": [
+   "src/Vault.tsx:26",
+   "src/phone/Safe.tsx:72"
+  ]
+ },
+ "Go on cutting": {
+  "at": [
+   "src/cut/Cutter.tsx:299"
+  ]
+ },
+ "Go on without it…": {
+  "at": [
+   "src/vaultText.ts:20",
+   "src/vaultText.ts:25"
+  ]
+ },
+ "Go on without this drive?": {
+  "at": [
+   "src/vaultText.ts:25"
+  ]
+ },
+ "Go on without this list?": {
+  "at": [
+   "src/vaultText.ts:20"
+  ]
+ },
+ "Go to it": {
+  "at": [
+   "src/Tabs.tsx:56"
+  ]
+ },
+ "Go to its folder": {
+  "at": [
+   "src/App.tsx:438"
+  ]
+ },
+ "Go to {time}": {
+  "at": [
+   "src/phone/Scenes.tsx:32"
+  ]
+ },
+ "Going to an open tab leaves its video paused": {
+  "at": [
+   "src/Panels.tsx:447"
+  ]
+ },
+ "Grid: all the same size": {
+  "at": [
+   "src/App.tsx:601"
+  ]
+ },
+ "HDR can't be kept here.": {
+  "at": [
+   "src/cut/Tools.tsx:20",
+   "src-tauri/src/make.rs:26"
+  ]
+ },
+ "Hall": {
+  "at": [
+   "src/phone/Wall.tsx:16"
+  ]
+ },
+ "Here's why:": {
+  "at": [
+   "src/phone/Phone.tsx:351"
+  ]
+ },
+ "Hide it until the PIN is typed": {
+  "at": [
+   "src/Store.tsx:130",
+   "src/phone/Safe.tsx:43"
+  ]
+ },
+ "Hide or show the vault's folders where they are, under Folders.": {
+  "at": [
+   "src-tauri/src/library.rs:439"
+  ]
+ },
+ "Hide the folders in the vault one by one.": {
+  "at": [
+   "src-tauri/src/safe.rs:222"
+  ]
+ },
+ "Hide the small pictures (T)": {
+  "at": [
+   "src/Panels.tsx:258"
+  ]
+ },
+ "Hide them now": {
+  "at": [
+   "src/phone/Settings.tsx:77"
+  ]
+ },
+ "Hide: close every video, lock, shut the gates and minimize": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "Highest O-count": {
+  "at": [
+   "src/Panels.tsx:309"
+  ]
+ },
+ "Highest first": {
+  "at": [
+   "src/App.tsx:590"
+  ]
+ },
+ "Highlighter": {
+  "at": [
+   "src/edit/Markup.tsx:208"
+  ]
+ },
+ "Hizou Phone Vault": {
+  "at": [
+   "src/phone/Settings.tsx:100",
+   "src-tauri/src/phone/own.rs:428"
+  ]
+ },
+ "Hizou Setup": {
+  "at": [
+   "installer/src-tauri/src/main.rs:583",
+   "installer/ui/index.html"
+  ]
+ },
+ "Hizou Setup {version}": {
+  "at": [
+   "installer/ui/app.js:163"
+  ]
+ },
+ "Hizou can also show the photos and videos that are on this phone. They stay where they are.": {
+  "at": [
+   "src/phone/Settings.tsx:69"
+  ]
+ },
+ "Hizou can change them to ordinary colours.": {
+  "at": [
+   "src/cut/Tools.tsx:29"
+  ]
+ },
+ "Hizou can encrypt your library and your files, so that only Hizou can open them and only with your password. Set a password on the gates first.": {
+  "at": [
+   "src/Vault.tsx:102"
+  ]
+ },
+ "Hizou can't cut this kind of video without making it again.": {
+  "at": [
+   "src-tauri/src/cut.rs:125"
+  ]
+ },
+ "Hizou can't cut this video.": {
+  "at": [
+   "src/cut/Cutter.tsx:52"
+  ]
+ },
+ "Hizou can't open its library, so it has to close.\n\n{e}\n\nThe library is in {path}": {
+  "at": [
+   "src-tauri/src/desktop.rs:424"
+  ]
+ },
+ "Hizou can't open this video.": {
+  "at": [
+   "src-tauri/src/make.rs:31"
+  ]
+ },
+ "Hizou can't play this. It can't be opened, or isn't really a video: {1}": {
+  "at": [
+   "src-tauri/src/player.rs:1311"
+  ]
+ },
+ "Hizou can't reach that file right now, so it's still there.": {
+  "at": [
+   "src-tauri/src/trash.rs:742"
+  ]
+ },
+ "Hizou can't read this picture.": {
+  "at": [
+   "src-tauri/src/files.rs:164"
+  ]
+ },
+ "Hizou can't save .{ext} files.": {
+  "at": [
+   "src-tauri/src/edit.rs:125"
+  ]
+ },
+ "Hizou can't write down where {1} goes, so it stays where it is. {why}": {
+  "at": [
+   "src-tauri/src/safe.rs:1493"
+  ]
+ },
+ "Hizou closes in a moment": {
+  "at": [
+   "src/App.tsx:648"
+  ]
+ },
+ "Hizou closes, updates and opens again": {
+  "at": [
+   "src/App.tsx:570"
+  ]
+ },
+ "Hizou compares each file with its encrypted copy once more and only removes it if the two are exactly the same. After that, only Hizou can open them. Other files in these folders stay.": {
+  "at": [
+   "src/Vault.tsx:49"
+  ]
+ },
+ "Hizou couldn't finish looking through its folders.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:26"
+  ]
+ },
+ "Hizou couldn't get a picture from this video.": {
+  "at": [
+   "src-tauri/src/clip.rs:998",
+   "src-tauri/src/clip.rs:1070"
+  ]
+ },
+ "Hizou couldn't open its own library.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:23"
+  ]
+ },
+ "Hizou couldn't save the list that says where your encrypted files belong. Nothing is lost: your library knows it too, and Hizou writes the list the next time it opens.": {
+  "at": [
+   "src-tauri/src/leave.rs:140"
+  ]
+ },
+ "Hizou doesn't know any more where {1} came from. Choose a folder for it.": {
+  "at": [
+   "src-tauri/src/safe.rs:1766"
+  ]
+ },
+ "Hizou ended without closing the last time. Problems, at the bottom of the settings, says more.": {
+  "at": [
+   "src/App.tsx:270"
+  ]
+ },
+ "Hizou has another password by now. Type that one, then turn the fingerprint on again in the settings.": {
+  "at": [
+   "src-tauri/src/phone/finger.rs:67"
+  ]
+ },
+ "Hizou has been removed": {
+  "at": [
+   "installer/ui/index.html"
+  ]
+ },
+ "Hizou has the Rescue program open your backup with nothing but what you type here, and read every file in it. So you know now that it works.": {
+  "at": [
+   "src/Vault.tsx:74"
+  ]
+ },
+ "Hizou is at work": {
+  "at": [
+   "android/app/src/main/res/values/words.xml"
+  ]
+ },
+ "Hizou is busy with the vault. Try again when it's done.": {
+  "at": [
+   "src-tauri/src/edit.rs:38"
+  ]
+ },
+ "Hizou is finishing what it's doing in your library.": {
+  "at": [
+   "src-tauri/src/leave.rs:114"
+  ]
+ },
+ "Hizou is looking through your folders. Try again in a moment.": {
+  "at": [
+   "src-tauri/src/files.rs:34",
+   "src-tauri/src/library.rs:396"
+  ]
+ },
+ "Hizou is open": {
+  "at": [
+   "installer/ui/app.js:126"
+  ]
+ },
+ "Hizou is ready": {
+  "at": [
+   "installer/ui/index.html"
+  ]
+ },
+ "Hizou is still busy with the last job. Try again when it's done.": {
+  "at": [
+   "src-tauri/src/desktop.rs:18",
+   "src-tauri/src/phone/own.rs:83"
+  ]
+ },
+ "Hizou is still busy with your encrypted files. Wait until that's done, or stop it.": {
+  "at": [
+   "src-tauri/src/secure.rs:2159"
+  ]
+ },
+ "Hizou is still busy with your files. Try again when it's done.": {
+  "at": [
+   "src/phone/Phone.tsx:298"
+  ]
+ },
+ "Hizou is still busy with your library. Try again in a moment.": {
+  "at": [
+   "src-tauri/src/secure.rs:2607"
+  ]
+ },
+ "Hizou is still busy with your library. Try again when it's done.": {
+  "at": [
+   "src-tauri/src/secure.rs:2312",
+   "src-tauri/src/secure.rs:2592"
+  ]
+ },
+ "Hizou is still starting.": {
+  "at": [
+   "src-tauri/src/phone/mod.rs:28"
+  ]
+ },
+ "Hizou is waiting for the list in {path}. It may say which folders on another drive are hidden.": {
+  "at": [
+   "src/vaultText.ts:24"
+  ]
+ },
+ "Hizou keeps the original in its bin for 30 days.": {
+  "at": [
+   "src/Store.tsx:62"
+  ]
+ },
+ "Hizou keeps the originals in its bin for 30 days.": {
+  "at": [
+   "src/Store.tsx:62"
+  ]
+ },
+ "Hizou keeps the photos and videos on this phone in one place, and opens the encrypted library from your PC.": {
+  "at": [
+   "src/phone/Setup.tsx:35"
+  ]
+ },
+ "Hizou keeps them in its bin for 30 days, and then they go for good.": {
+  "at": [
+   "src/phone/Ask.tsx:25"
+  ],
+  "forms": [
+   "Hizou keeps it in its bin for 30 days, and then it goes for good.",
+   "Hizou keeps them in its bin for 30 days, and then they go for good."
+  ]
+ },
+ "Hizou knew this folder from another place, so everything Hizou knew about it came along.": {
+  "at": [
+   "src/App.tsx:452"
+  ]
+ },
+ "Hizou looks at each image and video and tags what's in it: characters, clothes, places and more. It runs on your graphics card and nothing leaves this PC.": {
+  "at": [
+   "src/Tags.tsx:80"
+  ]
+ },
+ "Hizou makes a folder called “Hizou Phone Vault” there.": {
+  "at": [
+   "src/phone/Safe.tsx:162"
+  ]
+ },
+ "Hizou makes any missing covers and previews itself, in the background.": {
+  "at": [
+   "src/Panels.tsx:330"
+  ]
+ },
+ "Hizou on the phone doesn't have Android's permission for the internet. It can't send or fetch anything, not even by mistake.": {
+  "at": [
+   "src/phone/Settings.tsx:95"
+  ]
+ },
+ "Hizou only ever reads that folder, and never changes or deletes anything in it.": {
+  "at": [
+   "src/phone/Setup.tsx:60"
+  ]
+ },
+ "Hizou only reads this folder. Favorites, tags and counts you change here stay on this phone, and opening a newer copy replaces them. Folders on this phone keep theirs.": {
+  "at": [
+   "src/phone/Settings.tsx:87"
+  ]
+ },
+ "Hizou only shows them.": {
+  "at": [
+   "src/phone/Safe.tsx:26"
+  ]
+ },
+ "Hizou opens to shut gates, and nothing gets past them without the password. F9 shuts them again.": {
+  "at": [
+   "src/Panels.tsx:393"
+  ]
+ },
+ "Hizou put an older library back. The list in {path} says which folders were hidden since, and it can't be read. Until then your PIN hides everything in the vault's folders, and nothing is deleted for good.": {
+  "at": [
+   "src/vaultText.ts:18"
+  ]
+ },
+ "Hizou put an older library back. The list in {path} says which folders were hidden since, but that folder can't be reached. Until then your PIN hides everything in the vault's folders, and nothing is deleted for good.": {
+  "at": [
+   "src/vaultText.ts:19"
+  ]
+ },
+ "Hizou put back an older library. What was in its Bin stays here until you restore it or delete it yourself, because you may have restored it after that backup.": {
+  "at": [
+   "src/Bin.tsx:98"
+  ]
+ },
+ "Hizou shows these folders and everything inside them, right where they are, and checks them each time it starts. Files only move or go to the Recycle Bin when you say so.": {
+  "at": [
+   "src/Panels.tsx:431"
+  ]
+ },
+ "Hizou shows videos again once they're restored.": {
+  "at": [
+   "src-tauri/src/trash.rs:450",
+   "src-tauri/src/trash.rs:455",
+   "src-tauri/src/trash.rs:461"
+  ]
+ },
+ "Hizou shows what's in them and keeps up with what's new. Your files stay where they are, and nothing about them changes.": {
+  "at": [
+   "src/phone/Own.tsx:25"
+  ]
+ },
+ "Hizou stopped before changing anything. Check the folders and shortcuts. {e}": {
+  "at": [
+   "installer/src-tauri/src/guard.rs:75"
+  ]
+ },
+ "Hizou vault": {
+  "at": [
+   "src/phone/Own.tsx:40",
+   "src/phone/Setup.tsx:67"
+  ]
+ },
+ "Hizou {current} is the newest version": {
+  "at": [
+   "src/Home.tsx:156"
+  ]
+ },
+ "Hizou {current} is the newest version.": {
+  "at": [
+   "src/App.tsx:457"
+  ]
+ },
+ "Hizou {old} is already installed. Install it again to repair it. Your library stays.": {
+  "at": [
+   "installer/ui/app.js:166"
+  ]
+ },
+ "Hizou {old} is installed, and this is the older {new}. Your library stays, but you don't need this one.": {
+  "at": [
+   "installer/ui/app.js:166"
+  ]
+ },
+ "Hizou {old} is installed. This updates it to {new}. Your library stays.": {
+  "at": [
+   "installer/ui/app.js:166"
+  ]
+ },
+ "Hizou {ready} is downloaded and ready. You have {current}. Updating closes Hizou and opens it again.": {
+  "at": [
+   "src/Panels.tsx:373"
+  ]
+ },
+ "Hizou {ready} is ready to install.": {
+  "at": [
+   "src/App.tsx:457"
+  ]
+ },
+ "Hizou {ready} is ready. You have {current}.": {
+  "at": [
+   "src/Home.tsx:156"
+  ]
+ },
+ "Hizou's data folder, or a folder above it, is a link or can't be opened, so nothing was downloaded. Check where Hizou's data folder leads.": {
+  "at": [
+   "src-tauri/src/update.rs:101"
+  ]
+ },
+ "Hizou's data folder, or a folder above it, is a link or can't be opened, so the tagger didn't start. Check where Hizou's data folder leads.": {
+  "at": [
+   "src-tauri/src/tagger.rs:351"
+  ]
+ },
+ "Hizou's encrypted library is damaged or missing.\n\nPut back the backup from {day}? Plays, tags and other changes since then will be missing. Your encrypted files aren't touched, and Hizou finds the ones that came after by itself.": {
+  "at": [
+   "src-tauri/src/desktop.rs:397"
+  ]
+ },
+ "Hizou's encrypted library is damaged, and there's no good backup of it on this phone. Your encrypted files are still in their folder. Hizou on a PC can open it.": {
+  "at": [
+   "src-tauri/src/phone/mod.rs:69"
+  ]
+ },
+ "Hizou's encrypted library is missing, and there is no backup of it.\n\nStart with an empty one? Your encrypted files aren't touched. Choose your vault folder under Maximum security in the settings, and Hizou fills the library in again from the files.": {
+  "at": [
+   "src-tauri/src/desktop.rs:398"
+  ]
+ },
+ "Hizou's folder is missing.": {
+  "at": [
+   "src-tauri/src/tagger.rs:346"
+  ]
+ },
+ "Hizou's library is damaged or missing.\n\nPut back the backup from {day}? Plays, tags and other changes since then will be missing. Your videos and images aren't touched, and a damaged library is kept.": {
+  "at": [
+   "src-tauri/src/desktop.rs:432"
+  ]
+ },
+ "Hizou's library was damaged and there was no good backup of it, so Hizou starts with an empty one. Add your folders again. Your pictures and videos weren't touched.": {
+  "at": [
+   "src-tauri/src/db.rs:325"
+  ]
+ },
+ "Hizou's library was damaged, so the backup from {day} was put back. Plays, tags and other changes since then are missing. Your pictures and videos weren't touched.": {
+  "at": [
+   "src-tauri/src/db.rs:632"
+  ]
+ },
+ "Hizou's player is missing.": {
+  "at": [
+   "src-tauri/src/make.rs:713"
+  ]
+ },
+ "Hizou's window": {
+  "at": [
+   "src-tauri/src/problem_list.rs:20",
+   "src-tauri/src/problem_list.rs:21"
+  ]
+ },
+ "Hizou's window stopped working. Your files are fine.": {
+  "at": [
+   "src/Broken.tsx:13"
+  ]
+ },
+ "Home": {
+  "at": [
+   "src/App.tsx:467",
+   "src/App.tsx:555"
+  ]
+ },
+ "Hover previews": {
+  "at": [
+   "src-tauri/src/import.rs:563"
+  ]
+ },
+ "How each folder is kept": {
+  "at": [
+   "src/Vault.tsx:127"
+  ]
+ },
+ "How to get it here": {
+  "at": [
+   "src/phone/Setup.tsx:63"
+  ]
+ },
+ "How {path} is kept": {
+  "at": [
+   "src/Vault.tsx:130",
+   "src/phone/Safe.tsx:37"
+  ]
+ },
+ "I've allowed it": {
+  "at": [
+   "src/phone/Setup.tsx:37"
+  ]
+ },
+ "I've kept it safe": {
+  "at": [
+   "src/Panels.tsx:404",
+   "src/Vault.tsx:33"
+  ]
+ },
+ "I've written it down": {
+  "at": [
+   "src/phone/Safe.tsx:78"
+  ]
+ },
+ "If Hizou itself ever stops working, the program \"Hizou Rescue\" in the vault folder gets your files out without it, with the password or the recovery key. If the program there was changed, Hizou puts its own back when it opens.": {
+  "at": [
+   "src/Vault.tsx:148"
+  ]
+ },
+ "If it keeps happening, copy the report below and send it to whoever helps you with Hizou.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:18"
+  ]
+ },
+ "If it keeps happening, look for other entries from the same day.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:19"
+  ]
+ },
+ "If the phone breaks or gets lost, it's gone too. Copy the folder “{folder}” to your PC now and then.": {
+  "at": [
+   "src/phone/Safe.tsx:178"
+  ]
+ },
+ "If you can still connect the drive, do that instead.": {
+  "at": [
+   "src/vaultText.ts:21"
+  ]
+ },
+ "If you don't want to wait, close it now. What isn't done has to be done again.": {
+  "at": [
+   "src/App.tsx:648"
+  ]
+ },
+ "If you ever forget the password, this opens the gates instead. Write it down or keep it in a password manager. Hizou can't show it again.": {
+  "at": [
+   "src/Panels.tsx:402"
+  ]
+ },
+ "If you lose the password and this key, your encrypted files are gone for good.": {
+  "at": [
+   "src/phone/Safe.tsx:77"
+  ]
+ },
+ "If you lose the password and this key, your files are gone for good.": {
+  "at": [
+   "src/Vault.tsx:32"
+  ]
+ },
+ "If you still know their password, open them first, and the new ones go with them. If not, Hizou makes a second folder and leaves that one alone.": {
+  "at": [
+   "src/phone/Safe.tsx:41"
+  ]
+ },
+ "Image thumbnails": {
+  "at": [
+   "src-tauri/src/import.rs:565"
+  ]
+ },
+ "Image viewer": {
+  "at": [
+   "src/Panels.tsx:252",
+   "src/phone/Viewer.tsx:135"
+  ]
+ },
+ "Image viewer: scroll all pages. Comparing: slider": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Image viewer: slideshow": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Image viewer: zoom, then drag to move": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Images": {
+  "at": [
+   "src/App.tsx:34",
+   "src/App.tsx:606",
+   "src/Home.tsx:78",
+   "src/Panels.tsx:425",
+   "src/Panels.tsx:427",
+   "src/phone/Wall.tsx:16",
+   "src/phone/Wall.tsx:18",
+   "src/phone/Wall.tsx:80",
+   "src-tauri/src/import.rs:553"
+  ]
+ },
+ "Import again": {
+  "at": [
+   "src/Panels.tsx:336"
+  ]
+ },
+ "Import from Stash": {
+  "at": [
+   "src/Panels.tsx:336"
+  ]
+ },
+ "Importing again updates the history that came from Stash. Anything counted in Hizou is kept.": {
+  "at": [
+   "src/Panels.tsx:449"
+  ]
+ },
+ "Importing…": {
+  "at": [
+   "src/Panels.tsx:336"
+  ]
+ },
+ "In a screenshot or a recording, Hizou is only black.": {
+  "at": [
+   "src/phone/Settings.tsx:81"
+  ]
+ },
+ "In search, leaves a tag out": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "In the backup: {e}": {
+  "at": [
+   "src-tauri/src/secure.rs:1561"
+  ]
+ },
+ "In their own shape": {
+  "at": [
+   "src/phone/Wall.tsx:77"
+  ]
+ },
+ "In this video, more sound, subtitles or another picture begins part of the way through. Hizou can't cut those yet.": {
+  "at": [
+   "src-tauri/src/cut.rs:137"
+  ]
+ },
+ "In {folders}. Hizou compares each file with its encrypted copy once more, and only removes it if the two are exactly the same. After that, only Hizou can open them.": {
+  "at": [
+   "src/phone/Safe.tsx:173"
+  ]
+ },
+ "Include subfolders": {
+  "at": [
+   "src/App.tsx:593"
+  ]
+ },
+ "Inside Hizou": {
+  "at": [
+   "src-tauri/src/problem_list.rs:18"
+  ]
+ },
+ "Install": {
+  "at": [
+   "installer/ui/index.html"
+  ]
+ },
+ "Install Hizou": {
+  "at": [
+   "installer/ui/index.html"
+  ]
+ },
+ "Install the older one": {
+  "at": [
+   "installer/ui/app.js:167"
+  ]
+ },
+ "Internet": {
+  "at": [
+   "src/phone/Settings.tsx:95"
+  ]
+ },
+ "Into Android's bin": {
+  "at": [
+   "src/phone/Safe.tsx:175"
+  ]
+ },
+ "Is another program using the vault folder?": {
+  "at": [
+   "src-tauri/src/safe.rs:1490"
+  ]
+ },
+ "It also opens your encrypted files, so make it a long one.": {
+  "at": [
+   "src/Panels.tsx:393"
+  ]
+ },
+ "It becomes an ordinary file again, which anyone who has this PC can open.": {
+  "at": [
+   "src/Store.tsx:95"
+  ]
+ },
+ "It becomes an ordinary file again, which anyone who has this phone can open.": {
+  "at": [
+   "src/Store.tsx:95"
+  ]
+ },
+ "It can't be brought back after this.": {
+  "at": [
+   "src/Bin.tsx:110"
+  ]
+ },
+ "It couldn't be encrypted properly, so it stays in the bin.": {
+  "at": [
+   "src-tauri/src/secure.rs:1888"
+  ]
+ },
+ "It didn't work. Unlock your private folders and try again to see why.": {
+  "at": [
+   "src-tauri/src/secure.rs:2217"
+  ]
+ },
+ "It ended without closing. It crashed, or it was ended from outside, in Task Manager for example.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:19"
+  ]
+ },
+ "It goes on with the screen off and while you use other apps. Swiping Hizou away stops it. You can go on from there next time.": {
+  "at": [
+   "src/phone/Safe.tsx:186"
+  ]
+ },
+ "It holds a private folder, {1}. Untick Private for that one first.": {
+  "at": [
+   "src-tauri/src/library.rs:370"
+  ]
+ },
+ "It holds an encrypted folder, {1}. Put that one back first.": {
+  "at": [
+   "src-tauri/src/library.rs:373"
+  ]
+ },
+ "It keeps the gates shut until you type it. Your files stay as they are.": {
+  "at": [
+   "src/phone/Safe.tsx:69"
+  ]
+ },
+ "It opens the gates, and it locks everything behind them: the library, every cover, and the folders you choose.": {
+  "at": [
+   "src/phone/Safe.tsx:69"
+  ]
+ },
+ "It still waits for the list of a vault folder: Hizou's settings say which.": {
+  "at": [
+   "src-tauri/src/safe.rs:1490"
+  ]
+ },
+ "It stopped before it was done.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:33",
+   "src-tauri/src/problem_list.rs:34"
+  ]
+ },
+ "It then looks a little less bright on an HDR screen.": {
+  "at": [
+   "src/cut/Tools.tsx:29"
+  ]
+ },
+ "It was in||label": {
+  "at": [
+   "src/Bin.tsx:105"
+  ],
+  "hint": "label"
+ },
+ "It will lock the library, every cover, and the folders you choose. Type it once more to begin.": {
+  "at": [
+   "src/phone/Safe.tsx:69"
+  ]
+ },
+ "It's encrypted, so only Hizou can open it.": {
+  "at": [
+   "src/Bin.tsx:67"
+  ]
+ },
+ "It's hidden because the folder it's in is. Show that one, or move this one out of it.": {
+  "at": [
+   "src-tauri/src/safe.rs:242"
+  ]
+ },
+ "It's in here already": {
+  "at": [
+   "src/Store.tsx:71",
+   "src/Store.tsx:114"
+  ]
+ },
+ "It's one PIN for all hidden folders. Don't forget it: nothing in Hizou can tell you what it was.": {
+  "at": [
+   "src/phone/Safe.tsx:135"
+  ]
+ },
+ "Its name is too long.": {
+  "at": [
+   "src-tauri/src/trash.rs:816"
+  ]
+ },
+ "Its original is still in the Windows Recycle Bin.": {
+  "at": [
+   "src/Bin.tsx:66"
+  ]
+ },
+ "Join": {
+  "at": [
+   "src/App.tsx:624",
+   "src/phone/Phone.tsx:322"
+  ]
+ },
+ "Join videos": {
+  "at": [
+   "src/App.tsx:645",
+   "src/phone/Phone.tsx:330"
+  ]
+ },
+ "Join {n} videos": {
+  "at": [
+   "src/cut/Join.tsx:39"
+  ],
+  "forms": [
+   "Join {n} video",
+   "Join {n} videos"
+  ]
+ },
+ "Join {n} videos…": {
+  "at": [
+   "src/App.tsx:432"
+  ],
+  "forms": [
+   "Join {n} video…",
+   "Join {n} videos…"
+  ]
+ },
+ "Joined videos are always saved as a new one.": {
+  "at": [
+   "src-tauri/src/clip.rs:240"
+  ]
+ },
+ "Jump to": {
+  "at": [
+   "src/Panels.tsx:51"
+  ]
+ },
+ "Keep": {
+  "at": [
+   "src/Bin.tsx:111",
+   "src/Duplicates.tsx:50",
+   "src/Duplicates.tsx:100",
+   "src/Files.tsx:116"
+  ]
+ },
+ "Keep Hizou": {
+  "at": [
+   "installer/ui/index.html"
+  ]
+ },
+ "Keep Hizou out of them": {
+  "at": [
+   "src/phone/Settings.tsx:80"
+  ]
+ },
+ "Keep a list of problems": {
+  "at": [
+   "src/Problems.tsx:32"
+  ]
+ },
+ "Keep editing": {
+  "at": [
+   "src/edit/Editor.tsx:274"
+  ]
+ },
+ "Keep it": {
+  "at": [
+   "src/phone/Ask.tsx:30"
+  ]
+ },
+ "Keep it in the vault": {
+  "at": [
+   "src/Store.tsx:100"
+  ]
+ },
+ "Keep it on": {
+  "at": [
+   "src/Vault.tsx:65",
+   "src/phone/Safe.tsx:210"
+  ]
+ },
+ "Keep them": {
+  "at": [
+   "src/Tags.tsx:145",
+   "src/Vault.tsx:55",
+   "src/phone/Ask.tsx:30",
+   "src/phone/Safe.tsx:180"
+  ]
+ },
+ "Keep them in the vault": {
+  "at": [
+   "src/Store.tsx:100"
+  ]
+ },
+ "Keep them only in Hizou": {
+  "at": [
+   "src/phone/Safe.tsx:28"
+  ]
+ },
+ "Keep this part": {
+  "at": [
+   "src/cut/Cutter.tsx:265"
+  ]
+ },
+ "Keep {kept}, delete {gone}": {
+  "at": [
+   "src/Duplicates.tsx:58"
+  ]
+ },
+ "Keeping a backup": {
+  "at": [
+   "src-tauri/src/problem_list.rs:25"
+  ]
+ },
+ "Keeping a copy of the Stash database": {
+  "at": [
+   "src-tauri/src/import.rs:188"
+  ]
+ },
+ "Keeping it safe": {
+  "at": [
+   "src/Vault.tsx:139"
+  ]
+ },
+ "Keeping the old one": {
+  "at": [
+   "src-tauri/src/clip.rs:362"
+  ]
+ },
+ "Keeping this one": {
+  "at": [
+   "src/Duplicates.tsx:48"
+  ]
+ },
+ "Keeps this search in the sidebar. New files that match join by themselves.": {
+  "at": [
+   "src/App.tsx:595"
+  ]
+ },
+ "Kept as": {
+  "at": [
+   "src/Panels.tsx:97",
+   "src/Vault.tsx:128"
+  ]
+ },
+ "Keys": {
+  "at": [
+   "src/Panels.tsx:452"
+  ]
+ },
+ "Language": {
+  "at": [
+   "src/Language.tsx:17",
+   "src/Language.tsx:17",
+   "src/Language.tsx:18"
+  ]
+ },
+ "Large": {
+  "at": [
+   "src/edit/Markup.tsx:250",
+   "src/phone/Wall.tsx:17"
+  ]
+ },
+ "Last backed up {when} to {where}.": {
+  "at": [
+   "src/Vault.tsx:140"
+  ]
+ },
+ "Last checked {when}.": {
+  "at": [
+   "src/Panels.tsx:374",
+   "src/Vault.tsx:140"
+  ]
+ },
+ "Last day": {
+  "at": [
+   "src/Bin.tsx:16"
+  ]
+ },
+ "Last looked {when}.": {
+  "at": [
+   "src/Duplicates.tsx:90"
+  ]
+ },
+ "Last played": {
+  "at": [
+   "src/Browse.tsx:59",
+   "src/model.ts:160"
+  ]
+ },
+ "Leave": {
+  "at": [
+   "src/cut/Cutter.tsx:299",
+   "src/edit/Editor.tsx:274"
+  ]
+ },
+ "Leave it as I hold the phone": {
+  "at": [
+   "src/phone/Settings.tsx:89"
+  ]
+ },
+ "Leave them as they are": {
+  "at": [
+   "src/phone/Safe.tsx:26",
+   "src/phone/Safe.tsx:42"
+  ]
+ },
+ "Leave them out": {
+  "at": [
+   "src/phone/Player.tsx:185",
+   "src/phone/Settings.tsx:90"
+  ]
+ },
+ "Leave without saving?": {
+  "at": [
+   "src/cut/Cutter.tsx:297",
+   "src/edit/Editor.tsx:272"
+  ]
+ },
+ "Leaves more room on the phone.": {
+  "at": [
+   "src/phone/Safe.tsx:163"
+  ]
+ },
+ "Length": {
+  "at": [
+   "src/App.tsx:608",
+   "src/Browse.tsx:59",
+   "src/Panels.tsx:99",
+   "src/model.ts:161",
+   "src/phone/Wall.tsx:83"
+  ]
+ },
+ "Library": {
+  "at": [
+   "src/Tabs.tsx:67"
+  ]
+ },
+ "Library checked. Nothing has changed.": {
+  "at": [
+   "src/App.tsx:204"
+  ]
+ },
+ "Library checked: {news}.": {
+  "at": [
+   "src/App.tsx:204",
+   "src/App.tsx:207"
+  ]
+ },
+ "Library database: {e}": {
+  "at": [
+   "src-tauri/src/db.rs:703"
+  ]
+ },
+ "Library folders": {
+  "at": [
+   "src/Panels.tsx:424"
+  ]
+ },
+ "Library from your PC": {
+  "at": [
+   "src/phone/Settings.tsx:84"
+  ]
+ },
+ "Light": {
+  "at": [
+   "src/Panels.tsx:356"
+  ]
+ },
+ "Light and colour": {
+  "at": [
+   "src/edit/Editor.tsx:22"
+  ]
+ },
+ "Links": {
+  "at": [
+   "src/Panels.tsx:132",
+   "src-tauri/src/import.rs:560"
+  ]
+ },
+ "List": {
+  "at": [
+   "src/App.tsx:601"
+  ]
+ },
+ "Little pictures under the video: off": {
+  "at": [
+   "src-tauri/src/player.rs:403",
+   "src-tauri/player/player.lua:513"
+  ]
+ },
+ "Little pictures under the video: on": {
+  "at": [
+   "src-tauri/src/player.rs:404",
+   "src-tauri/player/player.lua:513"
+  ]
+ },
+ "Load it again": {
+  "at": [
+   "src/Broken.tsx:13"
+  ]
+ },
+ "Loading": {
+  "at": [
+   "src/phone/Phone.tsx:331",
+   "src/phone/Player.tsx:159"
+  ]
+ },
+ "Lock": {
+  "at": [
+   "src/App.tsx:476",
+   "src/App.tsx:576"
+  ]
+ },
+ "Look": {
+  "at": [
+   "src/App.tsx:610",
+   "src/phone/Wall.tsx:81"
+  ]
+ },
+ "Look again": {
+  "at": [
+   "src/Duplicates.tsx:92"
+  ]
+ },
+ "Look like exact copies": {
+  "at": [
+   "src/Duplicates.tsx:61"
+  ]
+ },
+ "Looking for changes": {
+  "at": [
+   "src-tauri/src/problem_list.rs:26"
+  ]
+ },
+ "Looking for duplicates": {
+  "at": [
+   "src-tauri/src/dupes.rs:188"
+  ]
+ },
+ "Looking for updates": {
+  "at": [
+   "src-tauri/src/problem_list.rs:38"
+  ]
+ },
+ "Looking through your folders": {
+  "at": [
+   "src-tauri/src/scan.rs:181"
+  ]
+ },
+ "Looking…": {
+  "at": [
+   "src/Duplicates.tsx:92"
+  ]
+ },
+ "Lowest first": {
+  "at": [
+   "src/App.tsx:590"
+  ]
+ },
+ "Make a second folder": {
+  "at": [
+   "src/phone/Safe.tsx:111"
+  ]
+ },
+ "Make it": {
+  "at": [
+   "src/Store.tsx:32",
+   "src/Store.tsx:119"
+  ]
+ },
+ "Make them again, so they fit": {
+  "at": [
+   "src/cut/Join.tsx:38"
+  ]
+ },
+ "Makes room at once. This can't be undone.": {
+  "at": [
+   "src/phone/Safe.tsx:176"
+  ]
+ },
+ "Making covers and previews": {
+  "at": [
+   "src-tauri/src/media.rs:591",
+   "src-tauri/src/media.rs:610"
+  ]
+ },
+ "Making the video": {
+  "at": [
+   "src-tauri/src/clip.rs:320"
+  ]
+ },
+ "Marker clips": {
+  "at": [
+   "src-tauri/src/import.rs:567"
+  ]
+ },
+ "Markers": {
+  "at": [
+   "src/Panels.tsx:126",
+   "src/phone/Player.tsx:184",
+   "src-tauri/src/import.rs:559"
+  ]
+ },
+ "Markup": {
+  "at": [
+   "src/edit/Markup.tsx:225"
+  ]
+ },
+ "Maximum security": {
+  "at": [
+   "src/Vault.tsx:102",
+   "src/Vault.tsx:105",
+   "src/Vault.tsx:117",
+   "src/phone/Setup.tsx:59"
+  ]
+ },
+ "Medium": {
+  "at": [
+   "src/edit/Markup.tsx:250",
+   "src/phone/Wall.tsx:17"
+  ]
+ },
+ "Middle-click": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "Midnight": {
+  "at": [
+   "src/Panels.tsx:356"
+  ]
+ },
+ "Minimize": {
+  "at": [
+   "installer/ui/index.html"
+  ]
+ },
+ "Missing files": {
+  "at": [
+   "src/App.tsx:611"
+  ]
+ },
+ "Modified": {
+  "at": [
+   "src/Browse.tsx:59",
+   "src/Files.tsx:61",
+   "src/Panels.tsx:96"
+  ]
+ },
+ "Moments of the video": {
+  "at": [
+   "src/phone/Player.tsx:185"
+  ]
+ },
+ "Moments of this video": {
+  "at": [
+   "src/phone/Scenes.tsx:30"
+  ]
+ },
+ "Moon castle": {
+  "at": [
+   "src/worlds.ts:7"
+  ]
+ },
+ "More like this": {
+  "at": [
+   "src/App.tsx:433",
+   "src/App.tsx:540",
+   "src/Panels.tsx:111",
+   "src/phone/Wall.tsx:18"
+  ]
+ },
+ "More like this goes by tags, and this one has none yet. Tag your library on the Tags page.": {
+  "at": [
+   "src/App.tsx:362"
+  ]
+ },
+ "More like this goes by tags, and this one has none.": {
+  "at": [
+   "src/phone/Phone.tsx:340"
+  ]
+ },
+ "More like {name}": {
+  "at": [
+   "src/App.tsx:540"
+  ]
+ },
+ "Most played": {
+  "at": [
+   "src/Panels.tsx:309",
+   "src/model.ts:161"
+  ]
+ },
+ "Move": {
+  "at": [
+   "src/Store.tsx:62",
+   "src/phone/Phone.tsx:323"
+  ]
+ },
+ "Move around and open": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "Move it here": {
+  "at": [
+   "src/Store.tsx:71",
+   "src/Store.tsx:114"
+  ]
+ },
+ "Move the tab": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Move them here": {
+  "at": [
+   "src/Store.tsx:71"
+  ]
+ },
+ "Move them to the bin": {
+  "at": [
+   "src/phone/Safe.tsx:180"
+  ]
+ },
+ "Move this file to": {
+  "at": [
+   "src/Store.tsx:58"
+  ]
+ },
+ "Move to another folder": {
+  "at": [
+   "src/App.tsx:625"
+  ]
+ },
+ "Move to another folder…": {
+  "at": [
+   "src/App.tsx:443",
+   "src/Store.tsx:129"
+  ]
+ },
+ "Move to the start": {
+  "at": [
+   "src/Tabs.tsx:61",
+   "src-tauri/src/player.rs:405",
+   "src-tauri/player/player.lua:307"
+  ]
+ },
+ "Move to the vault…": {
+  "at": [
+   "src/App.tsx:443"
+  ]
+ },
+ "Move to||title of a window for choosing a folder": {
+  "at": [
+   "src/Files.tsx:98"
+  ],
+  "hint": "title of a window for choosing a folder"
+ },
+ "Move to…": {
+  "at": [
+   "src/App.tsx:442"
+  ]
+ },
+ "Move {name} down": {
+  "at": [
+   "src/cut/Join.tsx:36"
+  ]
+ },
+ "Move {name} to": {
+  "at": [
+   "src/Store.tsx:112"
+  ]
+ },
+ "Move {name} up": {
+  "at": [
+   "src/cut/Join.tsx:36"
+  ]
+ },
+ "Move {n} files to": {
+  "at": [
+   "src/Files.tsx:100",
+   "src/Store.tsx:58"
+  ],
+  "forms": [
+   "Move {n} file to",
+   "Move {n} files to"
+  ]
+ },
+ "Move {n} files to another folder…": {
+  "at": [
+   "src/App.tsx:443"
+  ],
+  "forms": [
+   "Move {n} file to another folder…",
+   "Move {n} files to another folder…"
+  ]
+ },
+ "Move {n} files to the vault…": {
+  "at": [
+   "src/App.tsx:443"
+  ],
+  "forms": [
+   "Move {n} file to the vault…",
+   "Move {n} files to the vault…"
+  ]
+ },
+ "Move {n} files to…": {
+  "at": [
+   "src/App.tsx:442"
+  ],
+  "forms": [
+   "Move {n} file to…",
+   "Move {n} files to…"
+  ]
+ },
+ "Move, and delete the original for good": {
+  "at": [
+   "src/Store.tsx:65"
+  ]
+ },
+ "Move, and delete the originals for good": {
+  "at": [
+   "src/Store.tsx:65"
+  ]
+ },
+ "Moved {n} files.": {
+  "at": [
+   "src/Files.tsx:97"
+  ],
+  "forms": [
+   "Moved {n} file.",
+   "Moved {n} files."
+  ]
+ },
+ "Moving into the vault": {
+  "at": [
+   "src-tauri/src/safe.rs:1385"
+  ]
+ },
+ "My library from the PC": {
+  "at": [
+   "src/phone/Setup.tsx:46"
+  ]
+ },
+ "Name": {
+  "at": [
+   "src/App.tsx:632",
+   "src/App.tsx:632",
+   "src/Browse.tsx:59",
+   "src/Store.tsx:118",
+   "src/Store.tsx:118",
+   "src/model.ts:160"
+  ]
+ },
+ "Name of the new folder": {
+  "at": [
+   "src/Store.tsx:31",
+   "src/Store.tsx:31"
+  ]
+ },
+ "Names and tags": {
+  "at": [
+   "src/phone/Wall.tsx:43"
+  ]
+ },
+ "Nearly the same": {
+  "at": [
+   "src/Duplicates.tsx:61"
+  ]
+ },
+ "Neon city": {
+  "at": [
+   "src/worlds.ts:7"
+  ]
+ },
+ "Never": {
+  "at": [
+   "src/phone/Settings.tsx:60"
+  ]
+ },
+ "Never played": {
+  "at": [
+   "src/App.tsx:607"
+  ]
+ },
+ "New PIN": {
+  "at": [
+   "src/Panels.tsx:438",
+   "src/Panels.tsx:438",
+   "src/phone/Safe.tsx:136"
+  ]
+ },
+ "New files are tagged as they come in.": {
+  "at": [
+   "src/Tags.tsx:79"
+  ]
+ },
+ "New folder": {
+  "at": [
+   "src/App.tsx:592",
+   "src/Store.tsx:30",
+   "src/Store.tsx:117"
+  ]
+ },
+ "New folder in here…": {
+  "at": [
+   "src/Store.tsx:127"
+  ]
+ },
+ "New length {time}": {
+  "at": [
+   "src/cut/Cutter.tsx:263"
+  ]
+ },
+ "New name": {
+  "at": [
+   "src/Tags.tsx:138",
+   "src/Tags.tsx:138"
+  ]
+ },
+ "New password": {
+  "at": [
+   "src/Panels.tsx:396",
+   "src/Panels.tsx:396",
+   "src/phone/Safe.tsx:151"
+  ]
+ },
+ "New password again": {
+  "at": [
+   "src/Panels.tsx:397"
+  ]
+ },
+ "Newest first": {
+  "at": [
+   "src/App.tsx:590"
+  ]
+ },
+ "Next tab (Ctrl+Shift+Tab, Alt+←: the one before)": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Night train": {
+  "at": [
+   "src/worlds.ts:7"
+  ]
+ },
+ "Nightshade": {
+  "at": [
+   "src/Panels.tsx:356"
+  ]
+ },
+ "No duplicates": {
+  "at": [
+   "src/Duplicates.tsx:89"
+  ]
+ },
+ "No folder in your library has that name.": {
+  "at": [
+   "src/Files.tsx:102"
+  ]
+ },
+ "Nobody can open them then, not even the people who made Hizou.": {
+  "at": [
+   "src/Vault.tsx:32",
+   "src/phone/Safe.tsx:77"
+  ]
+ },
+ "Not all encrypted": {
+  "at": [
+   "src/phone/Safe.tsx:15"
+  ]
+ },
+ "Not brought over: {what}. They stay in the copy of your Stash database that Hizou keeps.": {
+  "at": [
+   "src/Panels.tsx:330"
+  ]
+ },
+ "Not duplicates": {
+  "at": [
+   "src/Duplicates.tsx:60"
+  ]
+ },
+ "Not now": {
+  "at": [
+   "src/Bin.tsx:111"
+  ]
+ },
+ "Not played": {
+  "at": [
+   "src/Browse.tsx:32"
+  ]
+ },
+ "Not yet": {
+  "at": [
+   "src/phone/Wall.tsx:82"
+  ]
+ },
+ "Notes": {
+  "at": [
+   "src/Panels.tsx:131"
+  ]
+ },
+ "Nothing happened to these:": {
+  "at": [
+   "src/Vault.tsx:165"
+  ]
+ },
+ "Nothing happens to your files. Each copy is read back and checked.": {
+  "at": [
+   "src/phone/Safe.tsx:34"
+  ]
+ },
+ "Nothing here fits that.": {
+  "at": [
+   "src/phone/Wall.tsx:59"
+  ]
+ },
+ "Nothing here yet.": {
+  "at": [
+   "src/App.tsx:618"
+  ]
+ },
+ "Nothing here yet. Right-click a video or image to add it.": {
+  "at": [
+   "src/App.tsx:618"
+  ]
+ },
+ "Nothing in here yet. Select photos or videos in your other folders, then tap “To vault”.": {
+  "at": [
+   "src/phone/Wall.tsx:59"
+  ]
+ },
+ "Nothing is deleted. But folders you hid after that backup was made can show again until you hide them.": {
+  "at": [
+   "src/vaultText.ts:21"
+  ]
+ },
+ "Nothing is noted.": {
+  "at": [
+   "src/Problems.tsx:31"
+  ]
+ },
+ "Nothing is playing.": {
+  "at": [
+   "src-tauri/src/phone/mod.rs:283"
+  ]
+ },
+ "Nothing is saved or changed, and your library isn't touched. A big backup takes a while. Your plays and tags are in the backup too, but this only tries the files.": {
+  "at": [
+   "src/Vault.tsx:76"
+  ]
+ },
+ "Nothing matches.": {
+  "at": [
+   "src/App.tsx:618"
+  ]
+ },
+ "Nothing to encrypt.": {
+  "at": [
+   "src-tauri/src/secure.rs:1063"
+  ]
+ },
+ "Nothing to play.": {
+  "at": [
+   "src-tauri/src/player.rs:478",
+   "src-tauri/src/player.rs:754"
+  ]
+ },
+ "Nothing was deleted: none of them turned out to be exact copies.": {
+  "at": [
+   "src-tauri/src/dupes.rs:453"
+  ]
+ },
+ "Nothing was deleted: the one to keep, or the others, aren't on disk any more.": {
+  "at": [
+   "src-tauri/src/dupes.rs:453"
+  ]
+ },
+ "Nothing was made.": {
+  "at": [
+   "src-tauri/src/clip.rs:520",
+   "src-tauri/src/clip.rs:541",
+   "src-tauri/src/clip.rs:649"
+  ]
+ },
+ "Nothing yet": {
+  "at": [
+   "src/Panels.tsx:286"
+  ]
+ },
+ "O-count": {
+  "at": [
+   "src/Panels.tsx:121",
+   "src/Panels.tsx:299",
+   "src/model.ts:161"
+  ]
+ },
+ "O-count by month": {
+  "at": [
+   "src/Panels.tsx:308"
+  ]
+ },
+ "OK": {
+  "at": [
+   "src/Vault.tsx:167",
+   "src/phone/Phone.tsx:352",
+   "src/phone/Phone.tsx:353"
+  ]
+ },
+ "Off": {
+  "at": [
+   "src/phone/Player.tsx:183"
+  ]
+ },
+ "Oldest first": {
+  "at": [
+   "src/App.tsx:590"
+  ]
+ },
+ "On the PC, turn on {security} in Hizou's settings, then choose {backup}": {
+  "at": [
+   "src/phone/Setup.tsx:59"
+  ]
+ },
+ "On the home page, go through that door": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "One frame": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "One moment…": {
+  "at": [
+   "src/Vault.tsx:26",
+   "src/Vault.tsx:40",
+   "src/Vault.tsx:78",
+   "src/phone/Ask.tsx:30",
+   "src/phone/Safe.tsx:72",
+   "src/phone/Safe.tsx:113",
+   "src/phone/Safe.tsx:125",
+   "src/phone/Safe.tsx:152"
+  ]
+ },
+ "One of these is in a private folder, or in one that only Hizou keeps. Start with that one: the new video is saved beside the first.": {
+  "at": [
+   "src-tauri/src/clip.rs:260"
+  ]
+ },
+ "One page at a time": {
+  "at": [
+   "src/phone/Viewer.tsx:144"
+  ]
+ },
+ "One page at a time (S)": {
+  "at": [
+   "src/Panels.tsx:259"
+  ]
+ },
+ "One that Hizou shows.": {
+  "at": [
+   "src/Store.tsx:96"
+  ]
+ },
+ "Only in Hizou": {
+  "at": [
+   "src/Vault.tsx:12",
+   "src/phone/Safe.tsx:15"
+  ]
+ },
+ "Only in Hizou, encrypted": {
+  "at": [
+   "src/Panels.tsx:97"
+  ]
+ },
+ "Only pictures can be edited.": {
+  "at": [
+   "src-tauri/src/edit.rs:90"
+  ]
+ },
+ "Only videos can be cut.": {
+  "at": [
+   "src-tauri/src/clip.rs:67"
+  ]
+ },
+ "Only your password opens the gates now.": {
+  "at": [
+   "src/phone/Settings.tsx:63"
+  ]
+ },
+ "Open": {
+  "at": [
+   "src/App.tsx:418",
+   "src/App.tsx:424",
+   "src/Panels.tsx:105",
+   "src/Panels.tsx:109"
+  ]
+ },
+ "Open Hizou": {
+  "at": [
+   "installer/ui/index.html",
+   "android/app/src/main/res/values/words.xml"
+  ]
+ },
+ "Open Hizou with your fingerprint": {
+  "at": [
+   "android/app/src/main/res/values/words.xml"
+  ]
+ },
+ "Open a copy": {
+  "at": [
+   "src/phone/Settings.tsx:88"
+  ]
+ },
+ "Open a newer copy, or another one": {
+  "at": [
+   "src/phone/Settings.tsx:88"
+  ]
+ },
+ "Open a video in a tab, for later": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "Open in Dōga": {
+  "at": [
+   "src/App.tsx:427"
+  ]
+ },
+ "Open in Dōga (plays there aren't counted)": {
+  "at": [
+   "src/Panels.tsx:115"
+  ]
+ },
+ "Open in a tab for later": {
+  "at": [
+   "src/App.tsx:425"
+  ]
+ },
+ "Open in tabs": {
+  "at": [
+   "src/App.tsx:624"
+  ]
+ },
+ "Open it": {
+  "at": [
+   "src/phone/Setup.tsx:86"
+  ]
+ },
+ "Open it to bring your Stash library over, or add a folder.": {
+  "at": [
+   "installer/ui/app.js:117"
+  ]
+ },
+ "Open my library": {
+  "at": [
+   "src/Panels.tsx:331"
+  ]
+ },
+ "Open the Bin": {
+  "at": [
+   "src/Vault.tsx:146",
+   "src/phone/Safe.tsx:206",
+   "src/phone/Settings.tsx:91"
+  ]
+ },
+ "Open the doors and start on the home page": {
+  "at": [
+   "src/Panels.tsx:444"
+  ]
+ },
+ "Open the gates": {
+  "at": [
+   "src/Home.tsx:65"
+  ]
+ },
+ "Open the last closed again": {
+  "at": [
+   "src/Tabs.tsx:62",
+   "src-tauri/src/player.rs:406",
+   "src-tauri/player/player.lua:308"
+  ]
+ },
+ "Open the last closed tab again": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "Open them again": {
+  "at": [
+   "src/phone/Settings.tsx:83"
+  ]
+ },
+ "Open them first": {
+  "at": [
+   "src/phone/Safe.tsx:41",
+   "src/phone/Safe.tsx:111"
+  ]
+ },
+ "Open with a fingerprint": {
+  "at": [
+   "src/phone/Safe.tsx:121",
+   "src/phone/Settings.tsx:64"
+  ]
+ },
+ "Open {name}": {
+  "at": [
+   "src/App.tsx:73",
+   "src/phone/Setup.tsx:83"
+  ]
+ },
+ "Open {n} videos in tabs": {
+  "at": [
+   "src/App.tsx:426"
+  ],
+  "forms": [
+   "Open {n} video in a tab",
+   "Open {n} videos in tabs"
+  ]
+ },
+ "Opening Hizou": {
+  "at": [
+   "installer/ui/app.js:112"
+  ]
+ },
+ "Opening the library": {
+  "at": [
+   "src-tauri/src/problem_list.rs:23",
+   "src-tauri/src/problem_list.rs:24"
+  ]
+ },
+ "Opening the picture…": {
+  "at": [
+   "src/edit/Editor.tsx:218"
+  ]
+ },
+ "Opening the video…": {
+  "at": [
+   "src/cut/Cutter.tsx:257"
+  ]
+ },
+ "Opening your library…": {
+  "at": [
+   "src/Home.tsx:152",
+   "src/phone/Hall.tsx:37",
+   "src/phone/Phone.tsx:318"
+  ]
+ },
+ "Opening…": {
+  "at": [
+   "src/phone/Setup.tsx:86"
+  ]
+ },
+ "Opens it right away": {
+  "at": [
+   "src/Panels.tsx:410"
+  ]
+ },
+ "Opens something at random (R)": {
+  "at": [
+   "src/Home.tsx:153"
+  ]
+ },
+ "Or just colors, with the storehouse doors": {
+  "at": [
+   "src/Panels.tsx:443",
+   "src/phone/Settings.tsx:20"
+  ]
+ },
+ "Ordinary files": {
+  "at": [
+   "src/Vault.tsx:12"
+  ]
+ },
+ "Original": {
+  "at": [
+   "src/cut/Tools.tsx:39",
+   "src/edit/Editor.tsx:20"
+  ]
+ },
+ "Originals still there": {
+  "at": [
+   "src/phone/Safe.tsx:15"
+  ]
+ },
+ "Other apps keep their own files in there. Choose another folder.": {
+  "at": [
+   "src-tauri/src/phone/own.rs:178"
+  ]
+ },
+ "Other apps still see it.": {
+  "at": [
+   "src/phone/Settings.tsx:51"
+  ]
+ },
+ "Over 20 min": {
+  "at": [
+   "src/App.tsx:608",
+   "src/phone/Wall.tsx:83"
+  ]
+ },
+ "PIN": {
+  "at": [
+   "src/App.tsx:653",
+   "src/App.tsx:653",
+   "src/phone/Wall.tsx:92",
+   "src/phone/Wall.tsx:92"
+  ]
+ },
+ "PIN now": {
+  "at": [
+   "src/phone/Safe.tsx:136"
+  ]
+ },
+ "PIN removed. Every folder is visible again.": {
+  "at": [
+   "src/Panels.tsx:421"
+  ]
+ },
+ "PIN saved": {
+  "at": [
+   "src/Panels.tsx:421"
+  ]
+ },
+ "Packing up": {
+  "at": [
+   "installer/ui/app.js:94"
+  ]
+ },
+ "Page Up / Down": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Pages": {
+  "at": [
+   "src/phone/Phone.tsx:325"
+  ]
+ },
+ "Paper": {
+  "at": [
+   "src/Panels.tsx:356"
+  ]
+ },
+ "Parent folders": {
+  "at": [
+   "src/App.tsx:61"
+  ]
+ },
+ "Part of the window stopped working.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:20"
+  ]
+ },
+ "Password": {
+  "at": [
+   "src/Home.tsx:63",
+   "src/phone/Safe.tsx:71",
+   "src/phone/Setup.tsx:85",
+   "src/phone/Setup.tsx:85"
+  ]
+ },
+ "Password changed. Your recovery key is still the same.": {
+  "at": [
+   "src/Panels.tsx:387"
+  ]
+ },
+ "Password now, or your recovery key": {
+  "at": [
+   "src/phone/Safe.tsx:151"
+  ]
+ },
+ "Password on the gates": {
+  "at": [
+   "src/Panels.tsx:392"
+  ]
+ },
+ "Password removed. The gates open by themselves again.": {
+  "at": [
+   "src/Panels.tsx:387"
+  ]
+ },
+ "Pause": {
+  "at": [
+   "src/Tags.tsx:83",
+   "src/cut/Cutter.tsx:260",
+   "src/phone/Player.tsx:163"
+  ]
+ },
+ "Pen": {
+  "at": [
+   "src/edit/Markup.tsx:207"
+  ]
+ },
+ "Photos and videos on this phone": {
+  "at": [
+   "src/phone/Setup.tsx:45"
+  ]
+ },
+ "Pick a folder": {
+  "at": [
+   "src/Store.tsx:100"
+  ]
+ },
+ "Picked up where you left off. Home starts over.": {
+  "at": [
+   "src-tauri/src/player.rs:407",
+   "src-tauri/player/player.lua:726"
+  ]
+ },
+ "Picture": {
+  "at": [
+   "src/Panels.tsx:98"
+  ]
+ },
+ "Pictures": {
+  "at": [
+   "src/phone/Wall.tsx:77"
+  ]
+ },
+ "Pictures and videos as they were before they were edited or changed.": {
+  "at": [
+   "src/Bin.tsx:100"
+  ]
+ },
+ "Pin to the side": {
+  "at": [
+   "src/Tags.tsx:132"
+  ]
+ },
+ "Pinned": {
+  "at": [
+   "src/Tags.tsx:107"
+  ]
+ },
+ "Play": {
+  "at": [
+   "src/App.tsx:424",
+   "src/Panels.tsx:105",
+   "src/Panels.tsx:109",
+   "src/phone/Player.tsx:163"
+  ]
+ },
+ "Play again": {
+  "at": [
+   "src/phone/Player.tsx:163"
+  ]
+ },
+ "Play from the start": {
+  "at": [
+   "src/App.tsx:427"
+  ]
+ },
+ "Play from {time}": {
+  "at": [
+   "src/Panels.tsx:54",
+   "src/Panels.tsx:73"
+  ]
+ },
+ "Play it again": {
+  "at": [
+   "src/phone/Player.tsx:186"
+  ]
+ },
+ "Play or pause": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Play the next one": {
+  "at": [
+   "src/phone/Player.tsx:186"
+  ]
+ },
+ "Play what stays": {
+  "at": [
+   "src/cut/Cutter.tsx:260"
+  ]
+ },
+ "Play {name}": {
+  "at": [
+   "src/Tabs.tsx:74",
+   "src/phone/Still.tsx:9"
+  ]
+ },
+ "Played": {
+  "at": [
+   "src/App.tsx:607",
+   "src/App.tsx:607",
+   "src/Panels.tsx:133",
+   "src/phone/Wall.tsx:82",
+   "src/phone/Wall.tsx:82"
+  ]
+ },
+ "Playing": {
+  "at": [
+   "src-tauri/src/problem_list.rs:28",
+   "src-tauri/src/problem_list.rs:29"
+  ]
+ },
+ "Plays": {
+  "at": [
+   "src/Browse.tsx:59",
+   "src-tauri/src/import.rs:554"
+  ]
+ },
+ "Plays by month": {
+  "at": [
+   "src/Panels.tsx:308"
+  ]
+ },
+ "Plays, counts and tags are kept, and come back if you restore them.": {
+  "at": [
+   "src/Files.tsx:115"
+  ],
+  "forms": [
+   "Plays, counts and tags are kept, and come back if you restore it.",
+   "Plays, counts and tags are kept, and come back if you restore them."
+  ]
+ },
+ "Plum": {
+  "at": [
+   "src/Panels.tsx:356"
+  ]
+ },
+ "Practise a rescue": {
+  "at": [
+   "src/Vault.tsx:73"
+  ]
+ },
+ "Practise a rescue…": {
+  "at": [
+   "src/Vault.tsx:144"
+  ]
+ },
+ "Practising a rescue": {
+  "at": [
+   "src-tauri/src/secure.rs:2531"
+  ]
+ },
+ "Press Check for changes in the settings again.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:26"
+  ]
+ },
+ "Press F9 to hide the library when you step away. Encryption keys stay in memory until you close Hizou.": {
+  "at": [
+   "src/Vault.tsx:101"
+  ]
+ },
+ "Previous or next video": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Private": {
+  "at": [
+   "src/Panels.tsx:425",
+   "src/Panels.tsx:427"
+  ]
+ },
+ "Private folders": {
+  "at": [
+   "src/Panels.tsx:435",
+   "src/phone/Hall.tsx:39",
+   "src/phone/Phone.tsx:349",
+   "src/phone/Settings.tsx:75"
+  ]
+ },
+ "Problems": {
+  "at": [
+   "src/Problems.tsx:24"
+  ]
+ },
+ "Progress": {
+  "at": [
+   "installer/ui/index.html"
+  ]
+ },
+ "Put back": {
+  "at": [
+   "src/Vault.tsx:132"
+  ]
+ },
+ "Put back as it was": {
+  "at": [
+   "src/edit/Editor.tsx:258"
+  ]
+ },
+ "Put back {n} files ({size}).": {
+  "at": [
+   "src/vaultText.ts:57"
+  ],
+  "forms": [
+   "Put back {n} file ({size}).",
+   "Put back {n} files ({size})."
+  ]
+ },
+ "Put every folder back first, and empty the bin.": {
+  "at": [
+   "src/Vault.tsx:147"
+  ]
+ },
+ "Put every folder back first, and take the files out of the vault's own folders.": {
+  "at": [
+   "src/Vault.tsx:147"
+  ]
+ },
+ "Put every folder back first, private ones too, and empty the deleted files. Then encryption can be turned off.": {
+  "at": [
+   "src-tauri/src/secure.rs:747"
+  ]
+ },
+ "Put every folder back first, take the files out of the vault's own folders, and empty the bin.": {
+  "at": [
+   "src/Vault.tsx:147"
+  ]
+ },
+ "Put every folder back first.": {
+  "at": [
+   "src/Vault.tsx:147"
+  ]
+ },
+ "Put everything back": {
+  "at": [
+   "src/phone/Safe.tsx:42"
+  ]
+ },
+ "Put in the Recycle Bin: {n} files.": {
+  "at": [
+   "src/Files.tsx:110"
+  ],
+  "forms": [
+   "Put in the Recycle Bin: {n} file.",
+   "Put in the Recycle Bin: {n} files."
+  ]
+ },
+ "Put them in the Recycle Bin": {
+  "at": [
+   "src/Vault.tsx:50"
+  ]
+ },
+ "Put {n} files in the Recycle Bin. Their plays and favorites are with the one you kept.": {
+  "at": [
+   "src/Duplicates.tsx:82"
+  ],
+  "forms": [
+   "Put {n} file in the Recycle Bin. Its plays and favorites are with the one you kept.",
+   "Put {n} files in the Recycle Bin. Their plays and favorites are with the one you kept."
+  ]
+ },
+ "Putting covers back": {
+  "at": [
+   "src-tauri/src/secure.rs:783"
+  ]
+ },
+ "Putting files back": {
+  "at": [
+   "src-tauri/src/secure.rs:1311"
+  ]
+ },
+ "Putting the library back": {
+  "at": [
+   "src-tauri/src/secure.rs:787"
+  ]
+ },
+ "Quality": {
+  "at": [
+   "src/App.tsx:609",
+   "src/phone/Wall.tsx:84"
+  ]
+ },
+ "R, in the player": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Reading files": {
+  "at": [
+   "src/phone/Settings.tsx:66"
+  ]
+ },
+ "Reading your Stash library": {
+  "at": [
+   "src-tauri/src/import.rs:206"
+  ]
+ },
+ "Reads every encrypted file and makes sure it's whole. Damaged ones come back from the backup.": {
+  "at": [
+   "src/Vault.tsx:143"
+  ]
+ },
+ "Real": {
+  "at": [
+   "src/App.tsx:610",
+   "src/phone/Wall.tsx:81"
+  ]
+ },
+ "Recently played": {
+  "at": [
+   "src/App.tsx:34",
+   "src/phone/Wall.tsx:18",
+   "src/phone/Wall.tsx:66"
+  ]
+ },
+ "Reconnect the drive if you can. Continuing without its list may show private files and folder names until you hide them again.": {
+  "at": [
+   "src/vaultText.ts:26"
+  ]
+ },
+ "Reconnect the vault drive or review its unread list before saving a new list.": {
+  "at": [
+   "src-tauri/src/safe.rs:400"
+  ]
+ },
+ "Recovery key": {
+  "at": [
+   "src/Vault.tsx:38",
+   "src/phone/Phone.tsx:138",
+   "src/phone/Safe.tsx:83"
+  ]
+ },
+ "Rectangle (Shift: square)": {
+  "at": [
+   "src/edit/Markup.tsx:210"
+  ]
+ },
+ "Redo": {
+  "at": [
+   "src/edit/Editor.tsx:203"
+  ]
+ },
+ "Redo (Ctrl+Y)": {
+  "at": [
+   "src/edit/Editor.tsx:203"
+  ]
+ },
+ "Reinstall": {
+  "at": [
+   "installer/ui/app.js:167"
+  ]
+ },
+ "Remove": {
+  "at": [
+   "src/Panels.tsx:74",
+   "src/Panels.tsx:428",
+   "installer/ui/index.html"
+  ]
+ },
+ "Remove Hizou?": {
+  "at": [
+   "installer/ui/index.html"
+  ]
+ },
+ "Remove PIN": {
+  "at": [
+   "src/Panels.tsx:439"
+  ]
+ },
+ "Remove a tag": {
+  "at": [
+   "src/App.tsx:623"
+  ]
+ },
+ "Remove a tag from the selected files": {
+  "at": [
+   "src/App.tsx:623"
+  ]
+ },
+ "Remove all drawing": {
+  "at": [
+   "src/edit/Editor.tsx:264"
+  ]
+ },
+ "Remove from everything": {
+  "at": [
+   "src/Tags.tsx:135"
+  ]
+ },
+ "Remove from favorites": {
+  "at": [
+   "src/App.tsx:434",
+   "src/Files.tsx:62",
+   "src/Panels.tsx:110",
+   "src/phone/Player.tsx:167",
+   "src/phone/Viewer.tsx:142"
+  ]
+ },
+ "Remove from the search": {
+  "at": [
+   "src/Tags.tsx:54"
+  ]
+ },
+ "Remove old Stash tags": {
+  "at": [
+   "src/Tags.tsx:120"
+  ]
+ },
+ "Remove originals": {
+  "at": [
+   "src/Vault.tsx:55"
+  ]
+ },
+ "Remove password": {
+  "at": [
+   "src/Panels.tsx:399"
+  ]
+ },
+ "Remove sound": {
+  "at": [
+   "src/cut/Cutter.tsx:279"
+  ]
+ },
+ "Remove the originals…": {
+  "at": [
+   "src/phone/Settings.tsx:73"
+  ]
+ },
+ "Remove them": {
+  "at": [
+   "src/Tags.tsx:145"
+  ]
+ },
+ "Remove {name}": {
+  "at": [
+   "src/Panels.tsx:74"
+  ]
+ },
+ "Remove {name} from the search": {
+  "at": [
+   "src/Tags.tsx:54"
+  ]
+ },
+ "Remove {n} Stash tags?": {
+  "at": [
+   "src/Tags.tsx:143"
+  ],
+  "forms": [
+   "Remove {n} Stash tag?",
+   "Remove {n} Stash tags?"
+  ]
+ },
+ "Remove {n} originals?": {
+  "at": [
+   "src/Vault.tsx:47",
+   "src/phone/Safe.tsx:172"
+  ],
+  "forms": [
+   "Remove {n} original?",
+   "Remove {n} originals?"
+  ]
+ },
+ "Remove {n} originals…": {
+  "at": [
+   "src/Vault.tsx:137"
+  ],
+  "forms": [
+   "Remove {n} original…",
+   "Remove {n} originals…"
+  ]
+ },
+ "Remove {path}": {
+  "at": [
+   "src/Panels.tsx:428"
+  ]
+ },
+ "Removed": {
+  "at": [
+   "src/Tags.tsx:128"
+  ]
+ },
+ "Removed from Hizou. The files are still there, and adding the folder again brings its history back.": {
+  "at": [
+   "src/Panels.tsx:428"
+  ]
+ },
+ "Removed {name} from {n} files.": {
+  "at": [
+   "src/App.tsx:415"
+  ],
+  "forms": [
+   "Removed {name} from {n} file.",
+   "Removed {name} from {n} files."
+  ]
+ },
+ "Removed {n} originals ({size}).": {
+  "at": [
+   "src/vaultText.ts:53"
+  ],
+  "forms": [
+   "Removed {n} original ({size}).",
+   "Removed {n} originals ({size})."
+  ]
+ },
+ "Removing Hizou": {
+  "at": [
+   "installer/ui/app.js:17"
+  ]
+ },
+ "Removing shortcuts": {
+  "at": [
+   "installer/ui/app.js:17"
+  ]
+ },
+ "Rename": {
+  "at": [
+   "src/App.tsx:629",
+   "src/App.tsx:631",
+   "src/Panels.tsx:114",
+   "src/Store.tsx:117",
+   "src/Store.tsx:119",
+   "src/Tags.tsx:139"
+  ]
+ },
+ "Rename or merge": {
+  "at": [
+   "src/Tags.tsx:133"
+  ]
+ },
+ "Rename {name}": {
+  "at": [
+   "src/Tags.tsx:137"
+  ]
+ },
+ "Rename…": {
+  "at": [
+   "src/App.tsx:444",
+   "src/Store.tsx:129"
+  ]
+ },
+ "Repeat off": {
+  "at": [
+   "src-tauri/src/player.rs:408",
+   "src-tauri/player/player.lua:517"
+  ]
+ },
+ "Repeat on: this video starts again when it ends": {
+  "at": [
+   "src-tauri/src/player.rs:409",
+   "src-tauri/player/player.lua:517"
+  ]
+ },
+ "Repeat on: this video starts again when it ends, also with Autoplay": {
+  "at": [
+   "src-tauri/src/player.rs:410",
+   "src-tauri/player/player.lua:517"
+  ]
+ },
+ "Repeat: each video starts again when it ends": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Replace": {
+  "at": [
+   "src/cut/Cutter.tsx:253",
+   "src/cut/Cutter.tsx:293"
+  ]
+ },
+ "Replaced": {
+  "at": [
+   "src/Bin.tsx:105"
+  ]
+ },
+ "Restore": {
+  "at": [
+   "src/Bin.tsx:108",
+   "src/Bin.tsx:111"
+  ]
+ },
+ "Restore all": {
+  "at": [
+   "src/Bin.tsx:82"
+  ]
+ },
+ "Restore them": {
+  "at": [
+   "src/Bin.tsx:111"
+  ]
+ },
+ "Restore {n}": {
+  "at": [
+   "src/Bin.tsx:103"
+  ]
+ },
+ "Restore {n} files?": {
+  "at": [
+   "src/Bin.tsx:109"
+  ],
+  "forms": [
+   "Restore {n} file?",
+   "Restore {n} files?"
+  ]
+ },
+ "Resume": {
+  "at": [
+   "src/App.tsx:424"
+  ]
+ },
+ "Resume points": {
+  "at": [
+   "src-tauri/src/import.rs:557"
+  ]
+ },
+ "Resume {time}": {
+  "at": [
+   "src/Panels.tsx:109"
+  ]
+ },
+ "Right now they open for anyone who has your phone in their hand.": {
+  "at": [
+   "src/phone/Settings.tsx:65"
+  ]
+ },
+ "Right-click": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "Right-click to rename or delete": {
+  "at": [
+   "src/App.tsx:562"
+  ]
+ },
+ "Rose": {
+  "at": [
+   "src/Panels.tsx:356"
+  ]
+ },
+ "Rub out parts of the drawing. The photo underneath stays.": {
+  "at": [
+   "src/edit/Markup.tsx:216"
+  ]
+ },
+ "Run Hizou's setup again. It puts the missing part back.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:28"
+  ]
+ },
+ "SD card": {
+  "at": [
+   "android/app/src/main/res/values/words.xml"
+  ]
+ },
+ "SQLite can't open files here.": {
+  "at": [
+   "src-tauri/src/vfs.rs:292"
+  ]
+ },
+ "SQLite didn't start.": {
+  "at": [
+   "src-tauri/src/vfs.rs:285"
+  ]
+ },
+ "Same as Android": {
+  "at": [
+   "src/Language.tsx:10"
+  ]
+ },
+ "Same as Windows": {
+  "at": [
+   "src/Language.tsx:10"
+  ]
+ },
+ "Same, saved differently": {
+  "at": [
+   "src/Duplicates.tsx:61"
+  ]
+ },
+ "Saturation": {
+  "at": [
+   "src/edit/Editor.tsx:26"
+  ]
+ },
+ "Save": {
+  "at": [
+   "src/App.tsx:633",
+   "src/edit/Editor.tsx:204"
+  ]
+ },
+ "Save a copy…": {
+  "at": [
+   "src/App.tsx:440"
+  ]
+ },
+ "Save an ordinary copy in Download": {
+  "at": [
+   "src/Panels.tsx:116"
+  ]
+ },
+ "Save as new clip": {
+  "at": [
+   "src/cut/Cutter.tsx:254",
+   "src/cut/Cutter.tsx:293"
+  ]
+ },
+ "Save copies of {n} files…": {
+  "at": [
+   "src/App.tsx:440"
+  ],
+  "forms": [
+   "Save a copy of {n} file…",
+   "Save copies of {n} files…"
+  ]
+ },
+ "Save or leave what you're editing first.": {
+  "at": [
+   "src-tauri/src/leave.rs:17"
+  ]
+ },
+ "Save search": {
+  "at": [
+   "src/App.tsx:595"
+  ]
+ },
+ "Save this frame": {
+  "at": [
+   "src/cut/Cutter.tsx:285"
+  ]
+ },
+ "Save this search": {
+  "at": [
+   "src/App.tsx:631"
+  ]
+ },
+ "Saved as a .{ext} file. The picture as it was is kept for 30 days.": {
+  "at": [
+   "src/edit/Editor.tsx:127"
+  ]
+ },
+ "Saved videos": {
+  "at": [
+   "src/phone/Own.tsx:12"
+  ]
+ },
+ "Saved {name} beside the video.": {
+  "at": [
+   "src/cut/Cutter.tsx:193"
+  ]
+ },
+ "Saved {n} copies.": {
+  "at": [
+   "src/vaultText.ts:58"
+  ],
+  "forms": [
+   "Saved {n} copy.",
+   "Saved {n} copies."
+  ]
+ },
+ "Saved. The picture as it was is kept for 30 days.": {
+  "at": [
+   "src/edit/Editor.tsx:127"
+  ]
+ },
+ "Saved. The video as it was is in the Bin for 30 days.": {
+  "at": [
+   "src/vaultText.ts:48"
+  ]
+ },
+ "Saving a picture": {
+  "at": [
+   "src-tauri/src/problem_list.rs:31"
+  ]
+ },
+ "Saving a video": {
+  "at": [
+   "src-tauri/src/problem_list.rs:32"
+  ]
+ },
+ "Saving copies": {
+  "at": [
+   "src-tauri/src/secure.rs:1467"
+  ]
+ },
+ "Saving replaces the picture, encrypted as it is now.": {
+  "at": [
+   "src/edit/Editor.tsx:268"
+  ]
+ },
+ "Saving replaces the picture.": {
+  "at": [
+   "src/edit/Editor.tsx:268"
+  ]
+ },
+ "Saving the new video. You can go on meanwhile.": {
+  "at": [
+   "src/App.tsx:398",
+   "src/phone/Phone.tsx:303"
+  ]
+ },
+ "Saving…": {
+  "at": [
+   "src/cut/Cutter.tsx:285",
+   "src/edit/Editor.tsx:204"
+  ]
+ },
+ "Screenshots": {
+  "at": [
+   "src/phone/Settings.tsx:79"
+  ]
+ },
+ "Screenshots and saved pictures": {
+  "at": [
+   "src/phone/Own.tsx:12"
+  ]
+ },
+ "Screenshots and screen recordings of Hizou": {
+  "at": [
+   "src/phone/Settings.tsx:80"
+  ]
+ },
+ "Scroll all pages": {
+  "at": [
+   "src/phone/Viewer.tsx:144"
+  ]
+ },
+ "Scroll all pages (S)": {
+  "at": [
+   "src/Panels.tsx:259"
+  ]
+ },
+ "Scrubber pictures": {
+  "at": [
+   "src-tauri/src/import.rs:564"
+  ]
+ },
+ "Search": {
+  "at": [
+   "src/Panels.tsx:357",
+   "src/Tags.tsx:61",
+   "src/phone/Wall.tsx:16",
+   "src/phone/Wall.tsx:43"
+  ]
+ },
+ "Search here": {
+  "at": [
+   "src/phone/Wall.tsx:47"
+  ]
+ },
+ "Search in {title}": {
+  "at": [
+   "src/phone/Wall.tsx:43"
+  ]
+ },
+ "Search in {where}": {
+  "at": [
+   "src/Tags.tsx:61"
+  ]
+ },
+ "Search names and tags": {
+  "at": [
+   "src/Tags.tsx:61"
+  ]
+ },
+ "Select": {
+  "at": [
+   "src/App.tsx:436",
+   "src/Browse.tsx:50",
+   "src/Browse.tsx:50"
+  ]
+ },
+ "Select files to tag (Ctrl+A for all)": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "Select {name}": {
+  "at": [
+   "src/Bin.tsx:78"
+  ]
+ },
+ "Set PIN": {
+  "at": [
+   "src/Panels.tsx:439"
+  ]
+ },
+ "Set a PIN first, in the settings under Private folders.": {
+  "at": [
+   "src/App.tsx:416"
+  ]
+ },
+ "Set a PIN first, then make folders private.": {
+  "at": [
+   "src-tauri/src/library.rs:431"
+  ]
+ },
+ "Set a PIN first.": {
+  "at": [
+   "src-tauri/src/safe.rs:225"
+  ]
+ },
+ "Set a password": {
+  "at": [
+   "src/phone/Settings.tsx:65"
+  ]
+ },
+ "Set a password on the gates first.": {
+  "at": [
+   "src-tauri/src/secure.rs:2285"
+  ]
+ },
+ "Set it": {
+  "at": [
+   "src/phone/Safe.tsx:138"
+  ]
+ },
+ "Set password": {
+  "at": [
+   "src/Panels.tsx:398"
+  ]
+ },
+ "Settings": {
+  "at": [
+   "src/App.tsx:468",
+   "src/App.tsx:540",
+   "src/App.tsx:574",
+   "src/phone/Hall.tsx:27",
+   "src/phone/Settings.tsx:57"
+  ]
+ },
+ "Shape": {
+  "at": [
+   "src/cut/Tools.tsx:76",
+   "src/edit/Editor.tsx:247"
+  ]
+ },
+ "Shift||key": {
+  "at": [
+   "src-tauri/src/player.rs:411",
+   "src-tauri/player/player.lua:308"
+  ],
+  "hint": "key"
+ },
+ "Show": {
+  "at": [
+   "src/phone/Wall.tsx:80"
+  ]
+ },
+ "Show everything tagged {name}": {
+  "at": [
+   "src/Panels.tsx:72"
+  ]
+ },
+ "Show in File Explorer": {
+  "at": [
+   "src/App.tsx:439",
+   "src/Panels.tsx:117"
+  ]
+ },
+ "Show it again": {
+  "at": [
+   "src/Vault.tsx:40",
+   "src/phone/Safe.tsx:84"
+  ]
+ },
+ "Show it without the PIN": {
+  "at": [
+   "src/Store.tsx:130",
+   "src/phone/Safe.tsx:43"
+  ]
+ },
+ "Show its files": {
+  "at": [
+   "src/Tags.tsx:131"
+  ]
+ },
+ "Show more": {
+  "at": [
+   "src/Bin.tsx:83",
+   "src/Duplicates.tsx:97"
+  ]
+ },
+ "Show the report": {
+  "at": [
+   "src/Problems.tsx:29"
+  ]
+ },
+ "Show the small pictures (T)": {
+  "at": [
+   "src/Panels.tsx:258"
+  ]
+ },
+ "Show the whole picture": {
+  "at": [
+   "src/phone/Player.tsx:170"
+  ]
+ },
+ "Show their cover": {
+  "at": [
+   "src/phone/Wall.tsx:79"
+  ]
+ },
+ "Show them": {
+  "at": [
+   "src/phone/Player.tsx:185",
+   "src/phone/Settings.tsx:90"
+  ]
+ },
+ "Show them…": {
+  "at": [
+   "src/vaultText.ts:30"
+  ]
+ },
+ "Show these files?": {
+  "at": [
+   "src/vaultText.ts:30"
+  ]
+ },
+ "Shows its details": {
+  "at": [
+   "src/Panels.tsx:410"
+  ]
+ },
+ "Shrine at night": {
+  "at": [
+   "src/worlds.ts:7"
+  ]
+ },
+ "Shuffle": {
+  "at": [
+   "src/model.ts:161"
+  ]
+ },
+ "Shuffle again": {
+  "at": [
+   "src/App.tsx:590"
+  ]
+ },
+ "Shut the gates": {
+  "at": [
+   "src/App.tsx:474",
+   "src/App.tsx:575"
+  ]
+ },
+ "Side by side (S)": {
+  "at": [
+   "src/Files.tsx:69"
+  ]
+ },
+ "Size": {
+  "at": [
+   "src/Bin.tsx:105",
+   "src/Browse.tsx:59",
+   "src/Panels.tsx:96",
+   "src/cut/Cutter.tsx:290",
+   "src/edit/Markup.tsx:248",
+   "src/model.ts:161",
+   "src/phone/Wall.tsx:78"
+  ]
+ },
+ "Slider (S)": {
+  "at": [
+   "src/Files.tsx:69"
+  ]
+ },
+ "Slideshow": {
+  "at": [
+   "src/App.tsx:597"
+  ]
+ },
+ "Slideshow (P)": {
+  "at": [
+   "src/Panels.tsx:256"
+  ]
+ },
+ "Small": {
+  "at": [
+   "src/edit/Markup.tsx:250",
+   "src/phone/Wall.tsx:17"
+  ]
+ },
+ "Small pictures": {
+  "at": [
+   "src/Filmstrip.tsx:51"
+  ]
+ },
+ "Small pictures at the bottom": {
+  "at": [
+   "src/phone/Settings.tsx:90"
+  ]
+ },
+ "Smaller": {
+  "at": [
+   "src/cut/Cutter.tsx:284"
+  ]
+ },
+ "Smaller: {short}p": {
+  "at": [
+   "src/cut/Cutter.tsx:284"
+  ]
+ },
+ "Snowed-in inn": {
+  "at": [
+   "src/worlds.ts:7"
+  ]
+ },
+ "Some files in {path} aren't shown, because the list that says where they belong can't be read. Some of them may be from a hidden folder.": {
+  "at": [
+   "src/vaultText.ts:29"
+  ]
+ },
+ "Something failed that shouldn't have.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:18"
+  ]
+ },
+ "Something went wrong": {
+  "at": [
+   "src/Broken.tsx:13",
+   "installer/ui/app.js:126",
+   "installer/ui/index.html"
+  ]
+ },
+ "Something went wrong in Hizou. Nothing was deleted by that.": {
+  "at": [
+   "src-tauri/src/secure.rs:2206"
+  ]
+ },
+ "Something you edited isn't saved yet": {
+  "at": [
+   "src-tauri/src/shutdown.rs:36"
+  ]
+ },
+ "Sort and filter": {
+  "at": [
+   "src/phone/Phone.tsx:350",
+   "src/phone/Wall.tsx:48"
+  ]
+ },
+ "Sort by": {
+  "at": [
+   "src/App.tsx:589",
+   "src/phone/Wall.tsx:76"
+  ]
+ },
+ "Sort by {what}": {
+  "at": [
+   "src/Browse.tsx:181"
+  ]
+ },
+ "Sound": {
+  "at": [
+   "src/phone/Player.tsx:182"
+  ]
+ },
+ "Sound removed": {
+  "at": [
+   "src/cut/Cutter.tsx:279"
+  ]
+ },
+ "Space||key": {
+  "at": [
+   "src/Panels.tsx:358"
+  ],
+  "hint": "key"
+ },
+ "Speed": {
+  "at": [
+   "src/Panels.tsx:358",
+   "src/cut/Cutter.tsx:282",
+   "src/cut/Cutter.tsx:288",
+   "src/phone/Player.tsx:181"
+  ]
+ },
+ "Speed {what}×": {
+  "at": [
+   "src-tauri/src/player.rs:412",
+   "src-tauri/player/player.lua:503"
+  ]
+ },
+ "Speed, sound and subtitles": {
+  "at": [
+   "src/phone/Player.tsx:160"
+  ]
+ },
+ "Square": {
+  "at": [
+   "src/cut/Tools.tsx:39",
+   "src/edit/Editor.tsx:20"
+  ]
+ },
+ "Start it again: Hizou goes on where it stopped. Check that the disk isn't full and that its drive is connected.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:33"
+  ]
+ },
+ "Start over": {
+  "at": [
+   "src/cut/Cutter.tsx:286"
+  ]
+ },
+ "Starting": {
+  "at": [
+   "src-tauri/src/secure.rs:2187"
+  ]
+ },
+ "Stats": {
+  "at": [
+   "src/App.tsx:468",
+   "src/App.tsx:540",
+   "src/App.tsx:573"
+  ]
+ },
+ "Stays here": {
+  "at": [
+   "src/Bin.tsx:16"
+  ]
+ },
+ "Stays until||label, a date follows": {
+  "at": [
+   "src/Bin.tsx:105"
+  ],
+  "hint": "label, a date follows"
+ },
+ "Stop": {
+  "at": [
+   "src/Vault.tsx:134",
+   "src/cut/Cutter.tsx:251",
+   "src/phone/Player.tsx:186",
+   "src/phone/Safe.tsx:186"
+  ]
+ },
+ "Stop selecting": {
+  "at": [
+   "src/phone/Phone.tsx:314",
+   "src/phone/Wall.tsx:40"
+  ]
+ },
+ "Stop the slideshow (P)": {
+  "at": [
+   "src/Panels.tsx:256"
+  ]
+ },
+ "Stop the wall (W)": {
+  "at": [
+   "src/App.tsx:602"
+  ]
+ },
+ "Stop using the fingerprint": {
+  "at": [
+   "src/phone/Settings.tsx:63"
+  ]
+ },
+ "Stopped. Nothing was saved, and nothing changed.": {
+  "at": [
+   "src/vaultText.ts:48"
+  ]
+ },
+ "Stopped. What's been looked at is kept, so it carries on from here.": {
+  "at": [
+   "src-tauri/src/dupes.rs:290",
+   "src-tauri/src/dupes.rs:310"
+  ]
+ },
+ "Stopped. You can go on any time.": {
+  "at": [
+   "src/vaultText.ts:65"
+  ]
+ },
+ "Storehouse": {
+  "at": [
+   "src/worlds.ts:7"
+  ]
+ },
+ "Subtitles": {
+  "at": [
+   "src/phone/Player.tsx:183"
+  ]
+ },
+ "Subtitles / audio track": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "Subtitles: {what}": {
+  "at": [
+   "src-tauri/src/player.rs:413",
+   "src-tauri/player/player.lua:489"
+  ]
+ },
+ "Surprise me": {
+  "at": [
+   "src/App.tsx:470",
+   "src/Home.tsx:153",
+   "src/phone/Hall.tsx:38"
+  ]
+ },
+ "Surprise me (R)": {
+  "at": [
+   "src/App.tsx:596"
+  ]
+ },
+ "Surprise me: open something at random": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "Switch it off and on again in the settings of the tags.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:36"
+  ]
+ },
+ "Switching it off also deletes the list.": {
+  "at": [
+   "src/Problems.tsx:33"
+  ]
+ },
+ "Tag again": {
+  "at": [
+   "src/App.tsx:444",
+   "src/Tags.tsx:142"
+  ]
+ },
+ "Tag everything again": {
+  "at": [
+   "src/Tags.tsx:119"
+  ]
+ },
+ "Tag everything again?": {
+  "at": [
+   "src/Tags.tsx:140"
+  ]
+ },
+ "Tag my library": {
+  "at": [
+   "src/Tags.tsx:82"
+  ]
+ },
+ "Tag {n} files again": {
+  "at": [
+   "src/App.tsx:444"
+  ],
+  "forms": [
+   "Tag {n} file again",
+   "Tag {n} files again"
+  ]
+ },
+ "Tagging everything again.": {
+  "at": [
+   "src/Tags.tsx:140"
+  ]
+ },
+ "Tagging stopped": {
+  "at": [
+   "src/Tags.tsx:78"
+  ]
+ },
+ "Tagging waits for your video or game": {
+  "at": [
+   "src/Tags.tsx:72"
+  ]
+ },
+ "Tagging {done} / {total}": {
+  "at": [
+   "src/Tags.tsx:72"
+  ]
+ },
+ "Tagging {n} files again.": {
+  "at": [
+   "src/App.tsx:395"
+  ],
+  "forms": [
+   "Tagging {n} file again.",
+   "Tagging {n} files again."
+  ]
+ },
+ "Tags": {
+  "at": [
+   "src/App.tsx:34",
+   "src/Home.tsx:82",
+   "src/Panels.tsx:69",
+   "src/Tags.tsx:107",
+   "src/phone/Wall.tsx:55",
+   "src-tauri/src/import.rs:558"
+  ]
+ },
+ "Tags show up here once your library has some.": {
+  "at": [
+   "src/phone/Wall.tsx:57"
+  ]
+ },
+ "Take back the last one counted in Hizou": {
+  "at": [
+   "src/Panels.tsx:122"
+  ]
+ },
+ "Take it out": {
+  "at": [
+   "src/Store.tsx:100"
+  ]
+ },
+ "Take it out of the vault…": {
+  "at": [
+   "src/Store.tsx:72"
+  ]
+ },
+ "Take out of the vault…": {
+  "at": [
+   "src/App.tsx:444"
+  ]
+ },
+ "Take the PIN off": {
+  "at": [
+   "src/phone/Safe.tsx:138"
+  ]
+ },
+ "Take the crop away": {
+  "at": [
+   "src/edit/Editor.tsx:252"
+  ]
+ },
+ "Take the password off": {
+  "at": [
+   "src/phone/Safe.tsx:153"
+  ]
+ },
+ "Take them out": {
+  "at": [
+   "src/Store.tsx:100"
+  ]
+ },
+ "Take them out of the vault…": {
+  "at": [
+   "src/Store.tsx:72"
+  ]
+ },
+ "Take this file out?": {
+  "at": [
+   "src/Store.tsx:94"
+  ]
+ },
+ "Take this folder out of Hizou": {
+  "at": [
+   "src/phone/Safe.tsx:44"
+  ]
+ },
+ "Take {n} files out of the vault…": {
+  "at": [
+   "src/App.tsx:444"
+  ],
+  "forms": [
+   "Take {n} file out of the vault…",
+   "Take {n} files out of the vault…"
+  ]
+ },
+ "Take {n} files out?": {
+  "at": [
+   "src/Store.tsx:94"
+  ],
+  "forms": [
+   "Take {n} file out?",
+   "Take {n} files out?"
+  ]
+ },
+ "Taking out of the vault": {
+  "at": [
+   "src-tauri/src/safe.rs:1758"
+  ]
+ },
+ "Tap a line, shape, text or blur to take it away.": {
+  "at": [
+   "src/edit/Markup.tsx:217"
+  ]
+ },
+ "Tap one to choose how it's kept.": {
+  "at": [
+   "src/phone/Settings.tsx:68"
+  ]
+ },
+ "Text": {
+  "at": [
+   "src/edit/Markup.tsx:212"
+  ]
+ },
+ "That can't be cropped.": {
+  "at": [
+   "src-tauri/src/make.rs:59"
+  ]
+ },
+ "That can't be done with a video.": {
+  "at": [
+   "src-tauri/src/make.rs:55"
+  ]
+ },
+ "That can't be undone.": {
+  "at": [
+   "src/Store.tsx:65"
+  ]
+ },
+ "That didn't work, so nothing has changed. Another program may be using the list. Wait a moment and try again.": {
+  "at": [
+   "src/Problems.tsx:35"
+  ]
+ },
+ "That doesn't open the backup. Type the password or the recovery key you had when you last backed up.": {
+  "at": [
+   "src-tauri/src/secure.rs:2522"
+  ]
+ },
+ "That download exceeds the update size limit.": {
+  "at": [
+   "src-tauri/src/update.rs:171"
+  ]
+ },
+ "That file isn't in the library any more.": {
+  "at": [
+   "src-tauri/src/trash.rs:844"
+  ]
+ },
+ "That file isn't there any more.": {
+  "at": [
+   "src/phone/Phone.tsx:238"
+  ]
+ },
+ "That folder belongs to the library from your PC.": {
+  "at": [
+   "src-tauri/src/phone/own.rs:475"
+  ]
+ },
+ "That folder came from your PC, and Hizou only reads it here.": {
+  "at": [
+   "src-tauri/src/secure.rs:381"
+  ]
+ },
+ "That folder can't be added.": {
+  "at": [
+   "src-tauri/src/library.rs:332"
+  ]
+ },
+ "That folder can't be opened.": {
+  "at": [
+   "src-tauri/src/files.rs:286",
+   "src-tauri/src/library.rs:346",
+   "src-tauri/src/secure.rs:1449"
+  ]
+ },
+ "That folder can't be used.": {
+  "at": [
+   "src-tauri/src/secure.rs:422"
+  ]
+ },
+ "That folder holds another vault's files.": {
+  "at": [
+   "src-tauri/src/secure.rs:2081"
+  ]
+ },
+ "That folder holds another vault's files. Choose a different one.": {
+  "at": [
+   "src-tauri/src/secure.rs:317"
+  ]
+ },
+ "That folder isn't in the vault any more.": {
+  "at": [
+   "src-tauri/src/safe.rs:67",
+   "src-tauri/src/safe.rs:1471"
+  ]
+ },
+ "That folder isn't one of the vault's any more.": {
+  "at": [
+   "src-tauri/src/safe.rs:962"
+  ]
+ },
+ "That isn't a vault folder. It should have a file called vault.key in it.": {
+  "at": [
+   "src-tauri/src/secure.rs:2079"
+  ]
+ },
+ "That isn't in the bin any more.": {
+  "at": [
+   "src-tauri/src/trash.rs:441"
+  ]
+ },
+ "That isn't the current PIN.": {
+  "at": [
+   "src-tauri/src/library.rs:456"
+  ]
+ },
+ "That isn't the recovery key you were shown. Check it letter by letter.": {
+  "at": [
+   "src-tauri/src/secure.rs:2310"
+  ]
+ },
+ "That needs Maximum security, which you can turn on in the settings.": {
+  "at": [
+   "src/App.tsx:443"
+  ]
+ },
+ "That older version isn't there any more.": {
+  "at": [
+   "src-tauri/src/edit.rs:492"
+  ]
+ },
+ "That opens the key file vault.key, but not this library or its backup. The key file belongs to another vault. Copy the right one from your vault folder to {1} and start Hizou again.": {
+  "at": [
+   "src-tauri/src/desktop.rs:393"
+  ]
+ },
+ "That picture isn't in the library any more.": {
+  "at": [
+   "src-tauri/src/edit.rs:84"
+  ]
+ },
+ "That tab is closed.": {
+  "at": [
+   "src-tauri/src/player.rs:537",
+   "src-tauri/src/player.rs:550"
+  ]
+ },
+ "That takes longer, and the quality is a little lower.": {
+  "at": [
+   "src/cut/Cutter.tsx:291"
+  ]
+ },
+ "That takes longer, and the quality is a little lower. They all get the first one's size, with black bars beside those of another shape.": {
+  "at": [
+   "src/cut/Join.tsx:38"
+  ]
+ },
+ "That video can't be opened, so its tab was closed": {
+  "at": [
+   "src-tauri/src/player.rs:730"
+  ]
+ },
+ "That's inside {p}, which you removed from Hizou. Add that folder back instead.": {
+  "at": [
+   "src-tauri/src/library.rs:366"
+  ]
+ },
+ "That's not it.": {
+  "at": [
+   "src-tauri/src/gate.rs:20",
+   "src-tauri/src/phone/bring.rs:31",
+   "src-tauri/src/phone/bring.rs:237"
+  ]
+ },
+ "That's the whole storage. Choose the folders in it that hold your photos and videos.": {
+  "at": [
+   "src-tauri/src/phone/own.rs:175"
+  ]
+ },
+ "That's too many folders inside each other.": {
+  "at": [
+   "src-tauri/src/safe.rs:91"
+  ]
+ },
+ "That's where this phone keeps its own encrypted files. They're in Hizou already.": {
+  "at": [
+   "src-tauri/src/phone/bring.rs:229"
+  ]
+ },
+ "That's your recovery key. Type your password here.": {
+  "at": [
+   "src-tauri/src/secure.rs:2291"
+  ]
+ },
+ "The PIN is off. Every folder shows again.": {
+  "at": [
+   "src/phone/Safe.tsx:132"
+  ]
+ },
+ "The Rescue program couldn't be started.": {
+  "at": [
+   "src-tauri/src/secure.rs:2504"
+  ]
+ },
+ "The Rescue program couldn't be started: {e}": {
+  "at": [
+   "src-tauri/src/secure.rs:2500"
+  ]
+ },
+ "The Rescue program ended before it was done, so this says nothing about your backup. Try it again.": {
+  "at": [
+   "src-tauri/src/secure.rs:2520"
+  ]
+ },
+ "The Rescue program in the backup is missing, or isn't the one of this Hizou. Back up again, then try it.": {
+  "at": [
+   "src-tauri/src/secure.rs:2490"
+  ]
+ },
+ "The Rescue program is missing in Hizou's own folder. Install Hizou again, then try it.": {
+  "at": [
+   "src-tauri/src/secure.rs:2488"
+  ]
+ },
+ "The backup can't be reached right now. Connect its drive, then try again.": {
+  "at": [
+   "src-tauri/src/secure.rs:2558"
+  ]
+ },
+ "The backup is malformed.": {
+  "at": [
+   "src-tauri/src/db.rs:295"
+  ]
+ },
+ "The backup is up to date.": {
+  "at": [
+   "src/vaultText.ts:62"
+  ]
+ },
+ "The changed picture couldn't be saved. The old one wasn't touched.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:31"
+  ]
+ },
+ "The daily backup of Hizou's library couldn't be made.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:25"
+  ]
+ },
+ "The download stopped before it was complete.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:39"
+  ]
+ },
+ "The drive with the vault is full.": {
+  "at": [
+   "src-tauri/src/edit.rs:255",
+   "src-tauri/src/secure.rs:1875"
+  ]
+ },
+ "The drive {1} isn't there. Connect it, or select the files and use \"Save a copy\" to put them somewhere else.": {
+  "at": [
+   "src-tauri/src/secure.rs:1298"
+  ]
+ },
+ "The earlier {name} is back, beside the newer one.": {
+  "at": [
+   "src/Bin.tsx:64"
+  ]
+ },
+ "The edited picture couldn't be encrypted properly, so nothing was saved.": {
+  "at": [
+   "src-tauri/src/edit.rs:262"
+  ]
+ },
+ "The edited picture didn't come out right, so nothing was saved.": {
+  "at": [
+   "src-tauri/src/edit.rs:132",
+   "src-tauri/src/edit.rs:134"
+  ]
+ },
+ "The edited picture is empty.": {
+  "at": [
+   "src-tauri/src/edit.rs:136"
+  ]
+ },
+ "The edited picture is too large.": {
+  "at": [
+   "src-tauri/src/edit.rs:128"
+  ]
+ },
+ "The encrypted copies are the only ones after this.": {
+  "at": [
+   "src/Store.tsx:68"
+  ]
+ },
+ "The encrypted copy is missing.": {
+  "at": [
+   "src-tauri/src/safe.rs:1881"
+  ]
+ },
+ "The encrypted copy is the only one after this.": {
+  "at": [
+   "src/Store.tsx:68",
+   "src/phone/Safe.tsx:178"
+  ]
+ },
+ "The encrypted copy of {1} is missing.": {
+  "at": [
+   "src-tauri/src/safe.rs:1476",
+   "src-tauri/src/secure.rs:1230",
+   "src-tauri/src/secure.rs:1345"
+  ]
+ },
+ "The encrypted copy only goes once the file is written and was read back.": {
+  "at": [
+   "src/Store.tsx:95"
+  ]
+ },
+ "The encrypted file can't be opened, so it stays in the bin.": {
+  "at": [
+   "src-tauri/src/trash.rs:574"
+  ]
+ },
+ "The encrypted file can't be reached, or is in use again.": {
+  "at": [
+   "src-tauri/src/trash.rs:774"
+  ]
+ },
+ "The encrypted file can't be reached.": {
+  "at": [
+   "src-tauri/src/trash.rs:134"
+  ]
+ },
+ "The encrypted file can't be reached. Is the drive connected? {1}": {
+  "at": [
+   "src-tauri/src/secure.rs:71"
+  ]
+ },
+ "The encrypted library is missing.": {
+  "at": [
+   "src-tauri/src/db.rs:443"
+  ]
+ },
+ "The file vault.key in this folder was damaged or changed, and there's no encrypted file to put it right with. Nothing was changed.": {
+  "at": [
+   "src-tauri/src/phone/bring.rs:294"
+  ]
+ },
+ "The file vault.key was damaged or changed, so your recovery key may not work any more. Connect your vault folder or its backup and open the gates again: Hizou puts it right from there. If that doesn't help, put everything back, turn encryption off and on again.": {
+  "at": [
+   "src-tauri/src/secure.rs:311"
+  ]
+ },
+ "The file vault.key was damaged or changed, so your recovery key may not work any more. Your password does. Put everything back, turn encryption off and on again, and you get new keys.": {
+  "at": [
+   "src/Vault.tsx:123",
+   "src/phone/Safe.tsx:202"
+  ]
+ },
+ "The fine colours can't be kept here.": {
+  "at": [
+   "src/cut/Tools.tsx:20",
+   "src-tauri/src/make.rs:28"
+  ]
+ },
+ "The fingerprints on this phone have changed. Type your password, then turn the fingerprint on again in the settings.": {
+  "at": [
+   "src-tauri/src/phone/finger.rs:60"
+  ]
+ },
+ "The first time, it downloads 1 GB.": {
+  "at": [
+   "src/Tags.tsx:80"
+  ]
+ },
+ "The folder each one came from.": {
+  "at": [
+   "src/Store.tsx:96"
+  ]
+ },
+ "The folder from your PC is only read here.": {
+  "at": [
+   "src/phone/Phone.tsx:297"
+  ]
+ },
+ "The folder from your PC is only read here. Delete it in Hizou on the PC, then open a newer copy.": {
+  "at": [
+   "src/phone/Phone.tsx:293"
+  ]
+ },
+ "The folder it came from.": {
+  "at": [
+   "src/Store.tsx:96"
+  ]
+ },
+ "The folder of {1} changed in the meantime, so nothing was saved.": {
+  "at": [
+   "src-tauri/src/clip.rs:533"
+  ]
+ },
+ "The folder with your encrypted files can't be reached: {path}. Is the SD card in?": {
+  "at": [
+   "src/phone/Safe.tsx:196"
+  ]
+ },
+ "The folder with your files isn't there. Is the SD card in?": {
+  "at": [
+   "src/phone/Phone.tsx:110"
+  ]
+ },
+ "The folder {1} can't be made: {e}": {
+  "at": [
+   "src-tauri/src/trash.rs:253"
+  ]
+ },
+ "The folder {1} isn't there.": {
+  "at": [
+   "src-tauri/src/trash.rs:669"
+  ]
+ },
+ "The gates": {
+  "at": [
+   "src/phone/Settings.tsx:59",
+   "src/phone/Settings.tsx:65"
+  ]
+ },
+ "The gates are shut.": {
+  "at": [
+   "src-tauri/src/desktop.rs:368",
+   "src-tauri/src/phone/mod.rs:321"
+  ]
+ },
+ "The gates open without a password now.": {
+  "at": [
+   "src/phone/Safe.tsx:153"
+  ]
+ },
+ "The import stopped and nothing was changed: {e}": {
+  "at": [
+   "src-tauri/src/import.rs:210"
+  ]
+ },
+ "The keys couldn't be made properly. Try again.": {
+  "at": [
+   "src-tauri/src/secure.rs:2300"
+  ]
+ },
+ "The last time Hizou was open": {
+  "at": [
+   "src-tauri/src/problem_list.rs:19"
+  ]
+ },
+ "The library and its covers become ordinary files again. The gates stay locked, with what you type here.": {
+  "at": [
+   "src/phone/Safe.tsx:209"
+  ]
+ },
+ "The library and its covers become ordinary files again. Your password stays on the gates.": {
+  "at": [
+   "src/Vault.tsx:63"
+  ]
+ },
+ "The library couldn't be copied properly. Nothing was changed.": {
+  "at": [
+   "src-tauri/src/secure.rs:518"
+  ]
+ },
+ "The library from your PC is encrypted, so encryption stays on.": {
+  "at": [
+   "src-tauri/src/secure.rs:728"
+  ]
+ },
+ "The library in this folder can't be read. Copy the folder from your PC again.": {
+  "at": [
+   "src-tauri/src/phone/bring.rs:51"
+  ]
+ },
+ "The library is missing, but there are backups of it.": {
+  "at": [
+   "src-tauri/src/db.rs:445"
+  ]
+ },
+ "The library is still busy, so nothing was backed up. Try it again in a moment.": {
+  "at": [
+   "src-tauri/src/secure.rs:1622"
+  ]
+ },
+ "The library was damaged, and Hizou offered its newest backup.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:24"
+  ]
+ },
+ "The list is empty.": {
+  "at": [
+   "src/Problems.tsx:31"
+  ]
+ },
+ "The list is encrypted with your library.": {
+  "at": [
+   "src/Problems.tsx:25"
+  ]
+ },
+ "The little pictures under the video, on or off": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "The new one again": {
+  "at": [
+   "src/phone/Safe.tsx:151"
+  ]
+ },
+ "The new one doesn't have all sound but the first track.": {
+  "at": [
+   "src/cut/Cutter.tsx:205"
+  ]
+ },
+ "The new one doesn't have subtitles inside it and all sound but the first track.": {
+  "at": [
+   "src/cut/Cutter.tsx:205"
+  ]
+ },
+ "The new one doesn't have subtitles inside it.": {
+  "at": [
+   "src/cut/Cutter.tsx:205"
+  ]
+ },
+ "The new password works from now on. Your recovery key is still the same.": {
+  "at": [
+   "src/phone/Safe.tsx:148"
+  ]
+ },
+ "The new video couldn't be added to the library, so nothing was saved.": {
+  "at": [
+   "src-tauri/src/clip.rs:573"
+  ]
+ },
+ "The new video couldn't be encrypted properly, so nothing was saved.": {
+  "at": [
+   "src-tauri/src/clip.rs:551"
+  ]
+ },
+ "The new video couldn't be saved. The old one wasn't touched.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:32"
+  ]
+ },
+ "The new video couldn't be written. Is the drive full?": {
+  "at": [
+   "src-tauri/src/cut.rs:134"
+  ]
+ },
+ "The new video didn't come out right, so nothing was saved.": {
+  "at": [
+   "src-tauri/src/clip.rs:324",
+   "src-tauri/src/cut.rs:309",
+   "src-tauri/src/make.rs:30"
+  ]
+ },
+ "The new video is gone, so nothing was changed. A virus scanner may have taken it away.": {
+  "at": [
+   "src-tauri/src/clip.rs:676"
+  ]
+ },
+ "The new video is saved.": {
+  "at": [
+   "src/vaultText.ts:48"
+  ]
+ },
+ "The next video": {
+  "at": [
+   "src/phone/Player.tsx:164"
+  ]
+ },
+ "The old Stash tags are gone.": {
+  "at": [
+   "src/Tags.tsx:143"
+  ]
+ },
+ "The old video couldn't be kept, so nothing was changed.": {
+  "at": [
+   "src-tauri/src/clip.rs:847",
+   "src-tauri/src/clip.rs:872"
+  ]
+ },
+ "The one before is kept for 30 days, under Earlier versions in its details.": {
+  "at": [
+   "src/edit/Editor.tsx:268"
+  ]
+ },
+ "The original goes to Android's bin for 30 days. It can still be opened there.": {
+  "at": [
+   "src/Store.tsx:62"
+  ]
+ },
+ "The original goes to the Recycle Bin. It can still be opened there until you empty it.": {
+  "at": [
+   "src/Store.tsx:63"
+  ]
+ },
+ "The original isn't where it was. Its drive may not be connected, or it was moved. Scan again first.": {
+  "at": [
+   "src-tauri/src/files.rs:227"
+  ]
+ },
+ "The original of this picture can't be reached right now. Connect its drive first.": {
+  "at": [
+   "src-tauri/src/edit.rs:162"
+  ]
+ },
+ "The original of this video can't be reached right now. Connect its drive first, or save this as a new video.": {
+  "at": [
+   "src-tauri/src/clip.rs:274"
+  ]
+ },
+ "The original of this video is still in its folder. Let Hizou encrypt the folder and remove the originals first, or save this as a new video.": {
+  "at": [
+   "src-tauri/src/clip.rs:270"
+  ]
+ },
+ "The original stays where it is.": {
+  "at": [
+   "src/Store.tsx:64"
+  ]
+ },
+ "The originals are still in the Windows Recycle Bin.": {
+  "at": [
+   "src/Bin.tsx:66"
+  ]
+ },
+ "The originals go to Android's bin for 30 days. They can still be opened there.": {
+  "at": [
+   "src/Store.tsx:62"
+  ]
+ },
+ "The originals go to the Recycle Bin. They can still be opened there until you empty it.": {
+  "at": [
+   "src/Store.tsx:63"
+  ]
+ },
+ "The originals in this folder are gone already. Put the folder back to have them again.": {
+  "at": [
+   "src-tauri/src/secure.rs:2380"
+  ]
+ },
+ "The originals stay where they are.": {
+  "at": [
+   "src/Store.tsx:64"
+  ]
+ },
+ "The others go back to where they were.": {
+  "at": [
+   "src/Bin.tsx:90"
+  ]
+ },
+ "The password always works too. Keep it somewhere safe: a new phone, or Hizou installed again, only opens with that.": {
+  "at": [
+   "src/phone/Safe.tsx:123"
+  ]
+ },
+ "The picture as it was couldn't be kept, so nothing was changed.": {
+  "at": [
+   "src-tauri/src/edit.rs:411"
+  ]
+ },
+ "The picture didn't arrive whole.": {
+  "at": [
+   "src-tauri/src/edit.rs:590"
+  ]
+ },
+ "The picture didn't arrive.": {
+  "at": [
+   "src-tauri/src/edit.rs:580"
+  ]
+ },
+ "The player couldn't be started.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:28"
+  ]
+ },
+ "The practice found something: the Rescue program couldn't open {bad} of the {files} files in your backup. Choose “Check every file”. It makes damaged ones in the backup again.": {
+  "at": [
+   "src-tauri/src/secure.rs:2544"
+  ]
+ },
+ "The practice worked: the Rescue program opened your backup and read all {n} files in it ({size}). Nothing was saved.": {
+  "at": [
+   "src/vaultText.ts:61"
+  ],
+  "forms": [
+   "The practice worked: the Rescue program opened your backup and read the {n} file in it ({size}). Nothing was saved.",
+   "The practice worked: the Rescue program opened your backup and read all {n} files in it ({size}). Nothing was saved."
+  ]
+ },
+ "The quality stays exactly as it is. That's why the handles jump to the nearest place where the video can be cut.": {
+  "at": [
+   "src/cut/Cutter.tsx:292"
+  ]
+ },
+ "The recovery key works too.": {
+  "at": [
+   "src/Home.tsx:57"
+  ]
+ },
+ "The report": {
+  "at": [
+   "src/Problems.tsx:28"
+  ]
+ },
+ "The safer choice. Cards break and get lost more easily.": {
+  "at": [
+   "src/phone/Safe.tsx:163"
+  ]
+ },
+ "The same again": {
+  "at": [
+   "src/phone/Safe.tsx:71",
+   "src/phone/Safe.tsx:136"
+  ]
+ },
+ "The short clips that play when the mouse is over a video, and automatic tags for videos, need ffmpeg. It's a free program that isn't on this PC. To add it, type {command} in Windows Terminal, then restart Hizou.": {
+  "at": [
+   "src/Panels.tsx:432"
+  ]
+ },
+ "The storage this folder was on can't be reached. Is the SD card in?": {
+  "at": [
+   "src-tauri/src/secure.rs:1295"
+  ]
+ },
+ "The tagger couldn't go on.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:36"
+  ]
+ },
+ "The tagger download was cut off. Try again and it carries on from there.": {
+  "at": [
+   "src-tauri/src/tagger.rs:293"
+  ]
+ },
+ "The tagger file is missing, linked or changed. Check the models folder before trying again.": {
+  "at": [
+   "src-tauri/src/tagger.rs:122"
+  ]
+ },
+ "The tagger file {name} is damaged and couldn't be replaced. Close other programs that use Hizou's models folder, then switch tagging on again.": {
+  "at": [
+   "src-tauri/src/tagger.rs:149"
+  ]
+ },
+ "The tagger stopped working. Updating your graphics driver may help.": {
+  "at": [
+   "src-tauri/src/tagger.rs:504"
+  ]
+ },
+ "The two aren't the same.": {
+  "at": [
+   "src/phone/Safe.tsx:60",
+   "src/phone/Safe.tsx:134"
+  ]
+ },
+ "The two new ones aren't the same.": {
+  "at": [
+   "src/phone/Safe.tsx:148"
+  ]
+ },
+ "The update couldn't be proven to be ours, so it wasn't used.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:41"
+  ]
+ },
+ "The update couldn't be saved.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:40"
+  ]
+ },
+ "The update download was cut off. Hizou will try again later.": {
+  "at": [
+   "src-tauri/src/update.rs:170"
+  ]
+ },
+ "The update file is missing. Check for updates again.": {
+  "at": [
+   "src-tauri/src/update.rs:266"
+  ]
+ },
+ "The update's setup couldn't be started.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:42"
+  ]
+ },
+ "The update's signature doesn't match, so it won't be installed.": {
+  "at": [
+   "src-tauri/src/update.rs:70"
+  ]
+ },
+ "The vault folder can't be reached, so Hizou can't tell whether files are still in it: {1}": {
+  "at": [
+   "src-tauri/src/secure.rs:733"
+  ]
+ },
+ "The vault folder can't be reached: {1}": {
+  "at": [
+   "src-tauri/src/secure.rs:370"
+  ]
+ },
+ "The vault folder can't be reached: {path}.": {
+  "at": [
+   "src/Vault.tsx:120"
+  ]
+ },
+ "The vault is one copy like any other, so a broken drive still takes it along. A backup on another drive stays encrypted too.": {
+  "at": [
+   "src/Vault.tsx:140"
+  ]
+ },
+ "The vault is shut.": {
+  "at": [
+   "src-tauri/src/clip.rs:264",
+   "src-tauri/src/clip.rs:540",
+   "src-tauri/src/clip.rs:857",
+   "src-tauri/src/edit.rs:252",
+   "src-tauri/src/edit.rs:494",
+   "src-tauri/src/media.rs:489",
+   "src-tauri/src/safe.rs:961",
+   "src-tauri/src/secure.rs:64",
+   "src-tauri/src/secure.rs:1872",
+   "src-tauri/src/trash.rs:135"
+  ]
+ },
+ "The vault itself stays as it is.": {
+  "at": [
+   "src-tauri/src/safe.rs:132"
+  ]
+ },
+ "The vault itself stays.": {
+  "at": [
+   "src-tauri/src/safe.rs:179"
+  ]
+ },
+ "The vault's key file is missing.": {
+  "at": [
+   "src-tauri/src/vault.rs:316"
+  ]
+ },
+ "The vault's own folders stay in Hizou. Take their files out, or delete them.": {
+  "at": [
+   "src-tauri/src/library.rs:418"
+  ]
+ },
+ "The video as it was is kept in the Bin for 30 days": {
+  "at": [
+   "src/cut/Cutter.tsx:253"
+  ]
+ },
+ "The video before": {
+  "at": [
+   "src/phone/Player.tsx:162"
+  ]
+ },
+ "The video chip stopped answering, so nothing was saved.": {
+  "at": [
+   "src-tauri/src/make.rs:29"
+  ]
+ },
+ "The video is made again anyway, so it can be cut anywhere": {
+  "at": [
+   "src/cut/Cutter.tsx:280"
+  ]
+ },
+ "The wall: every video in sight plays its preview": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "The whole picture": {
+  "at": [
+   "src/cut/Tools.tsx:77"
+  ]
+ },
+ "The whole window stopped working.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:21"
+  ]
+ },
+ "Then it locks and closes.": {
+  "at": [
+   "src/App.tsx:648"
+  ]
+ },
+ "Then open that library here first, in the settings. After that, one password opens both.": {
+  "at": [
+   "src/phone/Safe.tsx:70"
+  ]
+ },
+ "Then you can remove the originals of what's done, and go on.": {
+  "at": [
+   "src/phone/Safe.tsx:40"
+  ]
+ },
+ "There are encrypted files from before": {
+  "at": [
+   "src/phone/Safe.tsx:109"
+  ]
+ },
+ "There are no encrypted files in the backup. Back up again, then try it.": {
+  "at": [
+   "src-tauri/src/secure.rs:2512"
+  ]
+ },
+ "There are no folders in here.": {
+  "at": [
+   "src/phone/Setup.tsx:69"
+  ]
+ },
+ "There are no folders in the vault yet.": {
+  "at": [
+   "src/Store.tsx:35"
+  ]
+ },
+ "There are no folders in this one.": {
+  "at": [
+   "src/Store.tsx:35"
+  ]
+ },
+ "There are no more folders in here.": {
+  "at": [
+   "src/phone/Own.tsx:42"
+  ]
+ },
+ "There are several versions of {1}, so only the newest came back.": {
+  "at": [
+   "src-tauri/src/trash.rs:542"
+  ]
+ },
+ "There are still files in the vault's own folders. Take them out or delete them first. Then encryption can be turned off.": {
+  "at": [
+   "src-tauri/src/secure.rs:747"
+  ]
+ },
+ "There are still {1} encrypted files in {2} that Hizou can't open. Move them somewhere safe first. Encryption stays on.": {
+  "at": [
+   "src-tauri/src/secure.rs:753"
+  ]
+ },
+ "There are too many files with that name.": {
+  "at": [
+   "src-tauri/src/files.rs:280",
+   "src-tauri/src/safe.rs:291",
+   "src-tauri/src/scan.rs:174"
+  ]
+ },
+ "There are too many folders called Hizou Phone Vault already.": {
+  "at": [
+   "src-tauri/src/phone/own.rs:457"
+  ]
+ },
+ "There is no backup of the vault that has all of these.": {
+  "at": [
+   "src/Vault.tsx:53"
+  ]
+ },
+ "There is no backup yet.": {
+  "at": [
+   "src/Vault.tsx:140",
+   "src-tauri/src/secure.rs:2556"
+  ]
+ },
+ "There is no backup.": {
+  "at": [
+   "src-tauri/src/db.rs:229",
+   "src-tauri/src/db.rs:278"
+  ]
+ },
+ "There is no folder for the shortcut.": {
+  "at": [
+   "installer/src-tauri/src/main.rs:309"
+  ]
+ },
+ "There is nothing here.": {
+  "at": [
+   "src/phone/Wall.tsx:59"
+  ]
+ },
+ "There is nothing to open yet.": {
+  "at": [
+   "src/App.tsx:352",
+   "src/phone/Phone.tsx:275"
+  ]
+ },
+ "There isn't enough memory for this.": {
+  "at": [
+   "src-tauri/src/cut.rs:135"
+  ]
+ },
+ "There isn't enough room for {1}, so it stays in the bin.": {
+  "at": [
+   "src-tauri/src/trash.rs:698"
+  ]
+ },
+ "There isn't enough room for {1}.": {
+  "at": [
+   "src-tauri/src/secure.rs:1577"
+  ]
+ },
+ "There isn't enough room for {name}, so it stays in the bin.": {
+  "at": [
+   "src-tauri/src/trash.rs:289"
+  ]
+ },
+ "There isn't enough room on that drive for the new video.": {
+  "at": [
+   "src-tauri/src/clip.rs:300"
+  ]
+ },
+ "There isn't enough room on the drive with Hizou's library to keep the old video for 30 days. Save it as a new video instead.": {
+  "at": [
+   "src-tauri/src/clip.rs:404"
+  ]
+ },
+ "There isn't enough room on the drive with the vault to keep the old video for 30 days. Save it as a new video instead.": {
+  "at": [
+   "src-tauri/src/clip.rs:402"
+  ]
+ },
+ "There's a new file called {name} in the folder, so nothing was saved.": {
+  "at": [
+   "src-tauri/src/clip.rs:674"
+  ]
+ },
+ "There's already a file called {1} beside the one this links to, so nothing was saved.": {
+  "at": [
+   "src-tauri/src/edit.rs:204"
+  ]
+ },
+ "There's already a file called {name} beside the one this links to, so nothing was saved.": {
+  "at": [
+   "src-tauri/src/clip.rs:646"
+  ]
+ },
+ "There's no Stash database at {1}. Choose the folder that has stash-go.sqlite in it.": {
+  "at": [
+   "src-tauri/src/import.rs:180"
+  ]
+ },
+ "There's no closed tab to open again.": {
+  "at": [
+   "src/Tabs.tsx:92"
+  ]
+ },
+ "There's no more room on that drive, so it stopped there. Make room and go on.": {
+  "at": [
+   "src/vaultText.ts:65"
+  ]
+ },
+ "There's no vault.key in this folder. Choose the folder that Hizou's backup made on the PC.": {
+  "at": [
+   "src-tauri/src/phone/bring.rs:28"
+  ]
+ },
+ "There's nothing left to save.": {
+  "at": [
+   "src-tauri/src/clip.rs:231",
+   "src-tauri/src/clip.rs:384",
+   "src-tauri/src/cut.rs:287",
+   "src-tauri/src/make.rs:339",
+   "src-tauri/src/make.rs:406",
+   "src-tauri/src/make.rs:412"
+  ]
+ },
+ "There's something with that name already.": {
+  "at": [
+   "src-tauri/src/safe.rs:90"
+  ]
+ },
+ "There's {size} free, which isn't enough for all of it. It stops when it's full.": {
+  "at": [
+   "src/phone/Safe.tsx:40"
+  ]
+ },
+ "These are the 300 most used. Search for any of the other {n}.": {
+  "at": [
+   "src/phone/Wall.tsx:56"
+  ]
+ },
+ "These are the {shown} most used. Type above to find any of the other {n}.": {
+  "at": [
+   "src/Tags.tsx:127"
+  ]
+ },
+ "These earlier versions take the place of the pictures as they are now, which are then kept here for 30 days.": {
+  "at": [
+   "src/Bin.tsx:89"
+  ],
+  "forms": [
+   "This earlier version takes the place of the picture as it is now, which is then kept here for 30 days.",
+   "These earlier versions take the place of the pictures as they are now, which are then kept here for 30 days."
+  ]
+ },
+ "These files aren't on disk any more.": {
+  "at": [
+   "src-tauri/src/files.rs:44",
+   "src-tauri/src/files.rs:250"
+  ]
+ },
+ "These files were encrypted with other keys than the library that's open now, so the two can't be open together. Nothing was changed. To open them, put everything back and turn off encryption here first.": {
+  "at": [
+   "src-tauri/src/phone/bring.rs:290"
+  ]
+ },
+ "These start after the next check for changes. Videos need ffmpeg.": {
+  "at": [
+   "src/Tags.tsx:79"
+  ]
+ },
+ "These two aren't the same.": {
+  "at": [
+   "src/Panels.tsx:400"
+  ]
+ },
+ "These videos don't match, so they can't be joined as they are. They need the same size, the same kind of picture and the same kind of sound, as clips from one camera have.": {
+  "at": [
+   "src-tauri/src/cut.rs:126"
+  ]
+ },
+ "They are out of sight again.": {
+  "at": [
+   "src/phone/Settings.tsx:77"
+  ]
+ },
+ "They become one new video, in this order, saved beside the first one. These videos stay as they are.": {
+  "at": [
+   "src/cut/Join.tsx:33"
+  ]
+ },
+ "They become ordinary files again, which anyone who has this PC can open.": {
+  "at": [
+   "src/Store.tsx:95"
+  ]
+ },
+ "They become ordinary files again, which anyone who has this phone can open.": {
+  "at": [
+   "src/Store.tsx:95"
+  ]
+ },
+ "They can still be opened there for 30 days, also by others who have your phone.": {
+  "at": [
+   "src/phone/Safe.tsx:175"
+  ]
+ },
+ "They can still be opened there until you empty it.": {
+  "at": [
+   "src/Vault.tsx:52"
+  ]
+ },
+ "They can't be brought back after this.": {
+  "at": [
+   "src/Bin.tsx:110"
+  ]
+ },
+ "They close by themselves after you leave Hizou": {
+  "at": [
+   "src/phone/Settings.tsx:60"
+  ]
+ },
+ "They come off every file. Tags you add in Hizou and automatic ones stay, and so do plays, markers and everything else.": {
+  "at": [
+   "src/Tags.tsx:144"
+  ]
+ },
+ "They go back to where they were. Nothing that is there now is replaced.": {
+  "at": [
+   "src/Bin.tsx:88"
+  ]
+ },
+ "They go to Android's bin for 30 days. Other gallery apps can still see them there.": {
+  "at": [
+   "src/phone/Ask.tsx:25"
+  ],
+  "forms": [
+   "It goes to Android's bin for 30 days. Other gallery apps can still see it there.",
+   "They go to Android's bin for 30 days. Other gallery apps can still see them there."
+  ]
+ },
+ "They go to the Recycle Bin ({size}).": {
+  "at": [
+   "src/Files.tsx:114"
+  ],
+  "forms": [
+   "It goes to the Recycle Bin ({size}).",
+   "They go to the Recycle Bin ({size})."
+  ]
+ },
+ "They go to the Recycle Bin, or to the vault's own bin for 30 days if they're only in Hizou ({size}).": {
+  "at": [
+   "src/Files.tsx:114"
+  ],
+  "forms": [
+   "It goes to the Recycle Bin, or to the vault's own bin for 30 days if it's only in Hizou ({size}).",
+   "They go to the Recycle Bin, or to the vault's own bin for 30 days if they're only in Hizou ({size})."
+  ]
+ },
+ "They go to the vault's bin, which keeps them for 30 days ({size}).": {
+  "at": [
+   "src/Files.tsx:113"
+  ],
+  "forms": [
+   "It goes to the vault's bin, which keeps it for 30 days ({size}).",
+   "They go to the vault's bin, which keeps them for 30 days ({size})."
+  ]
+ },
+ "They go where they were first. If some were in a hidden folder, they show until you hide them again.": {
+  "at": [
+   "src/vaultText.ts:30"
+  ]
+ },
+ "They may disappear there too.": {
+  "at": [
+   "src/phone/Ask.tsx:28"
+  ],
+  "forms": [
+   "It may disappear there too.",
+   "They may disappear there too."
+  ]
+ },
+ "They may have their own copies, which Hizou can't see. Removing a photo here can also remove it there.": {
+  "at": [
+   "src/Store.tsx:67",
+   "src/phone/Safe.tsx:177"
+  ]
+ },
+ "They show right now, until you hide them or have been away from Hizou for a while.": {
+  "at": [
+   "src/phone/Settings.tsx:76"
+  ]
+ },
+ "They show what Hizou shows, also encrypted files, and so do other apps that record or share your screen. Private folders and the places where you type a password or PIN stay black.": {
+  "at": [
+   "src/phone/Settings.tsx:81"
+  ]
+ },
+ "They stay encrypted in Hizou's bin for 30 days, and then they go for good.": {
+  "at": [
+   "src/phone/Ask.tsx:24"
+  ],
+  "forms": [
+   "It stays encrypted in Hizou's bin for 30 days, and then it goes for good.",
+   "They stay encrypted in Hizou's bin for 30 days, and then they go for good."
+  ]
+ },
+ "They stay out of sight until you type the PIN.": {
+  "at": [
+   "src/phone/Settings.tsx:76"
+  ]
+ },
+ "They're all whole.": {
+  "at": [
+   "src/vaultText.ts:59"
+  ]
+ },
+ "They're in here already": {
+  "at": [
+   "src/Store.tsx:71"
+  ]
+ },
+ "They're in that folder already.": {
+  "at": [
+   "src-tauri/src/files.rs:313"
+  ]
+ },
+ "This PC is missing Microsoft WebView2, which draws the window.\n\nGet it from Microsoft now? It is free and takes about a minute.": {
+  "at": [
+   "installer/src-tauri/src/webview2.rs:74"
+  ]
+ },
+ "This Stash database is an older format ({version}). Open it once in a current Stash so it updates itself, then import again.": {
+  "at": [
+   "src-tauri/src/import.rs:185"
+  ]
+ },
+ "This can't be undone.": {
+  "at": [
+   "src/Vault.tsx:52"
+  ]
+ },
+ "This comes back as a file of its own, under another name if its own is taken.": {
+  "at": [
+   "src/Bin.tsx:107"
+  ]
+ },
+ "This device can't make a video of this size. Choose a smaller one.": {
+  "at": [
+   "src-tauri/src/make.rs:438"
+  ]
+ },
+ "This file belongs to another vault.": {
+  "at": [
+   "src-tauri/src/vault.rs:828"
+  ]
+ },
+ "This file into the vault": {
+  "at": [
+   "src/Store.tsx:58"
+  ]
+ },
+ "This file isn't in the vault.": {
+  "at": [
+   "src-tauri/src/secure.rs:68"
+  ]
+ },
+ "This file isn't on disk any more. Its history is kept.": {
+  "at": [
+   "src/App.tsx:337"
+  ]
+ },
+ "This file isn't there any more.": {
+  "at": [
+   "src-tauri/src/library.rs:502",
+   "src-tauri/src/safe.rs:1296"
+  ]
+ },
+ "This file isn't there any more: {1}": {
+  "at": [
+   "src-tauri/src/player.rs:1308"
+  ]
+ },
+ "This file was encrypted by a newer Hizou. Update Hizou to open it.": {
+  "at": [
+   "src-tauri/src/vault.rs:772"
+  ]
+ },
+ "This file's name is too long.": {
+  "at": [
+   "src-tauri/src/vault.rs:573"
+  ]
+ },
+ "This folder": {
+  "at": [
+   "src/phone/Wall.tsx:49"
+  ]
+ },
+ "This folder can't be opened.": {
+  "at": [
+   "src-tauri/src/phone/mod.rs:188"
+  ]
+ },
+ "This folder has encrypted files. Put it back first, under Maximum security.": {
+  "at": [
+   "src-tauri/src/library.rs:422"
+  ]
+ },
+ "This folder has encrypted files. Put it back first.": {
+  "at": [
+   "src-tauri/src/secure.rs:2372"
+  ]
+ },
+ "This folder is only in the vault. Select its files to take them out.": {
+  "at": [
+   "src-tauri/src/secure.rs:1282"
+  ]
+ },
+ "This folder isn't empty. Move or delete what's in it first.": {
+  "at": [
+   "src-tauri/src/safe.rs:190"
+  ]
+ },
+ "This happens in two steps. First everything is encrypted, and each copy is read back and checked. Then you decide when the originals go, with your password.": {
+  "at": [
+   "src/phone/Safe.tsx:33"
+  ]
+ },
+ "This has HDR colours, and they can't be kept when the video is made again.": {
+  "at": [
+   "src/cut/Tools.tsx:27"
+  ]
+ },
+ "This has HDR colours, and this phone can't keep them when the video is made again.": {
+  "at": [
+   "src/cut/Tools.tsx:27"
+  ]
+ },
+ "This has finer colours than usual (10 bits), and they can't be kept when the video is made again.": {
+  "at": [
+   "src/cut/Tools.tsx:28"
+  ]
+ },
+ "This has finer colours than usual (10 bits), and this phone can't keep them when the video is made again.": {
+  "at": [
+   "src/cut/Tools.tsx:28"
+  ]
+ },
+ "This is a different vault, and the bin has earlier versions of pictures you edited that only open with the one the phone has now. Bring them back or delete them first, then open this one. Nothing was changed.": {
+  "at": [
+   "src-tauri/src/phone/bring.rs:251"
+  ]
+ },
+ "This is a different vault, and the phone has encrypted files of its own that only open with the one it has now. Put those back first, then open this one. Nothing was changed.": {
+  "at": [
+   "src-tauri/src/phone/bring.rs:256"
+  ]
+ },
+ "This is all that gets copied. Paste it wherever you ask for help.": {
+  "at": [
+   "src/Problems.tsx:28"
+  ]
+ },
+ "This is how it is now": {
+  "at": [
+   "src/phone/Safe.tsx:42"
+  ]
+ },
+ "This is only in Hizou's vault, so other programs can't open it. Use \"Save a copy\" to take it out.": {
+  "at": [
+   "src-tauri/src/library.rs:151"
+  ]
+ },
+ "This isn't one of Hizou's encrypted files, or it's damaged.": {
+  "at": [
+   "src-tauri/src/vault.rs:764"
+  ]
+ },
+ "This keeps people out of Hizou. The files themselves aren't encrypted and can still be opened in File Explorer. Maximum security below changes that.": {
+  "at": [
+   "src/Panels.tsx:393"
+  ]
+ },
+ "This kind of video can't be cut as it is, so it's made again.": {
+  "at": [
+   "src/cut/Cutter.tsx:291"
+  ]
+ },
+ "This kind of video can't be turned": {
+  "at": [
+   "src/cut/Cutter.tsx:278"
+  ]
+ },
+ "This kind of video can't say which way up it is, so it can't be turned.": {
+  "at": [
+   "src-tauri/src/cut.rs:138"
+  ]
+ },
+ "This library came from your PC, and so does its password. Change it there, then open a newer copy here.": {
+  "at": [
+   "src-tauri/src/phone/own.rs:464"
+  ]
+ },
+ "This library is encrypted, and its key file is missing (vault.key).": {
+  "at": [
+   "src-tauri/src/db.rs:514"
+  ]
+ },
+ "This library was made by a newer Hizou (version {v}). Update Hizou to open it.": {
+  "at": [
+   "src-tauri/src/db.rs:515"
+  ]
+ },
+ "This opens everything if you ever forget the password. It replaces the one you had. Write it down on paper, or keep it in a password manager.": {
+  "at": [
+   "src/Vault.tsx:30"
+  ]
+ },
+ "This opens everything if you ever forget the password. Write it down on paper now, or put it in a password manager.": {
+  "at": [
+   "src/phone/Safe.tsx:76"
+  ]
+ },
+ "This phone": {
+  "at": [
+   "android/app/src/main/res/values/words.xml"
+  ]
+ },
+ "This picture can't be shown.": {
+  "at": [
+   "src-tauri/src/trash.rs:465"
+  ]
+ },
+ "This picture is too large to edit on a phone.": {
+  "at": [
+   "src/edit/Editor.tsx:75"
+  ]
+ },
+ "This picture is too large to edit.": {
+  "at": [
+   "src/edit/Editor.tsx:75",
+   "src-tauri/src/edit.rs:113"
+  ]
+ },
+ "This picture moves, and would stop moving if it was edited. So Hizou leaves it as it is.": {
+  "at": [
+   "src/edit/Editor.tsx:69"
+  ]
+ },
+ "This setup file is damaged. Download it again. ({e})": {
+  "at": [
+   "installer/src-tauri/src/main.rs:110"
+  ]
+ },
+ "This setup file is incomplete. Download it again.": {
+  "at": [
+   "installer/src-tauri/src/main.rs:83"
+  ]
+ },
+ "This takes the place of the picture as it is now, which is then kept here for 30 days.": {
+  "at": [
+   "src/Bin.tsx:107"
+  ]
+ },
+ "This vault was made by a newer Hizou. Update Hizou to open it.": {
+  "at": [
+   "src-tauri/src/vault.rs:198"
+  ]
+ },
+ "This vault's key file is damaged.": {
+  "at": [
+   "src-tauri/src/vault.rs:130"
+  ]
+ },
+ "This video": {
+  "at": [
+   "src/phone/Player.tsx:180"
+  ]
+ },
+ "This video can't be cut at that place. Choose another one.": {
+  "at": [
+   "src-tauri/src/cut.rs:131"
+  ]
+ },
+ "This video has more than one picture track, and Hizou can't cut those yet.": {
+  "at": [
+   "src-tauri/src/cut.rs:136"
+  ]
+ },
+ "This video has no sound": {
+  "at": [
+   "src/cut/Cutter.tsx:279"
+  ]
+ },
+ "This video is damaged or can't be read, so nothing was made.": {
+  "at": [
+   "src-tauri/src/cut.rs:139"
+  ]
+ },
+ "This video is marked as read-only, so it can't be replaced. Save it as a new video instead.": {
+  "at": [
+   "src-tauri/src/clip.rs:277"
+  ]
+ },
+ "This video is small already": {
+  "at": [
+   "src/cut/Cutter.tsx:284"
+  ]
+ },
+ "This video only has Dolby Vision's own colours, and those can't be made again.": {
+  "at": [
+   "src-tauri/src/make.rs:345"
+  ]
+ },
+ "This was in the Bin of an older library that Hizou put back. You may have restored it after that backup, so it's never deleted by itself.": {
+  "at": [
+   "src/Bin.tsx:106"
+  ]
+ },
+ "Thumbnail size": {
+  "at": [
+   "src/App.tsx:600",
+   "src/App.tsx:600"
+  ]
+ },
+ "Title": {
+  "at": [
+   "src/Panels.tsx:106"
+  ]
+ },
+ "To hide a folder in the vault, right-click it.": {
+  "at": [
+   "src/Panels.tsx:436"
+  ]
+ },
+ "To take this folder out of Hizou, click Remove.": {
+  "at": [
+   "src-tauri/src/library.rs:434"
+  ]
+ },
+ "To that tab": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "To the Recycle Bin, or the vault's own for encrypted files": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "To the library, to open more. The video waits": {
+  "at": [
+   "src/Panels.tsx:358"
+  ]
+ },
+ "To the vault": {
+  "at": [
+   "src/App.tsx:625"
+  ]
+ },
+ "To the videos in tabs": {
+  "at": [
+   "src/Panels.tsx:357"
+  ]
+ },
+ "To vault": {
+  "at": [
+   "src/phone/Phone.tsx:323"
+  ]
+ },
+ "Together {time}.": {
+  "at": [
+   "src/cut/Join.tsx:38"
+  ]
+ },
+ "Too many tries. Wait {1} seconds.": {
+  "at": [
+   "src-tauri/src/gate.rs:55"
+  ]
+ },
+ "Took one off": {
+  "at": [
+   "src-tauri/src/player.rs:414",
+   "src-tauri/player/player.lua:669"
+  ]
+ },
+ "Took {n} files ({size}) out of the vault, into {into}.": {
+  "at": [
+   "src/vaultText.ts:56"
+  ],
+  "forms": [
+   "Took {n} file ({size}) out of the vault, into {into}.",
+   "Took {n} files ({size}) out of the vault, into {into}."
+  ]
+ },
+ "Took {n} files ({size}) out of the vault.": {
+  "at": [
+   "src/vaultText.ts:56"
+  ],
+  "forms": [
+   "Took {n} file ({size}) out of the vault.",
+   "Took {n} files ({size}) out of the vault."
+  ]
+ },
+ "Track {n}": {
+  "at": [
+   "src/phone/Player.tsx:23"
+  ]
+ },
+ "Tries whether the backup really opens without Hizou": {
+  "at": [
+   "src/Vault.tsx:144"
+  ]
+ },
+ "Trim and cut": {
+  "at": [
+   "src/Panels.tsx:113"
+  ]
+ },
+ "Trim and cut…": {
+  "at": [
+   "src/App.tsx:431"
+  ]
+ },
+ "True black": {
+  "at": [
+   "src/Panels.tsx:356"
+  ]
+ },
+ "Try again": {
+  "at": [
+   "src/Tags.tsx:83",
+   "installer/ui/index.html"
+  ]
+ },
+ "Try again later. If it stays, download Hizou from its GitHub page.": {
+  "at": [
+   "src-tauri/src/problem_list.rs:41"
+  ]
+ },
+ "Turn": {
+  "at": [
+   "src/cut/Cutter.tsx:278"
+  ]
+ },
+ "Turn it off": {
+  "at": [
+   "src/Vault.tsx:65",
+   "src/phone/Safe.tsx:210"
+  ]
+ },
+ "Turn it on": {
+  "at": [
+   "src/phone/Safe.tsx:125"
+  ]
+ },
+ "Turn it the way it fits": {
+  "at": [
+   "src/phone/Settings.tsx:89"
+  ]
+ },
+ "Turn left": {
+  "at": [
+   "src/edit/Editor.tsx:242"
+  ]
+ },
+ "Turn left (Shift+R)": {
+  "at": [
+   "src/edit/Editor.tsx:242"
+  ]
+ },
+ "Turn off": {
+  "at": [
+   "src/Tags.tsx:83"
+  ]
+ },
+ "Turn off encryption": {
+  "at": [
+   "src/phone/Safe.tsx:207"
+  ]
+ },
+ "Turn off encryption?": {
+  "at": [
+   "src/Vault.tsx:62",
+   "src/phone/Safe.tsx:208"
+  ]
+ },
+ "Turn off encryption…": {
+  "at": [
+   "src/Vault.tsx:147"
+  ]
+ },
+ "Turn on encryption": {
+  "at": [
+   "src/Vault.tsx:23",
+   "src/Vault.tsx:40",
+   "src/phone/Safe.tsx:84"
+  ]
+ },
+ "Turn on encryption first.": {
+  "at": [
+   "src-tauri/src/secure.rs:2375"
+  ]
+ },
+ "Turn on encryption…": {
+  "at": [
+   "src/Vault.tsx:108"
+  ]
+ },
+ "Turn right": {
+  "at": [
+   "src/edit/Editor.tsx:243"
+  ]
+ },
+ "Turn right (R)": {
+  "at": [
+   "src/edit/Editor.tsx:243"
+  ]
+ },
+ "Turn the picture": {
+  "at": [
+   "src/phone/Player.tsx:171"
+  ]
+ },
+ "Type": {
+  "at": [
+   "src/App.tsx:606"
+  ]
+ },
+ "Type a name.": {
+  "at": [
+   "src-tauri/src/safe.rs:74"
+  ]
+ },
+ "Type it back": {
+  "at": [
+   "src/Vault.tsx:36",
+   "src/phone/Safe.tsx:81"
+  ]
+ },
+ "Type the PIN": {
+  "at": [
+   "src/phone/Settings.tsx:77"
+  ]
+ },
+ "Type the recovery key from where you kept it, so you know it's right. Capitals and dashes don't matter.": {
+  "at": [
+   "src/Vault.tsx:37"
+  ]
+ },
+ "Type, then Enter": {
+  "at": [
+   "src/edit/Markup.tsx:148"
+  ]
+ },
+ "Under 5 min": {
+  "at": [
+   "src/App.tsx:608",
+   "src/phone/Wall.tsx:83"
+  ]
+ },
+ "Undo": {
+  "at": [
+   "src/edit/Editor.tsx:202"
+  ]
+ },
+ "Undo (Ctrl+Z)": {
+  "at": [
+   "src/edit/Editor.tsx:202"
+  ]
+ },
+ "Uninstall Hizou": {
+  "at": [
+   "installer/src-tauri/src/main.rs:585",
+   "installer/ui/app.js:157"
+  ]
+ },
+ "Unlock": {
+  "at": [
+   "src/App.tsx:576",
+   "src/App.tsx:653",
+   "src/phone/Wall.tsx:92"
+  ]
+ },
+ "Unlock private folders": {
+  "at": [
+   "src/App.tsx:476",
+   "src/App.tsx:651",
+   "src/Home.tsx:155"
+  ]
+ },
+ "Unlock your private folders and try again to see which.": {
+  "at": [
+   "src-tauri/src/secure.rs:2231"
+  ]
+ },
+ "Unlock your private folders first, then add this one.": {
+  "at": [
+   "src-tauri/src/library.rs:356"
+  ]
+ },
+ "Unlock your private folders first.": {
+  "at": [
+   "src-tauri/src/edit.rs:98",
+   "src-tauri/src/library.rs:192",
+   "src-tauri/src/safe.rs:228",
+   "src-tauri/src/safe.rs:959",
+   "src-tauri/src/secure.rs:906",
+   "src-tauri/src/trash.rs:849"
+  ]
+ },
+ "Unpacking Hizou and its player": {
+  "at": [
+   "installer/ui/app.js:16"
+  ]
+ },
+ "Unpin from the side": {
+  "at": [
+   "src/Tags.tsx:132"
+  ]
+ },
+ "Unselect": {
+  "at": [
+   "src/App.tsx:436"
+  ]
+ },
+ "Up one folder": {
+  "at": [
+   "src/Store.tsx:29"
+  ]
+ },
+ "Up to": {
+  "at": [
+   "src/cut/Cutter.tsx:243"
+  ]
+ },
+ "Up to {MOST} videos can be joined at once.": {
+  "at": [
+   "src-tauri/src/clip.rs:1021"
+  ]
+ },
+ "Up to {n} files ({size}) go to the Recycle Bin. One of each stays, with all the plays and favorites. Each copy is checked byte by byte first, so this can take a while.": {
+  "at": [
+   "src/Duplicates.tsx:99"
+  ],
+  "forms": [
+   "Up to {n} file ({size}) goes to the Recycle Bin. One of each stays, with all the plays and favorites. Each copy is checked byte by byte first, so this can take a while.",
+   "Up to {n} files ({size}) go to the Recycle Bin. One of each stays, with all the plays and favorites. Each copy is checked byte by byte first, so this can take a while."
+  ]
+ },
+ "Update": {
+  "at": [
+   "installer/ui/app.js:167"
+  ]
+ },
+ "Update now": {
+  "at": [
+   "src/Panels.tsx:375"
+  ]
+ },
+ "Update to {ready}": {
+  "at": [
+   "src/App.tsx:473",
+   "src/App.tsx:570",
+   "src/Home.tsx:157"
+  ]
+ },
+ "Updates": {
+  "at": [
+   "src/Panels.tsx:372"
+  ]
+ },
+ "Updates, and the tagger the first time you use it, come from Hizou's page on GitHub. Hizou uses the internet for nothing else, and nothing about your library is sent.": {
+  "at": [
+   "src/Panels.tsx:378"
+  ]
+ },
+ "Updating Hizou": {
+  "at": [
+   "src-tauri/src/problem_list.rs:39",
+   "src-tauri/src/problem_list.rs:40",
+   "src-tauri/src/problem_list.rs:41",
+   "src-tauri/src/problem_list.rs:42",
+   "installer/src-tauri/src/main.rs:584",
+   "installer/ui/app.js:161"
+  ]
+ },
+ "Updating to {version}": {
+  "at": [
+   "installer/ui/app.js:94"
+  ]
+ },
+ "Use another folder": {
+  "at": [
+   "src/Vault.tsx:125"
+  ]
+ },
+ "Use another tag's name to merge the two.": {
+  "at": [
+   "src/Tags.tsx:139"
+  ]
+ },
+ "Use at least 6 characters.": {
+  "at": [
+   "src-tauri/src/gate.rs:207"
+  ]
+ },
+ "Use at least {1} characters. This password also protects your encrypted files.": {
+  "at": [
+   "src-tauri/src/gate.rs:192"
+  ]
+ },
+ "Use at least {least} characters.": {
+  "at": [
+   "src/Panels.tsx:400"
+  ]
+ },
+ "Use at least {short} characters.": {
+  "at": [
+   "src/phone/Safe.tsx:59"
+  ]
+ },
+ "Use the password": {
+  "at": [
+   "android/app/src/main/res/values/words.xml"
+  ]
+ },
+ "Use the password from your PC, or the recovery key. From now on it opens the gates on this phone too.": {
+  "at": [
+   "src/phone/Setup.tsx:84"
+  ]
+ },
+ "Use the password you had here, or the recovery key.": {
+  "at": [
+   "src/phone/Setup.tsx:84"
+  ]
+ },
+ "Use this part": {
+  "at": [
+   "src/cut/Tools.tsx:77"
+  ]
+ },
+ "Use your fingerprint": {
+  "at": [
+   "src/Home.tsx:67"
+  ]
+ },
+ "Useful after an update brings a better tagger. It takes as long as the first time. Your tags stay until the new ones are in, and so do the tags you added, renamed or removed.": {
+  "at": [
+   "src/Tags.tsx:141"
+  ]
+ },
+ "Vault": {
+  "at": [
+   "src/Store.tsx:29",
+   "src/model.ts:91",
+   "src/model.ts:102"
+  ]
+ },
+ "Vault on the PC": {
+  "at": [
+   "src/model.ts:102"
+  ]
+ },
+ "Video covers": {
+  "at": [
+   "src-tauri/src/import.rs:562"
+  ]
+ },
+ "Video player": {
+  "at": [
+   "src/phone/Player.tsx:151"
+  ]
+ },
+ "Videos": {
+  "at": [
+   "src/App.tsx:34",
+   "src/App.tsx:606",
+   "src/Home.tsx:77",
+   "src/Panels.tsx:425",
+   "src/Panels.tsx:427",
+   "src/phone/Settings.tsx:89",
+   "src/phone/Wall.tsx:16",
+   "src/phone/Wall.tsx:18",
+   "src/phone/Wall.tsx:79",
+   "src/phone/Wall.tsx:80",
+   "src-tauri/src/import.rs:552"
+  ]
+ },
+ "Videos in collections": {
+  "at": [
+   "src-tauri/src/import.rs:561"
+  ]
+ },
+ "Videos open in tabs": {
+  "at": [
+   "src/Tabs.tsx:66"
+  ]
+ },
+ "Videos with plays": {
+  "at": [
+   "src-tauri/src/import.rs:555"
+  ]
+ },
+ "Videos you stop halfway wait here.": {
+  "at": [
+   "src/phone/Wall.tsx:59"
+  ]
+ },
+ "Volume": {
+  "at": [
+   "src/cut/Cutter.tsx:283",
+   "src/cut/Cutter.tsx:289"
+  ]
+ },
+ "Volume {what}%": {
+  "at": [
+   "src-tauri/src/player.rs:415",
+   "src-tauri/player/player.lua:500"
+  ]
+ },
+ "Wait until Hizou is done": {
+  "at": [
+   "src/phone/Safe.tsx:42"
+  ]
+ },
+ "Waiting for covers to be made": {
+  "at": [
+   "src-tauri/src/secure.rs:982"
+  ]
+ },
+ "Waits for a safe end of what's running, locks the library and closes Hizou": {
+  "at": [
+   "src/App.tsx:577"
+  ]
+ },
+ "Wall: every video in sight plays its preview (W)": {
+  "at": [
+   "src/App.tsx:602"
+  ]
+ },
+ "Warmth": {
+  "at": [
+   "src/edit/Editor.tsx:26"
+  ]
+ },
+ "Watched": {
+  "at": [
+   "src/Panels.tsx:99"
+  ]
+ },
+ "WebView2 couldn't be installed. Check your internet connection, then run this setup again.": {
+  "at": [
+   "installer/src-tauri/src/webview2.rs:80"
+  ]
+ },
+ "What goes in first?": {
+  "at": [
+   "src/phone/Setup.tsx:43"
+  ]
+ },
+ "What happens to the originals": {
+  "at": [
+   "src/Store.tsx:61"
+  ]
+ },
+ "What happens to the part between the handles": {
+  "at": [
+   "src/cut/Cutter.tsx:264"
+  ]
+ },
+ "What kind of picture?": {
+  "at": [
+   "src-tauri/src/edit.rs:579"
+  ]
+ },
+ "What the camera takes": {
+  "at": [
+   "src/phone/Own.tsx:12"
+  ]
+ },
+ "What was deleted from this hidden folder would show in the Bin without the PIN. Delete it there for good first.": {
+  "at": [
+   "src-tauri/src/safe.rs:200"
+  ]
+ },
+ "What you chose for {name} will be lost. The video itself doesn't change.": {
+  "at": [
+   "src/cut/Cutter.tsx:298"
+  ]
+ },
+ "What you delete from the vault stays here for 30 days, and so does a picture or video as it was before you edited it.": {
+  "at": [
+   "src/Bin.tsx:96"
+  ]
+ },
+ "What you delete stays here for 30 days, in case you want it back.": {
+  "at": [
+   "src/Bin.tsx:96"
+  ]
+ },
+ "What you delete waits there for 30 days.": {
+  "at": [
+   "src/phone/Settings.tsx:91"
+  ]
+ },
+ "What you downloaded": {
+  "at": [
+   "src/phone/Own.tsx:12"
+  ]
+ },
+ "What you give a heart ends up here.": {
+  "at": [
+   "src/phone/Wall.tsx:59"
+  ]
+ },
+ "What's in here is only in Hizou, encrypted, and no other app can open it. The encrypted files are in the folder “Hizou Phone Vault”, which stays if Hizou is ever uninstalled. With your password, Hizou opens them again, in the same folders.": {
+  "at": [
+   "src/phone/Phone.tsx:346"
+  ]
+ },
+ "What's in {1} is only kept in Hizou too. Choose another folder.": {
+  "at": [
+   "src-tauri/src/safe.rs:1866"
+  ]
+ },
+ "When Hizou opens": {
+  "at": [
+   "src/Panels.tsx:444"
+  ]
+ },
+ "When it ends": {
+  "at": [
+   "src/phone/Player.tsx:186"
+  ]
+ },
+ "When one opens": {
+  "at": [
+   "src/phone/Settings.tsx:89"
+  ]
+ },
+ "When something goes wrong, Hizou notes what, where and on which day, so it's easier to fix. It never notes names, places, passwords or the time of day, and it never sends anything. Entries go by themselves after 30 days.": {
+  "at": [
+   "src/Problems.tsx:25"
+  ]
+ },
+ "When you click": {
+  "at": [
+   "src/Panels.tsx:445"
+  ]
+ },
+ "Where encrypted files go": {
+  "at": [
+   "src/Vault.tsx:124"
+  ]
+ },
+ "Where in the video": {
+  "at": [
+   "src/phone/Player.tsx:173"
+  ]
+ },
+ "Where is it?": {
+  "at": [
+   "src/phone/Setup.tsx:24"
+  ]
+ },
+ "Where is the vault folder now?": {
+  "at": [
+   "src/Vault.tsx:120"
+  ]
+ },
+ "Where should the backup go? Best on another drive.": {
+  "at": [
+   "src/Vault.tsx:115"
+  ]
+ },
+ "Where should the copies go?": {
+  "at": [
+   "src/Vault.tsx:157"
+  ]
+ },
+ "Where should the copy go?": {
+  "at": [
+   "src/Vault.tsx:157"
+  ]
+ },
+ "Where should the encrypted files go?": {
+  "at": [
+   "src/Vault.tsx:125",
+   "src/phone/Safe.tsx:161"
+  ]
+ },
+ "Where the cut begins": {
+  "at": [
+   "src/cut/Cutter.tsx:273"
+  ]
+ },
+ "Where the cut ends": {
+  "at": [
+   "src/cut/Cutter.tsx:274"
+  ]
+ },
+ "Where the pictures meet": {
+  "at": [
+   "src/Files.tsx:74"
+  ]
+ },
+ "Where the video begins": {
+  "at": [
+   "src/cut/Cutter.tsx:273"
+  ]
+ },
+ "Where the video ends": {
+  "at": [
+   "src/cut/Cutter.tsx:274"
+  ]
+ },
+ "Where they go": {
+  "at": [
+   "src/phone/Safe.tsx:174"
+  ]
+ },
+ "Where to": {
+  "at": [
+   "src/Store.tsx:96"
+  ]
+ },
+ "Where to?": {
+  "at": [
+   "src/Home.tsx:143",
+   "src/Home.tsx:152",
+   "src/phone/Hall.tsx:28",
+   "src/phone/Hall.tsx:37"
+  ]
+ },
+ "Which folders?": {
+  "at": [
+   "src/phone/Own.tsx:24"
+  ]
+ },
+ "Which picture?": {
+  "at": [
+   "src-tauri/src/edit.rs:578"
+  ]
+ },
+ "Which video?": {
+  "at": [
+   "src-tauri/src/cut.rs:285"
+  ]
+ },
+ "While Hizou is at work": {
+  "at": [
+   "android/app/src/main/res/values/words.xml"
+  ]
+ },
+ "Whole mark": {
+  "at": [
+   "src/edit/Markup.tsx:217"
+  ]
+ },
+ "Windows couldn't pick these files up.": {
+  "at": [
+   "src-tauri/src/files.rs:67"
+  ]
+ },
+ "Windows gave no random numbers.": {
+  "at": [
+   "src-tauri/src/vault.rs:48"
+  ]
+ },
+ "Windows is still moving or deleting files.": {
+  "at": [
+   "src-tauri/src/leave.rs:109"
+  ]
+ },
+ "Windows is still moving or deleting files. Close Hizou when that's done.": {
+  "at": [
+   "src-tauri/src/files.rs:27"
+  ]
+ },
+ "Windows keeps that name for itself. Choose another one.": {
+  "at": [
+   "src-tauri/src/safe.rs:85"
+  ]
+ },
+ "With Replace, the video as it was is kept in the Bin for 30 days.": {
+  "at": [
+   "src/cut/Cutter.tsx:291",
+   "src/cut/Cutter.tsx:292"
+  ]
+ },
+ "With a PIN, folders can stay out of sight until you type it, also ones in the vault. This hides them inside Hizou only.": {
+  "at": [
+   "src/phone/Settings.tsx:76"
+  ]
+ },
+ "With details first, a double-click opens it. Enter always does.": {
+  "at": [
+   "src/Panels.tsx:446"
+  ]
+ },
+ "With what's selected": {
+  "at": [
+   "src/phone/Phone.tsx:319"
+  ]
+ },
+ "Without one, a broken drive takes the only copy along.": {
+  "at": [
+   "src/Vault.tsx:53"
+  ]
+ },
+ "Without sound": {
+  "at": [
+   "src/cut/Join.tsx:37"
+  ]
+ },
+ "Without {name}": {
+  "at": [
+   "src/Tags.tsx:42"
+  ]
+ },
+ "Without {name} again": {
+  "at": [
+   "src/phone/Wall.tsx:52"
+  ]
+ },
+ "World": {
+  "at": [
+   "src/Panels.tsx:441",
+   "src/phone/Settings.tsx:93"
+  ]
+ },
+ "Wrong PIN.": {
+  "at": [
+   "src-tauri/src/library.rs:488"
+  ]
+ },
+ "You can add the other one later, in the settings.": {
+  "at": [
+   "src/phone/Setup.tsx:43"
+  ]
+ },
+ "You can also move single files into the vault: select them, then choose “To the vault”.": {
+  "at": [
+   "src/Vault.tsx:133"
+  ]
+ },
+ "You can bring them back from Hizou's Bin. ({size})": {
+  "at": [
+   "src/phone/Ask.tsx:27"
+  ],
+  "forms": [
+   "You can bring it back from Hizou's Bin. ({size})",
+   "You can bring them back from Hizou's Bin. ({size})"
+  ]
+ },
+ "You can keep using Hizou meanwhile, stop any time, or close it: once begun, it goes on the next time.": {
+  "at": [
+   "src/Vault.tsx:138"
+  ]
+ },
+ "You have the newest version.": {
+  "at": [
+   "src/Panels.tsx:374"
+  ]
+ },
+ "You'll hardly see a difference.": {
+  "at": [
+   "src/cut/Tools.tsx:29"
+  ]
+ },
+ "Your PIN is set.": {
+  "at": [
+   "src/phone/Safe.tsx:132"
+  ]
+ },
+ "Your Stash folder": {
+  "at": [
+   "src/Panels.tsx:337"
+  ]
+ },
+ "Your Stash library is in": {
+  "at": [
+   "src/Panels.tsx:328"
+  ]
+ },
+ "Your changes to {name} will be lost.": {
+  "at": [
+   "src/edit/Editor.tsx:273"
+  ]
+ },
+ "Your encrypted files": {
+  "at": [
+   "src-tauri/src/secure.rs:2147"
+  ]
+ },
+ "Your encrypted files need this password. Turn off encryption first, then you can remove it.": {
+  "at": [
+   "src-tauri/src/gate.rs:188"
+  ]
+ },
+ "Your files stay where they are, and Hizou keeps an encrypted copy of each. That takes about {size} more.": {
+  "at": [
+   "src/phone/Safe.tsx:27"
+  ]
+ },
+ "Your fingerprint opens the gates now, and your password still does.": {
+  "at": [
+   "src/phone/Settings.tsx:97"
+  ]
+ },
+ "Your library and history are kept for next time.": {
+  "at": [
+   "installer/ui/index.html"
+  ]
+ },
+ "Your library has no file in it. If it turns up again, choose it as the folder for encrypted files, and Hizou finds what's in it.": {
+  "at": [
+   "src/vaultText.ts:32"
+  ]
+ },
+ "Your library is where you left it.": {
+  "at": [
+   "installer/ui/app.js:117"
+  ]
+ },
+ "Your library only shows pictures from {root}, so {name} would be gone from it. Choose another folder.": {
+  "at": [
+   "src-tauri/src/safe.rs:1873"
+  ]
+ },
+ "Your library only shows videos from {root}, so {name} would be gone from it. Choose another folder.": {
+  "at": [
+   "src-tauri/src/safe.rs:1875"
+  ]
+ },
+ "Your library was damaged": {
+  "at": [
+   "src/phone/Phone.tsx:353"
+  ]
+ },
+ "Your new recovery key": {
+  "at": [
+   "src/Vault.tsx:29"
+  ]
+ },
+ "Your password": {
+  "at": [
+   "src/Store.tsx:69",
+   "src/Store.tsx:69",
+   "src/Vault.tsx:25",
+   "src/Vault.tsx:54",
+   "src/Vault.tsx:64",
+   "src/phone/Safe.tsx:68",
+   "src/phone/Safe.tsx:124",
+   "src/phone/Safe.tsx:179",
+   "src/phone/Safe.tsx:209"
+  ]
+ },
+ "Your password is too short to protect files. Change it to at least {1} characters first.": {
+  "at": [
+   "src-tauri/src/secure.rs:2294"
+  ]
+ },
+ "Your password or your recovery key": {
+  "at": [
+   "src/Vault.tsx:77"
+  ]
+ },
+ "Your password will lock the library, every cover, and the folders you choose. Type it once more to begin.": {
+  "at": [
+   "src/Vault.tsx:24"
+  ]
+ },
+ "Your phone's fingerprint reader didn't work just now. Your password always does.": {
+  "at": [
+   "src-tauri/src/phone/finger.rs:27"
+  ]
+ },
+ "Your recovery key": {
+  "at": [
+   "src/Panels.tsx:401",
+   "src/phone/Safe.tsx:75"
+  ]
+ },
+ "Your video and image library": {
+  "at": [
+   "installer/src-tauri/src/main.rs:313"
+  ]
+ },
+ "Your videos and images in one place. Brings your Stash history, covers and previews with it.": {
+  "at": [
+   "installer/ui/index.html"
+  ]
+ },
+ "Your videos, images and library all stay: every play, count and cover. Install Hizou again and it's all there.": {
+  "at": [
+   "installer/ui/index.html"
+  ]
+ },
+ "Z to A": {
+  "at": [
+   "src/App.tsx:590"
+  ]
+ },
+ "and {n} more": {
+  "at": [
+   "src/Panels.tsx:133",
+   "src/Vault.tsx:166",
+   "src/phone/Phone.tsx:352"
+  ]
+ },
+ "hours of video||under a big number": {
+  "at": [
+   "src/Panels.tsx:300"
+  ],
+  "hint": "under a big number"
+ },
+ "hours watched||under a big number": {
+  "at": [
+   "src/Panels.tsx:299"
+  ],
+  "hint": "under a big number"
+ },
+ "images||under a big number": {
+  "at": [
+   "src/Panels.tsx:300"
+  ],
+  "hint": "under a big number",
+  "forms": [
+   "image",
+   "images"
+  ]
+ },
+ "libmpv-2.dll is missing from Hizou's folder.": {
+  "at": [
+   "src-tauri/src/player.rs:273"
+  ]
+ },
+ "off||subtitles or sound": {
+  "at": [
+   "src-tauri/src/player.rs:416",
+   "src-tauri/player/player.lua:488"
+  ],
+  "hint": "subtitles or sound"
+ },
+ "on disk||under a size": {
+  "at": [
+   "src/Panels.tsx:300"
+  ],
+  "hint": "under a size"
+ },
+ "player.lua is missing from Hizou's folder.": {
+  "at": [
+   "src-tauri/src/player.rs:274"
+  ]
+ },
+ "plays||under a big number": {
+  "at": [
+   "src/Panels.tsx:120",
+   "src/Panels.tsx:299"
+  ],
+  "hint": "under a big number",
+  "forms": [
+   "play",
+   "plays"
+  ]
+ },
+ "videos||under a big number": {
+  "at": [
+   "src/Panels.tsx:300"
+  ],
+  "hint": "under a big number",
+  "forms": [
+   "video",
+   "videos"
+  ]
+ },
+ "you delete it||after Stays until": {
+  "at": [
+   "src/Bin.tsx:105"
+  ],
+  "hint": "after Stays until"
+ },
+ "{1} can't be reached any more.": {
+  "at": [
+   "src-tauri/src/safe.rs:1536",
+   "src-tauri/src/secure.rs:1139"
+  ]
+ },
+ "{1} can't be replaced.": {
+  "at": [
+   "src-tauri/src/safe.rs:604"
+  ]
+ },
+ "{1} changed in the meantime, so nothing was saved.": {
+  "at": [
+   "src-tauri/src/clip.rs:488"
+  ]
+ },
+ "{1} changed just now, so it was kept.": {
+  "at": [
+   "src-tauri/src/safe.rs:1517",
+   "src-tauri/src/secure.rs:1124",
+   "src-tauri/src/secure.rs:1179"
+  ]
+ },
+ "{1} changed just now. Try it again.": {
+  "at": [
+   "src-tauri/src/safe.rs:1897",
+   "src-tauri/src/secure.rs:1377"
+  ]
+ },
+ "{1} changed while it was being encrypted.": {
+  "at": [
+   "src-tauri/src/secure.rs:1036",
+   "src-tauri/src/secure.rs:1049"
+  ]
+ },
+ "{1} changed while it was being read.": {
+  "at": [
+   "src-tauri/src/vault.rs:724"
+  ]
+ },
+ "{1} couldn't be deleted.": {
+  "at": [
+   "src-tauri/src/trash.rs:752",
+   "src-tauri/src/trash.rs:758"
+  ]
+ },
+ "{1} couldn't be encrypted properly.": {
+  "at": [
+   "src-tauri/src/secure.rs:628"
+  ]
+ },
+ "{1} couldn't be put back, so it stays in the bin.": {
+  "at": [
+   "src-tauri/src/trash.rs:531"
+  ]
+ },
+ "{1} couldn't be put in the bin, so it's still there.{2}": {
+  "at": [
+   "src-tauri/src/trash.rs:816"
+  ]
+ },
+ "{1} didn't come back whole, so the one in the bin stays.": {
+  "at": [
+   "src-tauri/src/trash.rs:657"
+  ]
+ },
+ "{1} didn't delete {2}": {
+  "at": [
+   "src-tauri/src/secure.rs:1137"
+  ]
+ },
+ "{1} didn't delete {2}, so it stays where it is.": {
+  "at": [
+   "src-tauri/src/safe.rs:1533"
+  ]
+ },
+ "{1} has changed or isn't there. Check for changes first.": {
+  "at": [
+   "src-tauri/src/secure.rs:997"
+  ]
+ },
+ "{1} has changed or isn't there. Let Hizou look again first.": {
+  "at": [
+   "src-tauri/src/safe.rs:1381"
+  ]
+ },
+ "{1} has changed since Hizou last looked, so it stays.": {
+  "at": [
+   "src-tauri/src/trash.rs:802"
+  ]
+ },
+ "{1} holds another file than it should.": {
+  "at": [
+   "src-tauri/src/vault.rs:818"
+  ]
+ },
+ "{1} is damaged.": {
+  "at": [
+   "src-tauri/src/vault.rs:305",
+   "src-tauri/src/vault.rs:504",
+   "src-tauri/src/vault.rs:830",
+   "src-tauri/src/vault.rs:953"
+  ]
+ },
+ "{1} is gone, but Android's bin doesn't have it. Its encrypted copy is in Hizou.": {
+  "at": [
+   "src-tauri/src/secure.rs:1144"
+  ]
+ },
+ "{1} is gone, but the bin doesn't have it.": {
+  "at": [
+   "src-tauri/src/trash.rs:820"
+  ]
+ },
+ "{1} is in the vault, but the bin doesn't have its original.": {
+  "at": [
+   "src-tauri/src/safe.rs:1542"
+  ]
+ },
+ "{1} is missing.": {
+  "at": [
+   "src-tauri/src/vault.rs:506"
+  ]
+ },
+ "{1} is out of the bin, but your phone didn't put it in its folder. Look for it in your phone's gallery.": {
+  "at": [
+   "src-tauri/src/trash.rs:528"
+  ]
+ },
+ "{1} is there already.": {
+  "at": [
+   "src-tauri/src/vault.rs:1045"
+  ]
+ },
+ "{1} isn't complete.": {
+  "at": [
+   "src-tauri/src/vault.rs:838"
+  ]
+ },
+ "{1} isn't in one of the vault's folders.": {
+  "at": [
+   "src-tauri/src/safe.rs:1743"
+  ]
+ },
+ "{1} isn't the same as its encrypted copy, so it was kept.": {
+  "at": [
+   "src-tauri/src/safe.rs:1480",
+   "src-tauri/src/secure.rs:1236"
+  ]
+ },
+ "{1} isn't there any more.": {
+  "at": [
+   "src-tauri/src/trash.rs:804"
+  ]
+ },
+ "{1} isn't where it was. Its card may be out, or it was moved. Let Hizou look again first.": {
+  "at": [
+   "src-tauri/src/trash.rs:798"
+  ]
+ },
+ "{1} wasn't saved properly.": {
+  "at": [
+   "src-tauri/src/db.rs:356",
+   "src-tauri/src/vault.rs:359"
+  ]
+ },
+ "{1} wasn't written properly.": {
+  "at": [
+   "src-tauri/src/clip.rs:901",
+   "src-tauri/src/safe.rs:615",
+   "src-tauri/src/vault.rs:525",
+   "src-tauri/src/vault.rs:1080"
+  ]
+ },
+ "{MOST_TABS} videos are open in tabs already. Close some first.": {
+  "at": [
+   "src-tauri/src/player.rs:486"
+  ]
+ },
+ "{deleted} and {older} in the Bin, kept for 30 days.": {
+  "at": [
+   "src/vaultText.ts:38"
+  ]
+ },
+ "{dir} can't be reached right now.": {
+  "at": [
+   "src-tauri/src/safe.rs:1884"
+  ]
+ },
+ "{dir} isn't in your library. Choose a folder that is, or use \"Save a copy\".": {
+  "at": [
+   "src-tauri/src/safe.rs:1864"
+  ]
+ },
+ "{done} of {total}": {
+  "at": [
+   "src/Vault.tsx:131",
+   "src/Vault.tsx:134",
+   "src/phone/Safe.tsx:185"
+  ]
+ },
+ "{e} Choose a different folder.": {
+  "at": [
+   "src-tauri/src/secure.rs:318"
+  ]
+ },
+ "{e} It says which files are hidden, so Hizou doesn't open this folder without it. Copy it from your PC again, or open it with Hizou on a PC.": {
+  "at": [
+   "src-tauri/src/secure.rs:1713"
+  ]
+ },
+ "{e} The original is still there, so encrypt it again.": {
+  "at": [
+   "src-tauri/src/secure.rs:1542"
+  ]
+ },
+ "{e} There are copies of vault.key in your vault folder and in your backup of it. Copy one to {1} and start Hizou again.": {
+  "at": [
+   "src-tauri/src/gate.rs:109"
+  ]
+ },
+ "{kept}, hidden": {
+  "at": [
+   "src/phone/Settings.tsx:68"
+  ]
+ },
+ "{name} can't be joined without making it again.": {
+  "at": [
+   "src-tauri/src/clip.rs:1031"
+  ]
+ },
+ "{name} couldn't be put back, so it stays in the bin.": {
+  "at": [
+   "src-tauri/src/trash.rs:251",
+   "src-tauri/src/trash.rs:270",
+   "src-tauri/src/trash.rs:276"
+  ]
+ },
+ "{name} couldn't be taken out of the bin, so it stays there.": {
+  "at": [
+   "src-tauri/src/trash.rs:283"
+  ]
+ },
+ "{name} doesn't fit. {1}": {
+  "at": [
+   "src-tauri/src/clip.rs:1029"
+  ]
+ },
+ "{name} is back, but your phone also keeps it in the bin.": {
+  "at": [
+   "src-tauri/src/trash.rs:257"
+  ]
+ },
+ "{name} is back.": {
+  "at": [
+   "src/Bin.tsx:64"
+  ]
+ },
+ "{name} is gone from Hizou for good.": {
+  "at": [
+   "src/Bin.tsx:64"
+  ]
+ },
+ "{name} is gone from the bin for good.": {
+  "at": [
+   "src/Bin.tsx:64"
+  ]
+ },
+ "{name} is gone.": {
+  "at": [
+   "src/Store.tsx:131"
+  ]
+ },
+ "{name} is now part of {other}.": {
+  "at": [
+   "src/Tags.tsx:111"
+  ]
+ },
+ "{name} is off {n} files.": {
+  "at": [
+   "src/Tags.tsx:135"
+  ],
+  "forms": [
+   "{name} is off {n} file.",
+   "{name} is off {n} files."
+  ]
+ },
+ "{name} is out of Hizou. Its files are still on your phone, and its favorites and tags come back if you add it again.": {
+  "at": [
+   "src/phone/Settings.tsx:34"
+  ]
+ },
+ "{name} only shows with your PIN now.": {
+  "at": [
+   "src/Store.tsx:126",
+   "src/phone/Settings.tsx:51"
+  ]
+ },
+ "{name} shows without the PIN again.": {
+  "at": [
+   "src/Store.tsx:126",
+   "src/phone/Settings.tsx:51"
+  ]
+ },
+ "{name}: one picture earlier": {
+  "at": [
+   "src/cut/Cutter.tsx:245"
+  ]
+ },
+ "{name}: one picture later": {
+  "at": [
+   "src/cut/Cutter.tsx:245"
+  ]
+ },
+ "{name}: one place earlier": {
+  "at": [
+   "src/cut/Cutter.tsx:245"
+  ]
+ },
+ "{name}: one place later": {
+  "at": [
+   "src/cut/Cutter.tsx:245"
+  ]
+ },
+ "{n} B": {
+  "at": [
+   "src/model.ts:297"
+  ]
+ },
+ "{n} GB": {
+  "at": [
+   "src/model.ts:297"
+  ]
+ },
+ "{n} KB": {
+  "at": [
+   "src/model.ts:297"
+  ]
+ },
+ "{n} MB": {
+  "at": [
+   "src/model.ts:297"
+  ]
+ },
+ "{n} TB": {
+  "at": [
+   "src/model.ts:297"
+  ]
+ },
+ "{n} back": {
+  "at": [
+   "src/App.tsx:203"
+  ],
+  "forms": [
+   "{n} back",
+   "{n} back"
+  ]
+ },
+ "{n} bad copies in the backup were made again.": {
+  "at": [
+   "src/vaultText.ts:60"
+  ],
+  "forms": [
+   "{n} bad copy in the backup was made again.",
+   "{n} bad copies in the backup were made again."
+  ]
+ },
+ "{n} days left": {
+  "at": [
+   "src/Bin.tsx:16"
+  ],
+  "forms": [
+   "{n} day left",
+   "{n} days left"
+  ]
+ },
+ "{n} deleted files": {
+  "at": [
+   "src/vaultText.ts:37"
+  ],
+  "forms": [
+   "{n} deleted file",
+   "{n} deleted files"
+  ]
+ },
+ "{n} earlier versions take the place of the pictures as they are now, which are then kept here for 30 days.": {
+  "at": [
+   "src/Bin.tsx:90"
+  ],
+  "forms": [
+   "{n} earlier version takes the place of the picture as it is now, which is then kept here for 30 days.",
+   "{n} earlier versions take the place of the pictures as they are now, which are then kept here for 30 days."
+  ]
+ },
+ "{n} encrypted files aren't in their folder any more. Did another app tidy up? Look in its bin or in your own copy of that folder, and put them back.": {
+  "at": [
+   "src/phone/Settings.tsx:70"
+  ],
+  "forms": [
+   "{n} encrypted file isn't in its folder any more. Did another app tidy up? Look in its bin or in your own copy of that folder, and put it back.",
+   "{n} encrypted files aren't in their folder any more. Did another app tidy up? Look in its bin or in your own copy of that folder, and put them back."
+  ]
+ },
+ "{n} encrypted files aren't in {folder} any more. Did another app tidy up? Look in its bin or in your own copy of that folder, and put them back.": {
+  "at": [
+   "src/phone/Settings.tsx:70"
+  ],
+  "forms": [
+   "{n} encrypted file isn't in {folder} any more. Did another app tidy up? Look in its bin or in your own copy of that folder, and put it back.",
+   "{n} encrypted files aren't in {folder} any more. Did another app tidy up? Look in its bin or in your own copy of that folder, and put them back."
+  ]
+ },
+ "{n} encrypted files stay encrypted in Hizou's bin for 30 days.": {
+  "at": [
+   "src/phone/Ask.tsx:26"
+  ],
+  "forms": [
+   "{n} encrypted file stays encrypted in Hizou's bin for 30 days.",
+   "{n} encrypted files stay encrypted in Hizou's bin for 30 days."
+  ]
+ },
+ "{n} files": {
+  "at": [
+   "src/model.ts:304"
+  ],
+  "forms": [
+   "{n} file",
+   "{n} files"
+  ]
+ },
+ "{n} files ({size}) are in the vault now.": {
+  "at": [
+   "src/vaultText.ts:54"
+  ],
+  "forms": [
+   "{n} file ({size}) is in the vault now.",
+   "{n} files ({size}) are in the vault now."
+  ]
+ },
+ "{n} files are back.": {
+  "at": [
+   "src/Bin.tsx:65"
+  ],
+  "forms": [
+   "{n} file is back.",
+   "{n} files are back."
+  ]
+ },
+ "{n} files are encrypted, so only Hizou can open them.": {
+  "at": [
+   "src/Bin.tsx:67"
+  ],
+  "forms": [
+   "{n} file is encrypted, so only Hizou can open it.",
+   "{n} files are encrypted, so only Hizou can open them."
+  ]
+ },
+ "{n} files are in the vault's own folders, under Folders.": {
+  "at": [
+   "src/phone/Safe.tsx:203"
+  ],
+  "forms": [
+   "{n} file is in the vault's own folders, under Folders.",
+   "{n} files are in the vault's own folders, under Folders."
+  ]
+ },
+ "{n} files are in the vault's own folders, which are under Folders.": {
+  "at": [
+   "src/Vault.tsx:133"
+  ],
+  "forms": [
+   "{n} file is in the vault's own folders, which are under Folders.",
+   "{n} files are in the vault's own folders, which are under Folders."
+  ]
+ },
+ "{n} files are only in Hizou now.": {
+  "at": [
+   "src/Bin.tsx:66"
+  ],
+  "forms": [
+   "{n} file is only in Hizou now.",
+   "{n} files are only in Hizou now."
+  ]
+ },
+ "{n} files aren't tagged yet. Once the originals are removed they can't be tagged by itself any more, so let that finish first.": {
+  "at": [
+   "src/Vault.tsx:138"
+  ],
+  "forms": [
+   "{n} file isn't tagged yet. Once the originals are removed it can't be tagged by itself any more, so let that finish first.",
+   "{n} files aren't tagged yet. Once the originals are removed they can't be tagged by itself any more, so let that finish first."
+  ]
+ },
+ "{n} files couldn't be deleted.": {
+  "at": [
+   "src/phone/Ask.tsx:18"
+  ],
+  "forms": [
+   "{n} file couldn't be deleted.",
+   "{n} files couldn't be deleted."
+  ]
+ },
+ "{n} files couldn't be done": {
+  "at": [
+   "src/Vault.tsx:164",
+   "src/phone/Phone.tsx:351"
+  ],
+  "forms": [
+   "{n} file couldn't be done",
+   "{n} files couldn't be done"
+  ]
+ },
+ "{n} files couldn't be done.": {
+  "at": [
+   "src/vaultText.ts:66"
+  ],
+  "forms": [
+   "{n} file couldn't be done.",
+   "{n} files couldn't be done."
+  ]
+ },
+ "{n} files couldn't be, and are still there.": {
+  "at": [
+   "src/Files.tsx:86"
+  ],
+  "forms": [
+   "{n} file couldn't be, and is still there.",
+   "{n} files couldn't be, and are still there."
+  ]
+ },
+ "{n} files couldn't: {why}": {
+  "at": [
+   "src/Bin.tsx:68"
+  ],
+  "forms": [
+   "{n} file couldn't: {why}",
+   "{n} files couldn't: {why}"
+  ]
+ },
+ "{n} files deleted for good.": {
+  "at": [
+   "src/Bin.tsx:65"
+  ],
+  "forms": [
+   "{n} file deleted for good.",
+   "{n} files deleted for good."
+  ]
+ },
+ "{n} files in the bin for 30 days.": {
+  "at": [
+   "src/phone/Ask.tsx:18"
+  ],
+  "forms": [
+   "{n} file in the bin for 30 days.",
+   "{n} files in the bin for 30 days."
+  ]
+ },
+ "{n} files in the library can't be found on disk. Their history is kept, and they come back by themselves if the files do.": {
+  "at": [
+   "src/Panels.tsx:453"
+  ],
+  "forms": [
+   "{n} file in the library can't be found on disk. Its history is kept, and it comes back by itself if the file does.",
+   "{n} files in the library can't be found on disk. Their history is kept, and they come back by themselves if the files do."
+  ]
+ },
+ "{n} files in these folders aren't encrypted yet.": {
+  "at": [
+   "src/phone/Settings.tsx:72"
+  ],
+  "forms": [
+   "{n} file in these folders isn't encrypted yet.",
+   "{n} files in these folders aren't encrypted yet."
+  ]
+ },
+ "{n} files in your library": {
+  "at": [
+   "src/Home.tsx:152"
+  ],
+  "forms": [
+   "{n} file in your library",
+   "{n} files in your library"
+  ]
+ },
+ "{n} files into the vault": {
+  "at": [
+   "src/Store.tsx:58"
+  ],
+  "forms": [
+   "{n} file into the vault",
+   "{n} files into the vault"
+  ]
+ },
+ "{n} files left alone.": {
+  "at": [
+   "src/Duplicates.tsx:82"
+  ],
+  "forms": [
+   "{n} file left alone.",
+   "{n} files left alone."
+  ]
+ },
+ "{n} files left to tag": {
+  "at": [
+   "src/Tags.tsx:78"
+  ],
+  "forms": [
+   "{n} file left to tag",
+   "{n} files left to tag"
+  ]
+ },
+ "{n} files of your vault aren't in the backup yet, so back up again.": {
+  "at": [
+   "src/vaultText.ts:61"
+  ],
+  "forms": [
+   "{n} file of your vault isn't in the backup yet, so back up again.",
+   "{n} files of your vault aren't in the backup yet, so back up again."
+  ]
+ },
+ "{n} files on this phone": {
+  "at": [
+   "src/phone/Hall.tsx:37"
+  ],
+  "forms": [
+   "{n} file on this phone",
+   "{n} files on this phone"
+  ]
+ },
+ "{n} files still need their cover made first, which happens by itself.": {
+  "at": [
+   "src/Vault.tsx:138"
+  ],
+  "forms": [
+   "{n} file still needs its cover made first, which happens by itself.",
+   "{n} files still need their cover made first, which happens by itself."
+  ]
+ },
+ "{n} files were damaged and came back from your backup. The rest are whole.": {
+  "at": [
+   "src/vaultText.ts:59"
+  ],
+  "forms": [
+   "{n} file was damaged and came back from your backup. The rest are whole.",
+   "{n} files were damaged and came back from your backup. The rest are whole."
+  ]
+ },
+ "{n} folders": {
+  "at": [
+   "src/model.ts:304"
+  ],
+  "forms": [
+   "{n} folder",
+   "{n} folders"
+  ]
+ },
+ "{n} folders not connected": {
+  "at": [
+   "src/App.tsx:203"
+  ],
+  "forms": [
+   "{n} folder not connected",
+   "{n} folders not connected"
+  ]
+ },
+ "{n} fps": {
+  "at": [
+   "src/Panels.tsx:99"
+  ]
+ },
+ "{n} gallery tags": {
+  "at": [
+   "src-tauri/src/import.rs:569"
+  ]
+ },
+ "{n} images": {
+  "at": [
+   "src/model.ts:304"
+  ],
+  "forms": [
+   "{n} image",
+   "{n} images"
+  ]
+ },
+ "{n} matches": {
+  "at": [
+   "src/model.ts:304"
+  ],
+  "forms": [
+   "{n} match",
+   "{n} matches"
+  ]
+ },
+ "{n} missing": {
+  "at": [
+   "src/App.tsx:203"
+  ],
+  "forms": [
+   "{n} missing",
+   "{n} missing"
+  ]
+ },
+ "{n} more": {
+  "at": [
+   "src/Panels.tsx:76"
+  ]
+ },
+ "{n} more files are in the folder from your PC. Hizou only reads that one, so they stay.": {
+  "at": [
+   "src/phone/Ask.tsx:29"
+  ],
+  "forms": [
+   "{n} more file is in the folder from your PC. Hizou only reads that one, so it stays.",
+   "{n} more files are in the folder from your PC. Hizou only reads that one, so they stay."
+  ]
+ },
+ "{n} more files are in the library but not in the folder you copied, so they aren't shown.": {
+  "at": [
+   "src/phone/Settings.tsx:85"
+  ],
+  "forms": [
+   "{n} more file is in the library but not in the folder you copied, so it isn't shown.",
+   "{n} more files are in the library but not in the folder you copied, so they aren't shown."
+  ]
+ },
+ "{n} more files can't be found right now. Is their drive or card connected?": {
+  "at": [
+   "src/Bin.tsx:97"
+  ],
+  "forms": [
+   "{n} more file can't be found right now. Is its drive or card connected?",
+   "{n} more files can't be found right now. Is their drive or card connected?"
+  ]
+ },
+ "{n} moved": {
+  "at": [
+   "src/App.tsx:203"
+  ],
+  "forms": [
+   "{n} moved",
+   "{n} moved"
+  ]
+ },
+ "{n} new files": {
+  "at": [
+   "src/App.tsx:203"
+  ],
+  "forms": [
+   "{n} new file",
+   "{n} new files"
+  ]
+ },
+ "{n} new files in your folders": {
+  "at": [
+   "src/phone/Phone.tsx:162"
+  ],
+  "forms": [
+   "{n} new file in your folders",
+   "{n} new files in your folders"
+  ]
+ },
+ "{n} older versions": {
+  "at": [
+   "src/vaultText.ts:37"
+  ],
+  "forms": [
+   "{n} older version",
+   "{n} older versions"
+  ]
+ },
+ "{n} originals are gone already. Choose “{first}” first to put everything back.": {
+  "at": [
+   "src/phone/Safe.tsx:31"
+  ],
+  "forms": [
+   "{n} original is gone already. Choose “{first}” first to put everything back.",
+   "{n} originals are gone already. Choose “{first}” first to put everything back."
+  ]
+ },
+ "{n} originals of encrypted files are still in {folders}.": {
+  "at": [
+   "src/phone/Settings.tsx:73"
+  ],
+  "forms": [
+   "{n} original of an encrypted file is still in {folders}.",
+   "{n} originals of encrypted files are still in {folders}."
+  ]
+ },
+ "{n} other files in those folders aren't Hizou's, so they stayed.": {
+  "at": [
+   "src/vaultText.ts:53"
+  ],
+  "forms": [
+   "{n} other file in those folders isn't Hizou's, so it stayed.",
+   "{n} other files in those folders aren't Hizou's, so they stayed."
+  ]
+ },
+ "{n} others go to Android's bin.": {
+  "at": [
+   "src/phone/Ask.tsx:26"
+  ],
+  "forms": [
+   "{n} other goes to Android's bin.",
+   "{n} others go to Android's bin."
+  ]
+ },
+ "{n} others go to the bin as well.": {
+  "at": [
+   "src/phone/Ask.tsx:26"
+  ],
+  "forms": [
+   "{n} other goes to the bin as well.",
+   "{n} others go to the bin as well."
+  ]
+ },
+ "{n} performers": {
+  "at": [
+   "src-tauri/src/import.rs:569"
+  ]
+ },
+ "{n} plays": {
+  "at": [
+   "src/model.ts:304",
+   "src-tauri/src/player.rs:905"
+  ],
+  "forms": [
+   "{n} play",
+   "{n} plays"
+  ]
+ },
+ "{n} saved filters": {
+  "at": [
+   "src-tauri/src/import.rs:569"
+  ]
+ },
+ "{n} seconds": {
+  "at": [
+   "src/Panels.tsx:178"
+  ],
+  "forms": [
+   "{n} second",
+   "{n} seconds"
+  ]
+ },
+ "{n} selected": {
+  "at": [
+   "src/App.tsx:621",
+   "src/phone/Phone.tsx:314",
+   "src/phone/Wall.tsx:40"
+  ],
+  "forms": [
+   "{n} selected",
+   "{n} selected"
+  ]
+ },
+ "{n} sets of duplicates": {
+  "at": [
+   "src/Duplicates.tsx:89"
+  ],
+  "forms": [
+   "{n} set of duplicates",
+   "{n} sets of duplicates"
+  ]
+ },
+ "{n} studios": {
+  "at": [
+   "src-tauri/src/import.rs:569"
+  ]
+ },
+ "{n} tags": {
+  "at": [
+   "src/model.ts:304"
+  ],
+  "forms": [
+   "{n} tag",
+   "{n} tags"
+  ]
+ },
+ "{n} times": {
+  "at": [
+   "src/Problems.tsx:27"
+  ],
+  "forms": [
+   "{n} time",
+   "{n} times"
+  ]
+ },
+ "{n} videos": {
+  "at": [
+   "src/model.ts:304"
+  ],
+  "forms": [
+   "{n} video",
+   "{n} videos"
+  ]
+ },
+ "{path} is already in your library.": {
+  "at": [
+   "src-tauri/src/library.rs:360"
+  ]
+ },
+ "{p} can't be opened.": {
+  "at": [
+   "src-tauri/src/phone/own.rs:235",
+   "src-tauri/src/phone/own.rs:239"
+  ]
+ },
+ "{size} free.": {
+  "at": [
+   "src/Vault.tsx:126",
+   "src/phone/Safe.tsx:163"
+  ]
+ },
+ "{size} of room comes free.": {
+  "at": [
+   "src/Bin.tsx:110"
+  ]
+ },
+ "{what} in the Bin, kept for 30 days.": {
+  "at": [
+   "src/vaultText.ts:38"
+  ]
+ },
+ "{what} {done} of {total}": {
+  "at": [
+   "src/App.tsx:534",
+   "src/vaultText.ts:41"
+  ]
+ },
+ "{what}, {done} of {total}": {
+  "at": [
+   "src/phone/Phone.tsx:158"
+  ]
+ },
+ "{what}: Hizou finishes this first.": {
+  "at": [
+   "src-tauri/src/secure.rs:2148"
+  ]
+ },
+ "{what}: Hizou stops at a safe place, and goes on the next time.": {
+  "at": [
+   "src-tauri/src/secure.rs:2148"
+  ]
+ },
+ "{what}: Hizou stops at a safe place. It can go on the next time.": {
+  "at": [
+   "src-tauri/src/secure.rs:2148"
+  ]
+ },
+ "{what}: {e}": {
+  "at": [
+   "installer/src-tauri/src/main.rs:223"
+  ]
+ },
+ "{zipped} images inside zip files": {
+  "at": [
+   "src-tauri/src/import.rs:577"
+  ]
+ }
+}

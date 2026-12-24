@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From src/lang: node tests/words.mjs android -->
+<resources>
+    <string name="finger_keep">用指纹打开 Hizou</string>
+    <string name="finger_open">打开 Hizou</string>
+    <string name="finger_password">使用密码</string>
+    <string name="work_channel">Hizou 工作期间</string>
+    <string name="work">Hizou 正在工作</string>
+    <string name="this_phone">这部手机</string>
+    <string name="sd_card">SD 卡</string>
+</resources>

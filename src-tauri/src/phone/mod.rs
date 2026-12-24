@@ -10,7 +10,7 @@ pub mod stage;
 
 use crate::db::{self, Lib};
 use crate::library::{self, Res};
-use crate::{clip, edit, eye, gate, player, safe, secure, tags, trash, trouble, vault};
+use crate::{clip, edit, eye, gate, language, player, safe, secure, tags, trash, trouble, vault};
 use crate::problem_list::Problem;
 use crate::problems::{self, note, Detail};
 use serde_json::{json, Value};
@@ -455,6 +455,8 @@ pub fn run() {
             library::count_o,
             library::set_favorite,
             library::set_title,
+            language::words,
+            language::set_language,
             library::stats,
             tags::tags,
             tags::tag_items,

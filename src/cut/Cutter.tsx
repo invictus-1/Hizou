@@ -14,6 +14,7 @@ import type { Rect } from '../edit/edit';
 import { leaveNow, useUnsaved } from '../unsaved';
 import { exact, partsOf, settle, type Look, type Point } from './cut';
 import { Chips, Colours, CropPart, lostColours, SIZES, SPEEDS, stopped, times, turnRect, type Change, type Lost } from './Tools';
+import { gap, sentences, tr } from '../words';
 
 type Time = { pos: number | null; paused: boolean; end: boolean; busy: boolean; fps?: number | null };
 type Tool = 'speed' | 'loud' | 'size';
@@ -48,7 +49,7 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
     (async () => {
       const l = await invoke<Look>('cut_look', { id: row.id });
       const start = l.points.find((p) => p.start);
-      if (!start || l.dur <= 0) throw "Hizou can't cut this video.";
+      if (!start || l.dur <= 0) throw tr("Hizou can't cut this video.");
       if (!on) return;
       setLook(l); setA(start.at); setB(l.dur);
       await invoke('cut_open', { id: row.id });
@@ -189,7 +190,7 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
   const frame = async () => {
     if (taking) return;
     setTaking(true); tell('pause', 1);
-    try { say(`Saved ${await invoke<string>('cut_frame', { id: row.id, at: time.pos ?? 0 })} beside the video.`); } catch (e) { say(e); }
+    try { say(tr('Saved {name} beside the video.', { name: await invoke<string>('cut_frame', { id: row.id, at: time.pos ?? 0 }) })); } catch (e) { say(e); }
     setTaking(false);
   };
   const save = async (replace: boolean, plain = false) => {
@@ -201,7 +202,7 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
   // How big the picture is, turned and cropped.
   const side = look ? (look.turn + turn) % 2 !== 0 : false, full = look ? (side ? { w: look.h, h: look.w } : { w: look.w, h: look.h }) : { w: 16, h: 9 };
   const shortNow = Math.round(Math.min(full.w * (crop?.w ?? 1), full.h * (crop?.h ?? 1))), sizes = SIZES.filter((s) => s < shortNow - 8);
-  const lost = look ? [look.subs > 0 && 'subtitles inside it', look.sounds > 1 && 'all sound but the first track'].filter(Boolean).join(' and ') : '';
+  const lost = look ? (look.subs > 0 ? (look.sounds > 1 ? tr("The new one doesn't have subtitles inside it and all sound but the first track.") : tr("The new one doesn't have subtitles inside it.")) : look.sounds > 1 && tr("The new one doesn't have all sound but the first track.")) : '';
   const open = (t: Tool) => setTool(tool === t ? null : t);
   // While it's only being tried whether it can be made, that can be ended.
   const leave = () => { if (saving) { if (again) invoke('cut_cancel').catch(() => {}); return; } if (dirty) setLeaving(true); else onClose(); };
@@ -239,29 +240,29 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
     <div className={cx('hz-cut-hand', hand)} data-hand={hand} role="slider" tabIndex={0} aria-label={name} aria-valuemin={0} aria-valuemax={Math.round(dur / 1e6)} aria-valuenow={Math.round(at / 1e6)} aria-valuetext={exact(at, again)}
       style={{ left: `${pc(at)}%` }} onPointerDown={grab(hand)} onPointerMove={drag} onPointerUp={drop} onPointerCancel={drop}><i /></div>
   );
-  const names = out ? ['Cut out from', 'Up to'] : ['Begins at', 'Ends at'];
+  const names = out ? [tr('Cut out from'), tr('Up to')] : [tr('Begins at'), tr('Ends at')];
   const step = (hand: Hand, at: number, name: string) => (
-    <div className="hz-cut-at"><span>{name}</span><IconButton icon="back" label={`${name}: one ${again ? 'picture' : 'place'} earlier`} disabled={!look || saving} onClick={() => land(hand, at, -1)} /><b>{exact(at, again)}</b><IconButton icon="next" label={`${name}: one ${again ? 'picture' : 'place'} later`} disabled={!look || saving} onClick={() => land(hand, at, 1)} /></div>
+    <div className="hz-cut-at"><span>{name}</span><IconButton icon="back" label={again ? tr('{name}: one picture earlier', { name }) : tr('{name}: one place earlier', { name })} disabled={!look || saving} onClick={() => land(hand, at, -1)} /><b>{exact(at, again)}</b><IconButton icon="next" label={again ? tr('{name}: one picture later', { name }) : tr('{name}: one place later', { name })} disabled={!look || saving} onClick={() => land(hand, at, 1)} /></div>
   );
   const playing = !time.paused && !time.end;
   return (
-    <div className={cx('hz-cover hz-cutter', phone && 'phone')} role="dialog" aria-label={`Cutting ${label(row)}`}>
+    <div className={cx('hz-cover hz-cutter', phone && 'phone')} role="dialog" aria-label={tr('Cutting {name}', { name: label(row) })}>
       <div className="hz-editor-bar">
-        <IconButton icon="close" label={saving && again ? 'Stop' : phone ? 'Close' : 'Close (Esc)'} onClick={leave} />
+        <IconButton icon="close" label={saving && again ? tr('Stop') : phone ? tr('Close') : tr('Close (Esc)')} onClick={leave} />
         <span className="hz-editor-name">{label(row)}</span>
-        {!phone && <Button disabled={!dirty || saving} title="The video as it was is kept in the Bin for 30 days" onClick={() => save(true)}>Replace</Button>}
-        {!phone && <Button variant="primary" icon="check" disabled={!dirty || saving} onClick={() => save(false)}>{saving && again ? 'Getting ready…' : 'Save as new clip'}</Button>}
+        {!phone && <Button disabled={!dirty || saving} title={tr('The video as it was is kept in the Bin for 30 days')} onClick={() => save(true)}>{tr('Replace')}</Button>}
+        {!phone && <Button variant="primary" icon="check" disabled={!dirty || saving} onClick={() => save(false)}>{saving && again ? tr('Getting ready…') : tr('Save as new clip')}</Button>}
       </div>
       {cropping && <CropPart id={row.id} at={time.pos ?? 0} {...{ turn, crop, phone, say }} size={full} onClose={() => setCropping(false)} onDone={(c) => { part(c, turn); setCropping(false); }} />}
-      <div ref={stage} className="hz-cut-stage" hidden={cropping}>{!look && <div className="hz-editor-wait">Opening the video…</div>}</div>
+      <div ref={stage} className="hz-cut-stage" hidden={cropping}>{!look && <div className="hz-editor-wait">{tr('Opening the video…')}</div>}</div>
       <div className="hz-cut-deck" hidden={cropping}>
         <div className="hz-cut-row">
-          <IconButton icon={playing ? 'pause' : 'play'} label={(playing ? 'Pause' : 'Play what stays') + (phone ? '' : ' (Space)')} disabled={!look} onClick={toggle} />
+          <IconButton icon={playing ? 'pause' : 'play'} label={(playing ? tr('Pause') : tr('Play what stays')) + (phone ? '' : ' (Space)')} disabled={!look} onClick={toggle} />
           <span className="hz-cut-time">{exact(pos, again)} / {exact(dur, again)}</span>
           <span className="hz-gap" />
-          <span className="hz-cut-left">New length {exact(left / speed, again)}</span>
-          <div className="hz-cut-ways" role="radiogroup" aria-label="What happens to the part between the handles">
-            {[false, true].map((w) => <button key={String(w)} type="button" role="radio" aria-checked={out === w} className={cx('hz-ratio', out === w && 'on')} disabled={!look || saving} onClick={() => other(w)}>{w ? 'Cut this part out' : 'Keep this part'}</button>)}
+          <span className="hz-cut-left">{tr('New length {time}', { time: exact(left / speed, again) })}</span>
+          <div className="hz-cut-ways" role="radiogroup" aria-label={tr('What happens to the part between the handles')}>
+            {[false, true].map((w) => <button key={String(w)} type="button" role="radio" aria-checked={out === w} className={cx('hz-ratio', out === w && 'on')} disabled={!look || saving} onClick={() => other(w)}>{w ? tr('Cut this part out') : tr('Keep this part')}</button>)}
           </div>
         </div>
         <div ref={line} className={cx('hz-cut-line', out && 'out')} onPointerDown={grab('head')} onPointerMove={drag} onPointerUp={drop} onPointerCancel={drop}>
@@ -269,33 +270,33 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
           {out ? <div className="hz-cut-gone" style={{ left: `${pc(a)}%`, width: `${pc(b) - pc(a)}%` }} /> : <><div className="hz-cut-gone" style={{ left: 0, width: `${pc(a)}%` }} /><div className="hz-cut-gone" style={{ left: `${pc(b)}%`, right: 0 }} /></>}
           <div className="hz-cut-part" style={{ left: `${pc(a)}%`, width: `${pc(b) - pc(a)}%` }} />
           <div className="hz-cut-head" style={{ left: `${pc(pos)}%` }} />
-          {handle('a', a, out ? 'Where the cut begins' : 'Where the video begins')}
-          {handle('b', b, out ? 'Where the cut ends' : 'Where the video ends')}
+          {handle('a', a, out ? tr('Where the cut begins') : tr('Where the video begins'))}
+          {handle('b', b, out ? tr('Where the cut ends') : tr('Where the video ends'))}
         </div>
         <div className="hz-cut-row">{step('a', a, names[0])}{step('b', b, names[1])}</div>
         <div className="hz-cut-row hz-cut-tools">
-          <button type="button" disabled={!look?.turns || saving} title={look && !look.turns ? "This kind of video can't be turned" : undefined} onClick={() => spin(1)}><Icon name="rotate-right" />Turn{turn ? ` (${turn * 90}°)` : ''}</button>
-          <button type="button" aria-pressed={mute} disabled={!look || !look.sounds || saving} title={look && !look.sounds ? 'This video has no sound' : undefined} onClick={quiet}><Icon name={mute ? 'muted' : 'sound'} />{mute ? 'Sound removed' : 'Remove sound'}</button>
-          <button type="button" aria-pressed={again} disabled={!look || look.again || changed || saving} title={look?.again || changed ? 'The video is made again anyway, so it can be cut anywhere' : undefined} onClick={() => setFine(!fine)}><Icon name="cut" />Exact cut</button>
-          <button type="button" aria-pressed={!!crop} disabled={!look || saving} onClick={() => { tell('pause', 1); setCropping(true); }}><Icon name="crop" />{crop ? 'Cropped' : 'Crop'}</button>
-          <button type="button" aria-pressed={speed !== 1} aria-expanded={tool === 'speed'} disabled={!look || saving} onClick={() => open('speed')}><Icon name="resume" />Speed{speed !== 1 && ` ${times(speed)}`}</button>
-          <button type="button" aria-pressed={loud !== 1 && !mute} aria-expanded={tool === 'loud'} disabled={!look || !look.sounds || mute || saving} onClick={() => open('loud')}><Icon name="sound" />Volume{loud !== 1 && ` ${Math.round(loud * 100)}%`}</button>
-          <button type="button" aria-pressed={short !== null} aria-expanded={tool === 'size'} disabled={!look || saving || (!sizes.length && short === null)} title={look && !sizes.length ? "This video is small already" : undefined} onClick={() => open('size')}><Icon name="fill" />{short ? `Smaller: ${short}p` : 'Smaller'}</button>
-          <button type="button" disabled={!look || taking || saving} onClick={frame}><Icon name="camera" />{taking ? 'Saving…' : 'Save this frame'}</button>
-          <button type="button" disabled={!dirty || saving} onClick={reset}><Icon name="undo" />Start over</button>
+          <button type="button" disabled={!look?.turns || saving} title={look && !look.turns ? tr("This kind of video can't be turned") : undefined} onClick={() => spin(1)}><Icon name="rotate-right" />{tr('Turn')}{turn ? ` (${turn * 90}°)` : ''}</button>
+          <button type="button" aria-pressed={mute} disabled={!look || !look.sounds || saving} title={look && !look.sounds ? tr('This video has no sound') : undefined} onClick={quiet}><Icon name={mute ? 'muted' : 'sound'} />{mute ? tr('Sound removed') : tr('Remove sound')}</button>
+          <button type="button" aria-pressed={again} disabled={!look || look.again || changed || saving} title={look?.again || changed ? tr('The video is made again anyway, so it can be cut anywhere') : undefined} onClick={() => setFine(!fine)}><Icon name="cut" />{tr('Exact cut')}</button>
+          <button type="button" aria-pressed={!!crop} disabled={!look || saving} onClick={() => { tell('pause', 1); setCropping(true); }}><Icon name="crop" />{crop ? tr('Cropped') : tr('Crop')}</button>
+          <button type="button" aria-pressed={speed !== 1} aria-expanded={tool === 'speed'} disabled={!look || saving} onClick={() => open('speed')}><Icon name="resume" />{tr('Speed')}{speed !== 1 && ` ${times(speed)}`}</button>
+          <button type="button" aria-pressed={loud !== 1 && !mute} aria-expanded={tool === 'loud'} disabled={!look || !look.sounds || mute || saving} onClick={() => open('loud')}><Icon name="sound" />{tr('Volume')}{loud !== 1 && ` ${Math.round(loud * 100)}%`}</button>
+          <button type="button" aria-pressed={short !== null} aria-expanded={tool === 'size'} disabled={!look || saving || (!sizes.length && short === null)} title={look && !sizes.length ? tr('This video is small already') : undefined} onClick={() => open('size')}><Icon name="fill" />{short ? tr('Smaller: {short}p', { short }) : tr('Smaller')}</button>
+          <button type="button" disabled={!look || taking || saving} onClick={frame}><Icon name="camera" />{taking ? tr('Saving…') : tr('Save this frame')}</button>
+          <button type="button" disabled={!dirty || saving} onClick={reset}><Icon name="undo" />{tr('Start over')}</button>
         </div>
-        {tool === 'speed' && <Chips label="Speed" all={SPEEDS} value={speed} name={times} pick={pace} />}
-        {tool === 'loud' && !mute && <label className="hz-cut-loud"><span>Volume</span><input type="range" min={0} max={200} step={5} value={Math.round(loud * 100)} onChange={(e) => level(Number(e.target.value) / 100)} /><b>{Math.round(loud * 100)}%</b></label>}
-        {tool === 'size' && <Chips label="Size" all={[null, ...sizes]} value={short} name={(s) => (s === null ? `As it is (${shortNow}p)` : `${s}p`)} pick={setShort} />}
-        {again ? <p className="hz-cut-note again"><Icon name="info" /><span>{look?.again ? "This kind of video can't be cut as it is, so it's made again." : 'For this, the video is made again.'} That takes longer, and the quality is a little lower.{lost && ` The new one doesn't have ${lost}.`} With Replace, the video as it was is kept in the Bin for 30 days.</span></p>
-        : <p className="hz-cut-note">The quality stays exactly as it is. That's why the handles jump to the nearest place where the video can be cut.{first > 50_000 && ` Another app trimmed this video before, so it begins at ${exact(first)}.`} With Replace, the video as it was is kept in the Bin for 30 days.</p>}
-        {phone && <div className="hz-cut-save"><Button disabled={!dirty || saving} onClick={() => save(true)}>Replace</Button><Button variant="primary" icon="check" disabled={!dirty || saving} onClick={() => save(false)}>{saving && again ? 'Getting ready…' : 'Save as new clip'}</Button></div>}
+        {tool === 'speed' && <Chips label={tr('Speed')} all={SPEEDS} value={speed} name={times} pick={pace} />}
+        {tool === 'loud' && !mute && <label className="hz-cut-loud"><span>{tr('Volume')}</span><input type="range" min={0} max={200} step={5} value={Math.round(loud * 100)} onChange={(e) => level(Number(e.target.value) / 100)} /><b>{Math.round(loud * 100)}%</b></label>}
+        {tool === 'size' && <Chips label={tr('Size')} all={[null, ...sizes]} value={short} name={(s) => (s === null ? tr('As it is ({shortNow}p)', { shortNow }) : `${s}p`)} pick={setShort} />}
+        {again ? <p className="hz-cut-note again"><Icon name="info" /><span>{look?.again ? tr("This kind of video can't be cut as it is, so it's made again.") : tr('For this, the video is made again.')}{gap()}{sentences(tr('That takes longer, and the quality is a little lower.'), lost, tr('With Replace, the video as it was is kept in the Bin for 30 days.'))}</span></p>
+        : <p className="hz-cut-note">{sentences(tr("The quality stays exactly as it is. That's why the handles jump to the nearest place where the video can be cut."), first > 50_000 && tr('Another app trimmed this video before, so it begins at {time}.', { time: exact(first) }), tr('With Replace, the video as it was is kept in the Bin for 30 days.'))}</p>}
+        {phone && <div className="hz-cut-save"><Button disabled={!dirty || saving} onClick={() => save(true)}>{tr('Replace')}</Button><Button variant="primary" icon="check" disabled={!dirty || saving} onClick={() => save(false)}>{saving && again ? tr('Getting ready…') : tr('Save as new clip')}</Button></div>}
       </div>
       {colours !== null && <Colours what={colours.what} phone={phone} onYes={() => { const r = colours.replace; setColours(null); save(r, true); }} onNo={() => setColours(null)} />}
       {leaving && (
-        <Dialog title="Leave without saving?" onClose={() => setLeaving(false)}>
-          <p>What you chose for {label(row)} will be lost. The video itself doesn't change.</p>
-          <div className="hz-row"><Button variant="primary" onClick={() => setLeaving(false)}>Go on cutting</Button><Button variant="danger" onClick={leaving === 'window' ? leaveNow : onClose}>{leaving === 'window' ? 'Close Hizou' : 'Leave'}</Button></div>
+        <Dialog title={tr('Leave without saving?')} onClose={() => setLeaving(false)}>
+          <p>{tr("What you chose for {name} will be lost. The video itself doesn't change.", { name: label(row) })}</p>
+          <div className="hz-row"><Button variant="primary" onClick={() => setLeaving(false)}>{tr('Go on cutting')}</Button><Button variant="danger" onClick={leaving === 'window' ? leaveNow : onClose}>{leaving === 'window' ? tr('Close Hizou') : tr('Leave')}</Button></div>
         </Dialog>
       )}
     </div>

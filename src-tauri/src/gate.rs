@@ -14,7 +14,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, State};
 
 /// What the page may ask for in front of shut gates. None of these say anything about the library.
-const OPEN: [&str; 9] = ["gate_shut", "gate_enter", "finger", "finger_enter", "show_main", "warm_player", "title_bar", "hide", "close_now"];
+const OPEN: [&str; 10] = ["words", "gate_shut", "gate_enter", "finger", "finger_enter", "show_main", "warm_player", "title_bar", "hide", "close_now"];
 
 /// Neither the password nor the recovery key.
 pub const WRONG: &str = "That's not it.";

@@ -3,6 +3,7 @@
 // and saved. The on-screen preview and the saved file use the same maths, so what you see is what
 // is saved.
 import { drawMarks, geometryMatrix, Mark, resize } from './marks';
+import { tr } from '../words';
 
 export type Adjust = { b: number; c: number; s: number; w: number };
 export type Rect = { x: number; y: number; w: number; h: number }; // normalised 0..1
@@ -120,5 +121,5 @@ export async function encode(src: HTMLImageElement, e: Edits, targetExt: string,
 
 function toBytes(c: HTMLCanvasElement, mime: string, q?: number): Promise<Uint8Array> {
   return new Promise((resolve, reject) =>
-    c.toBlob((b) => (b ? b.arrayBuffer().then((a) => resolve(new Uint8Array(a)), reject) : reject(new Error('Could not encode the image.'))), mime, q));
+    c.toBlob((b) => (b ? b.arrayBuffer().then((a) => resolve(new Uint8Array(a)), reject) : reject(new Error(tr('Could not encode the image.')))), mime, q));
 }

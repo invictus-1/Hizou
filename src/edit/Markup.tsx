@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { box, COLORS, ImageRect, Mark, markSize, Paint, paints, Pt, smooth, textOutline, TEXT_FONT, Tool } from './marks';
 import { cx, IconButton, IconName } from '../ui';
+import { tr } from '../words';
 
 let nextId = Date.now();
 
@@ -144,7 +145,7 @@ export function MarksLayer(p: {
       </svg>
       {typing && typingAt && (
         <input className="hz-marks-text" ref={(el) => { if (el && document.activeElement !== el) requestAnimationFrame(() => el.focus()); }}
-          value={typing.text} placeholder="Type, then Enter"
+          value={typing.text} placeholder={tr('Type, then Enter')}
           style={{ left: typingAt.x, top: typingAt.y, fontSize: textPx, color: p.color, WebkitTextStroke: `${textPx * 0.07}px ${textOutline(p.color)}` }}
           onChange={(e) => setTyping({ ...typing, text: e.target.value })}
           onPointerDown={(e) => e.stopPropagation()}
@@ -203,17 +204,17 @@ function MarkView({ m, src, w, h, tint }: { m: Mark; src: string; w: number; h: 
 }
 
 const TOOLS: Array<{ tool: Tool; icon: IconName; label: string }> = [
-  { tool: 'pen', icon: 'pen', label: 'Pen' },
-  { tool: 'highlight', icon: 'highlighter', label: 'Highlighter' },
-  { tool: 'arrow', icon: 'arrow', label: 'Arrow (Shift: straight)' },
-  { tool: 'rect', icon: 'square', label: 'Rectangle (Shift: square)' },
-  { tool: 'ellipse', icon: 'circle', label: 'Ellipse (Shift: circle)' },
-  { tool: 'text', icon: 'text', label: 'Text' },
-  { tool: 'blur', icon: 'blur', label: 'Blur, to hide names, faces or numbers' },
+  { tool: 'pen', icon: 'pen', label: tr('Pen') },
+  { tool: 'highlight', icon: 'highlighter', label: tr('Highlighter') },
+  { tool: 'arrow', icon: 'arrow', label: tr('Arrow (Shift: straight)') },
+  { tool: 'rect', icon: 'square', label: tr('Rectangle (Shift: square)') },
+  { tool: 'ellipse', icon: 'circle', label: tr('Ellipse (Shift: circle)') },
+  { tool: 'text', icon: 'text', label: tr('Text') },
+  { tool: 'blur', icon: 'blur', label: tr('Blur, to hide names, faces or numbers') },
 ];
 const ERASERS: Array<{ tool: Tool; label: string; hint: string }> = [
-  { tool: 'rub', label: 'Brush', hint: 'Rub out parts of the drawing. The photo underneath stays.' },
-  { tool: 'erase', label: 'Whole mark', hint: 'Tap a line, shape, text or blur to take it away.' },
+  { tool: 'rub', label: tr('Brush'), hint: tr('Rub out parts of the drawing. The photo underneath stays.') },
+  { tool: 'erase', label: tr('Whole mark'), hint: tr('Tap a line, shape, text or blur to take it away.') },
 ];
 
 /** The markup tools: which one, its colour and size. The eraser has two ways of working. */
@@ -221,13 +222,13 @@ export function MarkupBar(p: { tool: Tool | null; onTool: (t: Tool) => void; era
   const erasing = p.tool === 'rub' || p.tool === 'erase';
   return (
     <div className="hz-markbar">
-      <div className="hz-ed-row" role="toolbar" aria-label="Markup">
+      <div className="hz-ed-row" role="toolbar" aria-label={tr('Markup')}>
         {TOOLS.map((t) => <IconButton key={t.tool} icon={t.icon} label={t.label} active={p.tool === t.tool} onClick={() => p.onTool(t.tool)} />)}
-        <IconButton icon="eraser" label="Eraser" active={erasing} onClick={() => p.onTool(p.eraser)} />
+        <IconButton icon="eraser" label={tr('Eraser')} active={erasing} onClick={() => p.onTool(p.eraser)} />
       </div>
       {erasing ? (
         <div className="hz-ed-row hz-eraser">
-          <div className="hz-ed-chips" role="radiogroup" aria-label="Eraser">
+          <div className="hz-ed-chips" role="radiogroup" aria-label={tr('Eraser')}>
             {ERASERS.map((e) => (
               <button key={e.tool} type="button" role="radio" aria-checked={p.tool === e.tool} className={cx('hz-ratio', p.tool === e.tool && 'on')} onClick={() => p.onTool(e.tool)}>{e.label}</button>
             ))}
@@ -236,7 +237,7 @@ export function MarkupBar(p: { tool: Tool | null; onTool: (t: Tool) => void; era
         </div>
       ) : (
         <div className="hz-ed-row">
-          <div className="hz-swatches" role="radiogroup" aria-label="Colour">
+          <div className="hz-swatches" role="radiogroup" aria-label={tr('Colour')}>
             {COLORS.map((c) => (
               <button key={c} type="button" role="radio" aria-checked={p.color === c} aria-label={c} className="hz-swatch" style={{ background: c }} onClick={() => p.onColor(c)} />
             ))}
@@ -244,9 +245,9 @@ export function MarkupBar(p: { tool: Tool | null; onTool: (t: Tool) => void; era
         </div>
       )}
       {p.tool !== 'erase' && (
-        <div className="hz-sizes" role="radiogroup" aria-label="Size">
+        <div className="hz-sizes" role="radiogroup" aria-label={tr('Size')}>
           {([0, 1, 2] as const).map((s) => (
-            <button key={s} type="button" role="radio" aria-checked={p.step === s} aria-label={['Small', 'Medium', 'Large'][s]} className="hz-size-dot" onClick={() => p.onStep(s)}>
+            <button key={s} type="button" role="radio" aria-checked={p.step === s} aria-label={[tr('Small'), tr('Medium'), tr('Large')][s]} className="hz-size-dot" onClick={() => p.onStep(s)}>
               <span style={{ width: 4 + s * 4, height: 4 + s * 4 }} />
             </button>
           ))}

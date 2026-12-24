@@ -22,10 +22,10 @@ class Work : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel("work", "While Hizou is at work", NotificationManager.IMPORTANCE_LOW))
+            .createNotificationChannel(NotificationChannel("work", said(R.string.work_channel), NotificationManager.IMPORTANCE_LOW))
         val note = Notification.Builder(this, "work")
             .setSmallIcon(R.mipmap.ic_launcher_foreground)
-            .setContentTitle("Hizou is at work")
+            .setContentTitle(said(R.string.work))
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             .setVisibility(Notification.VISIBILITY_SECRET)
             .setOngoing(true)

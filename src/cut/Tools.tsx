@@ -6,6 +6,7 @@ import { centredRect, CropOverlay } from '../edit/Crop';
 import type { Rect } from '../edit/edit';
 import { useBack, useEdges } from '../phone/back';
 import { Button, cx, Dialog } from '../ui';
+import { answered, sentences, tr } from '../words';
 
 /** As make.rs wants it. `crop` is of the picture as it's seen once it's turned. */
 export type Change = { crop: [number, number, number, number] | null; speed: number; volume: number; short: number | null; plain?: boolean };
@@ -16,15 +17,17 @@ export const turnRect = (r: Rect, cw: boolean): Rect => (cw ? { x: 1 - (r.y + r.
 
 /** What make.rs says when the colours can't be kept (COLOURS and FINE). */
 export type Lost = 'hdr' | 'fine';
-export const lostColours = (e: unknown): Lost | null => (String(e).includes("HDR can't be kept here.") ? 'hdr' : String(e).includes("The fine colours can't be kept here.") ? 'fine' : null);
+export const lostColours = (e: unknown): Lost | null => (answered(e, "HDR can't be kept here.") ? 'hdr' : answered(e, "The fine colours can't be kept here.") ? 'fine' : null);
 /** What's said when somebody didn't want to wait. */
 export const stopped = (e: unknown) => String(e) === 'stopped';
 export function Colours({ what, phone, onYes, onNo }: { what: Lost; phone?: boolean; onYes: () => void; onNo: () => void }) {
   useBack(onNo);
   // Over everything, also when it's asked from a sheet.
-  return createPortal(<Dialog title="Change the colours?" onClose={onNo}>
-    <p>This has {what === 'hdr' ? 'HDR colours' : 'finer colours than usual (10 bits)'}, and {phone ? "this phone can't keep them" : "they can't be kept"} when the video is made again. Hizou can change them to ordinary colours. {what === 'hdr' ? 'It then looks a little less bright on an HDR screen.' : "You'll hardly see a difference."}</p>
-    <div className="hz-row"><Button variant="primary" onClick={onYes}>Change the colours</Button><Button variant="ghost" onClick={onNo}>Go back</Button></div>
+  return createPortal(<Dialog title={tr('Change the colours?')} onClose={onNo}>
+    <p>{sentences(what === 'hdr' ? (phone ? tr("This has HDR colours, and this phone can't keep them when the video is made again.") : tr("This has HDR colours, and they can't be kept when the video is made again."))
+      : phone ? tr("This has finer colours than usual (10 bits), and this phone can't keep them when the video is made again.") : tr("This has finer colours than usual (10 bits), and they can't be kept when the video is made again."),
+      tr('Hizou can change them to ordinary colours.'), what === 'hdr' ? tr('It then looks a little less bright on an HDR screen.') : tr("You'll hardly see a difference."))}</p>
+    <div className="hz-row"><Button variant="primary" onClick={onYes}>{tr('Change the colours')}</Button><Button variant="ghost" onClick={onNo}>{tr('Go back')}</Button></div>
   </Dialog>, document.body);
 }
 
@@ -33,7 +36,7 @@ export function Chips<T extends string | number | null>({ label, all, value, nam
 }
 
 type Ratio = 'free' | 'same' | '1:1' | '4:3' | '16:9' | '9:16';
-const RATIOS: Record<Ratio, string> = { free: 'Free', same: 'Original', '1:1': 'Square', '4:3': '4:3', '16:9': '16:9', '9:16': '9:16' };
+const RATIOS: Record<Ratio, string> = { free: tr('Free'), same: tr('Original'), '1:1': tr('Square'), '4:3': '4:3', '16:9': '16:9', '9:16': '9:16' };
 const FULL: Rect = { x: 0, y: 0, w: 1, h: 1 };
 
 /** Choosing a part of the picture, on a still one from the video. In the place of the player. */
@@ -66,12 +69,12 @@ export function CropPart({ id, at, turn, size, crop, phone, onDone, onClose, say
   return (
     <div className="hz-cut-crop">
       <div ref={box} className={cx('hz-cut-cropbox', phone && 'hz-editor phone')}>
-        {!pic && <div className="hz-editor-wait">Getting the picture…</div>}
+        {!pic && <div className="hz-editor-wait">{tr('Getting the picture…')}</div>}
         {pic && room.w > 0 && <><canvas ref={canvas} style={img} /><CropOverlay img={img} rect={rect} ratio={ratioOf(ratio)} imgAspect={aspect} pixels={size} onChange={setRect} /></>}
       </div>
       <div className="hz-cut-deck">
-        <Chips label="Shape" all={Object.keys(RATIOS) as Ratio[]} value={ratio} name={(r) => RATIOS[r]} pick={pick} />
-        <div className="hz-cut-row"><Button variant="primary" icon="check" disabled={!pic} onClick={done}>Use this part</Button><Button variant="ghost" onClick={() => { setRatio('free'); setRect(FULL); }}>The whole picture</Button><Button variant="ghost" onClick={onClose}>Cancel</Button></div>
+        <Chips label={tr('Shape')} all={Object.keys(RATIOS) as Ratio[]} value={ratio} name={(r) => RATIOS[r]} pick={pick} />
+        <div className="hz-cut-row"><Button variant="primary" icon="check" disabled={!pic} onClick={done}>{tr('Use this part')}</Button><Button variant="ghost" onClick={() => { setRatio('free'); setRect(FULL); }}>{tr('The whole picture')}</Button><Button variant="ghost" onClick={onClose}>{tr('Cancel')}</Button></div>
       </div>
     </div>
   );

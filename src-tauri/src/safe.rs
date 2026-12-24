@@ -1868,7 +1868,12 @@ fn out(lib: &Lib, keys: &Keys, f: &One, dir: &str, go: &mut dyn FnMut(u64) -> bo
         // It would be out of the library with it.
         let video = scan::kind_of(&f.name) == Some(db::VIDEO);
         if !(if video { r.4 } else { r.5 }) {
-            return Err(format!("Your library only shows {} from {}, so {} would be gone from it. Choose another folder.", if video { "pictures" } else { "videos" }, r.1, f.name));
+            let (root, name) = (r.1, &f.name);
+            return Err(if video {
+                format!("Your library only shows pictures from {root}, so {name} would be gone from it. Choose another folder.")
+            } else {
+                format!("Your library only shows videos from {root}, so {name} would be gone from it. Choose another folder.")
+            });
         }
         (r.0, r.1)
     };

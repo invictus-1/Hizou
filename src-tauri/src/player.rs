@@ -11,7 +11,8 @@ use crate::mpv::{Ev, Mpv};
 use crate::phone::stage as win;
 #[cfg(desktop)]
 use crate::win;
-use crate::{library, thumbs};
+use crate::{library, thumbs, words};
+use crate::words::key;
 use rusqlite::params;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -387,6 +388,34 @@ fn resumes(resume: f64, dur: f64, repeat: bool) -> bool {
     resume > 5.0 && (dur <= 0.0 || resume < dur * 0.95) && !(repeat && dur > 0.0 && dur < 60.0)
 }
 
+/// What the player's controls say (player/player.lua): it gets them with what is playing.
+const PLAYER: [&str; 24] = [
+    key("Audio: {what}"),
+    key("Autoplay"),
+    key("Autoplay off"),
+    key("Autoplay on: the next tab plays when this one ends"),
+    key("Autoplay on: the next video plays when this one ends"),
+    key("Close"),
+    key("Close the others"),
+    key("Close those to the right"),
+    key("Counted"),
+    key("Ctrl||key"),
+    key("Little pictures under the video: off"),
+    key("Little pictures under the video: on"),
+    key("Move to the start"),
+    key("Open the last closed again"),
+    key("Picked up where you left off. Home starts over."),
+    key("Repeat off"),
+    key("Repeat on: this video starts again when it ends"),
+    key("Repeat on: this video starts again when it ends, also with Autoplay"),
+    key("Shift||key"),
+    key("Speed {what}×"),
+    key("Subtitles: {what}"),
+    key("Took one off"),
+    key("Volume {what}%"),
+    key("off||subtitles or sound"),
+];
+
 impl Player {
     fn new(mpv: Arc<Mpv>, stage: isize, parent: isize, thumbs: Sender<thumbs::Ask>, lib: &Lib) -> Player {
         let p = Player { mpv, stage, parent, thumbs, now: Mutex::default(), autoplay: AtomicBool::new(false), repeat: AtomicBool::new(false), asked: AtomicUsize::new(0), looking: AtomicUsize::new(0), hushed: AtomicBool::new(false), opening: Mutex::default() };
@@ -698,7 +727,7 @@ impl Player {
 
     /// The page is behind the video, so the player says it.
     fn say_gone(&self) {
-        let _ = self.mpv.command(&["script-message-to", "player", "hz-say", "That video can't be opened, so its tab was closed"]);
+        let _ = self.mpv.command(&["script-message-to", "player", "hz-say", &words::tr("That video can't be opened, so its tab was closed")]);
     }
 
     /// A video has ended by itself: on to the next tab, and after the last one, along its list.
@@ -855,6 +884,8 @@ impl Player {
                 .prepare("select m.at,m.title from markers m join files f on f.item_id=m.item_id where f.id=?1 order by m.at")
                 .and_then(|mut s| s.query_map([file], |r| Ok(serde_json::json!({ "t": r.get::<_, f64>(0)?, "name": r.get::<_, String>(1)? })))?.collect::<Result<Vec<_>, _>>())
                 .unwrap_or_default();
+            // (The phone's page has its own.)
+            let texts: std::collections::HashMap<_, _> = if cfg!(mobile) { Default::default() } else { PLAYER.iter().map(|t| (*t, words::tr(t))).collect() };
             let tabs: Vec<_> = tabs
                 .into_iter()
                 .map(|(id, file)| {
@@ -870,7 +901,8 @@ impl Player {
                 |r| {
                     Ok(serde_json::json!({ "title": r.get::<_, String>(0)?, "plays": r.get::<_, i64>(1)?, "o": r.get::<_, i64>(2)?,
                         "index": at + 1, "total": total, "marks": marks, "resumed": resumed, "doga": doga().is_some() && !sealed,
-                        "tabs": tabs, "tab": tab + 1, "closed": closed, "strip": strip, "autoplay": self.autoplay.load(Ordering::Relaxed), "repeat": self.repeat.load(Ordering::Relaxed) }))
+                        "tabs": tabs, "tab": tab + 1, "closed": closed, "strip": strip, "autoplay": self.autoplay.load(Ordering::Relaxed), "repeat": self.repeat.load(Ordering::Relaxed),
+                        "played": words::count("{n} plays", r.get(1)?), "font": words::now().font(), "words": texts }))
                 },
             )
         };

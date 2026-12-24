@@ -13,39 +13,39 @@
   <div class="wg" id="gate" aria-hidden="true"></div>
 
   <header class="bar" data-tauri-drag-region>
-    <span class="bar-title" data-tauri-drag-region id="barTitle">Hizou Setup</span>
-    <button class="bar-btn" id="btnMin" aria-label="Minimise" type="button"><svg viewBox="0 0 24 24"><path d="M6 12h12" /></svg></button>
+    <span class="bar-title" data-tauri-drag-region id="barTitle" data-t>Hizou Setup</span>
+    <button class="bar-btn" id="btnMin" aria-label="Minimize" type="button"><svg viewBox="0 0 24 24"><path d="M6 12h12" /></svg></button>
     <button class="bar-btn bar-close" id="btnClose" aria-label="Close" type="button"><svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17" /></svg></button>
   </header>
 
   <main class="floor">
     <section class="screen" id="s-welcome">
       <div class="say">
-        <h1>Install Hizou</h1>
-        <p id="welcomeLead">Your videos and images in one place. Brings your Stash history, covers and previews with it.</p>
+        <h1 data-t>Install Hizou</h1>
+        <p id="welcomeLead" data-t>Your videos and images in one place. Brings your Stash history, covers and previews with it.</p>
         <p class="path" id="whereText"></p>
       </div>
       <div class="do">
-        <button class="btn btn-primary" type="button" id="btnInstall">Install</button>
-        <label class="check"><input type="checkbox" id="optDesktop" checked /><span class="box"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg></span>Desktop shortcut</label>
+        <button class="btn btn-primary" type="button" id="btnInstall" data-t>Install</button>
+        <label class="check"><input type="checkbox" id="optDesktop" checked /><span class="box"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg></span><span data-t>Desktop shortcut</span></label>
       </div>
     </section>
 
     <section class="screen" id="s-confirm">
       <div class="say">
-        <h1>Remove Hizou?</h1>
-        <p>Your videos, images and library all stay: every play, count and cover. Install Hizou again and it's all there.</p>
+        <h1 data-t>Remove Hizou?</h1>
+        <p data-t>Your videos, images and library all stay: every play, count and cover. Install Hizou again and it's all there.</p>
         <p class="path" id="libraryText"></p>
       </div>
       <div class="do">
-        <button class="btn btn-primary" type="button" id="btnRemove">Remove</button>
-        <button class="btn" type="button" data-act="close">Keep Hizou</button>
+        <button class="btn btn-primary" type="button" id="btnRemove" data-t>Remove</button>
+        <button class="btn" type="button" data-act="close" data-t>Keep Hizou</button>
       </div>
     </section>
 
     <section class="screen" id="s-progress">
       <div class="say">
-        <h1 id="progTitle">Getting it ready</h1>
+        <h1 id="progTitle" data-t>Getting it ready</h1>
         <p id="progStep" aria-live="polite"></p>
       </div>
       <div class="pct" id="pct" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Progress"><span id="pctNum">0</span><small>%</small></div>
@@ -53,31 +53,31 @@
 
     <section class="screen" id="s-done">
       <div class="say">
-        <h1>Hizou is ready</h1>
+        <h1 data-t>Hizou is ready</h1>
         <p id="doneLead"></p>
       </div>
       <div class="do">
-        <button class="btn btn-primary" type="button" id="btnLaunch">Open Hizou</button>
-        <button class="btn" type="button" data-act="close">Close</button>
+        <button class="btn btn-primary" type="button" id="btnLaunch" data-t>Open Hizou</button>
+        <button class="btn" type="button" data-act="close" data-t>Close</button>
       </div>
     </section>
 
     <section class="screen" id="s-removed">
       <div class="say">
-        <h1>Hizou has been removed</h1>
-        <p>Your library and history are kept for next time.</p>
+        <h1 data-t>Hizou has been removed</h1>
+        <p data-t>Your library and history are kept for next time.</p>
       </div>
-      <div class="do"><button class="btn btn-primary" type="button" data-act="close">Close</button></div>
+      <div class="do"><button class="btn btn-primary" type="button" data-act="close" data-t>Close</button></div>
     </section>
 
     <section class="screen" id="s-error">
       <div class="say">
-        <h1 id="errTitle">Something went wrong</h1>
+        <h1 id="errTitle" data-t>Something went wrong</h1>
         <p id="errText"></p>
       </div>
       <div class="do">
-        <button class="btn btn-primary" type="button" id="btnRetry">Try again</button>
-        <button class="btn" type="button" data-act="close">Close</button>
+        <button class="btn btn-primary" type="button" id="btnRetry" data-t>Try again</button>
+        <button class="btn" type="button" data-act="close" data-t>Close</button>
       </div>
     </section>
   </main>

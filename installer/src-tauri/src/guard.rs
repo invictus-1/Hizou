@@ -33,7 +33,7 @@ pub fn manifest(files: &[Packed]) -> bool {
 }
 
 fn invalid() -> io::Error {
-    io::Error::new(ErrorKind::InvalidInput, "Check the installation and data folders for links or unexpected files.")
+    io::Error::new(ErrorKind::InvalidInput, crate::words::tr("Check the installation and data folders for links or unexpected files."))
 }
 
 fn ordinary(attributes: u32, folder: bool) -> bool {
@@ -72,7 +72,7 @@ pub fn chain(dir: &Path, create: bool) -> io::Result<Vec<File>> {
 }
 
 pub fn check(dir: &Path, install: bool) -> Result<Vec<File>, String> {
-    inspect(dir, install).map_err(|e| format!("Hizou stopped before changing anything. Check the folders and shortcuts. {e}"))
+    inspect(dir, install).map_err(|e| crate::words::fill("Hizou stopped before changing anything. Check the folders and shortcuts. {e}", &[("e", &e)]))
 }
 
 fn inspect(dir: &Path, install: bool) -> io::Result<Vec<File>> {

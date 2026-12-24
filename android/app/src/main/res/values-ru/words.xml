@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- From src/lang: node tests/words.mjs android -->
+<resources>
+    <string name="finger_keep">Откройте Hizou по отпечатку</string>
+    <string name="finger_open">Открыть Hizou</string>
+    <string name="finger_password">Ввести пароль</string>
+    <string name="work_channel">Пока Hizou работает</string>
+    <string name="work">Hizou работает</string>
+    <string name="this_phone">Этот телефон</string>
+    <string name="sd_card">SD-карта</string>
+</resources>

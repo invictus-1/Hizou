@@ -51,7 +51,7 @@ const NO_FFMPEG = process.env.HIZOU_TEST_NO_FFMPEG ? { PATH: process.env.PATH.sp
 
 export async function launch(data, { exe = 'src-tauri/target/release/hizou.exe', port = PORT, args = [], env = {} } = {}) {
   const started = performance.now();
-  const app = spawn(resolve(exe), args, { env: { ...process.env, ...NO_FFMPEG, ...env, HIZOU_DATA: resolve(data), HIZOU_E2E_PORT: String(port) }, stdio: 'ignore' });
+  const app = spawn(resolve(exe), args, { env: { ...process.env, HIZOU_LANG: 'en', ...NO_FFMPEG, ...env, HIZOU_DATA: resolve(data), HIZOU_E2E_PORT: String(port) }, stdio: 'ignore' });
   // Writes down where it crashes (Security/fast/crash.py): node switches Windows' own records off for what it starts.
   if (process.env.CRASH_PY) spawn('python', [process.env.CRASH_PY, String(app.pid), process.env.CRASH_OUT, process.env.CRASH_PDB ?? ''], { stdio: 'ignore' }).on('error', () => {});
   let page;

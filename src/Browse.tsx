@@ -5,6 +5,7 @@ import { bytes, clock, coverUrl, date, label, many, mediaUrl, quality, same, SOR
 import { above, GAP, plan, rowAt, type Mode } from './layout';
 import { cx, Icon } from './ui';
 import { Film, liveAs, Sheet, useSeen, type Live } from './Wall';
+import { lang, tr } from './words';
 
 export type Acts = { open: (i: number) => void; behind: (i: number) => void; tap: (i: number, x: number, y: number) => void; drag: (i: number) => void; info: (i: number) => void; menu: (i: number, x: number, y: number) => void; pick: (i: number, range: boolean) => void };
 
@@ -28,7 +29,7 @@ const Card = memo(function Card({ lib, e, i, focus, on, selecting, sort, acts, x
   const src = r && coverUrl(lib, r);
   const f = e.row ?? e.folder;
   const when = sort === 'created' ? f.created : sort === 'added' ? f.added : sort === 'played' ? f.played : f.modified;
-  const fact = sort === 'size' ? bytes(f.size) : sort === 'o' ? `O ${f.o.toLocaleString()}` : sort === 'plays' ? many(f.plays, 'play') : date(when) || 'Not played';
+  const fact = sort === 'size' ? bytes(f.size) : sort === 'o' ? `O ${f.o.toLocaleString(lang)}` : sort === 'plays' ? many(f.plays, 'play') : date(when) || tr('Not played');
   const sub = e.folder
     ? [e.folder.videos && many(e.folder.videos, 'video'), e.folder.images && many(e.folder.images, 'image')].filter(Boolean).join(', ')
     : [fact, e.row.plays > 0 && sort !== 'plays' && many(e.row.plays, 'play'), e.row.o > 0 && sort !== 'o' && `O ${e.row.o}`].filter(Boolean).join(' · ');
@@ -46,8 +47,8 @@ const Card = memo(function Card({ lib, e, i, focus, on, selecting, sort, acts, x
         {e.row?.video && <span className="hz-badge">{[quality(e.row), e.row.dur > 0 && clock(e.row.dur)].filter(Boolean).join('  ')}</span>}
         {e.row?.fav && <span className="hz-fav"><Icon name="heart-on" size={16} /></span>}
         {e.row && e.row.resume > 5 && e.row.dur > 0 && <span className="hz-left"><i style={{ width: `${Math.min(100, (e.row.resume / e.row.dur) * 100)}%` }} /></span>}
-        {e.row && <button type="button" className={cx('hz-tick', (on || selecting) && 'hz-tick-on')} tabIndex={-1} aria-label="Select" title="Select" onClick={(ev) => { ev.stopPropagation(); acts.current.pick(i, ev.shiftKey); }}>{on && <Icon name="check" size={16} />}</button>}
-        {e.row && <button type="button" className="hz-more" tabIndex={-1} aria-label="Details" title="Details" onClick={(ev) => { ev.stopPropagation(); acts.current.info(i); }}><Icon name="info" /></button>}
+        {e.row && <button type="button" className={cx('hz-tick', (on || selecting) && 'hz-tick-on')} tabIndex={-1} aria-label={tr('Select')} title={tr('Select')} onClick={(ev) => { ev.stopPropagation(); acts.current.pick(i, ev.shiftKey); }}>{on && <Icon name="check" size={16} />}</button>}
+        {e.row && <button type="button" className="hz-more" tabIndex={-1} aria-label={tr('Details')} title={tr('Details')} onClick={(ev) => { ev.stopPropagation(); acts.current.info(i); }}><Icon name="info" /></button>}
       </div>
       <div className="hz-name" title={e.folder ? e.folder.name : e.row.name}>{e.folder ? e.folder.name : label(e.row)}</div>
       <div className="hz-sub">{sub}</div>
@@ -55,7 +56,7 @@ const Card = memo(function Card({ lib, e, i, focus, on, selecting, sort, acts, x
   );
 });
 
-const COLUMNS: Array<[SortKey | 'where', string]> = [['name', 'Name'], ['where', 'Folder'], ['modified', 'Modified'], ['created', 'Created'], ['added', 'Added'], ['dur', 'Length'], ['size', 'Size'], ['plays', 'Plays'], ['o', 'O'], ['played', 'Last played']];
+const COLUMNS: Array<[SortKey | 'where', string]> = [['name', tr('Name')], ['where', tr('Folder')], ['modified', tr('Modified')], ['created', tr('Created')], ['added', tr('Added')], ['dur', tr('Length')], ['size', tr('Size')], ['plays', tr('Plays')], ['o', 'O'], ['played', tr('Last played')]];
 
 const Line = memo(function Line({ lib, e, i, focus, on, selecting, acts, style }: { lib: Library; e: Entry; i: number; focus: boolean; on: boolean; selecting: boolean; acts: React.MutableRefObject<Acts>; style: React.CSSProperties }) {
   const x = e.row ?? e.folder, r = e.row ?? e.folder.cover, src = r && coverUrl(lib, r);
@@ -177,7 +178,7 @@ export function Browse({ lib, list, place, size, shapes, mode, sort, onSort, act
   return (
     <div className="hz-browse">
       {mode === 'list' && <div className="hz-line hz-line-head">{COLUMNS.map(([k, name]) => k === 'where' ? <span key={k}>{name}</span> : (
-        <button key={k} type="button" title={`Sort by ${SORTS[k].toLowerCase()}`} aria-pressed={sort.by === k} onClick={() => onSort(k)}>{name}{sort.by === k && <Icon name={sort.desc ? 'downward' : 'up'} size={12} />}</button>))}</div>}
+        <button key={k} type="button" title={tr('Sort by {what}', { what: lang === 'en' ? SORTS[k].toLowerCase() : SORTS[k] })} aria-pressed={sort.by === k} onClick={() => onSort(k)}>{name}{sort.by === k && <Icon name={sort.desc ? 'downward' : 'up'} size={12} />}</button>))}</div>}
       <div ref={ref} className="hz-scroll" onScroll={(e) => { const t = e.currentTarget.scrollTop; scrolls.set(place, t); setTop(t); }}>
         <div className={cx('hz-space', mode === 'flow' && 'hz-flow')} style={{ height: p.height }}>{shown}</div>
       </div>

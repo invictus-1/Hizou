@@ -391,14 +391,19 @@ fn ready(lib: &Lib, wish: &Wish) -> Res<()> {
 
 /// Where the old one is kept needs room, unless it can stay on its drive.
 fn room_for_old(lib: &Lib, p: &Pic, old: u64, new: u64) -> Res<()> {
-    let (to, what) = if lib.keys().is_some() { (secure::vault_dir(lib)?.1, "the vault") } else { (lib.media(edit::OLDER), "Hizou's library") };
+    let to = if lib.keys().is_some() { secure::vault_dir(lib)?.1 } else { lib.media(edit::OLDER) };
     if p.blob.is_some() || (lib.keys().is_none() && same_drive(&p.dir, &to)) {
         return Ok(());
     }
     // On one drive the two add up.
     let need = old + SPARE + if secure::free(&to) == secure::free(&p.dir) { new } else { 0 };
     if secure::free(&to).is_some_and(|n| n < need) {
-        return Err(format!("There isn't enough room on the drive with {what} to keep the old video for 30 days. Save it as a new video instead."));
+        return Err(if lib.keys().is_some() {
+            "There isn't enough room on the drive with the vault to keep the old video for 30 days. Save it as a new video instead."
+        } else {
+            "There isn't enough room on the drive with Hizou's library to keep the old video for 30 days. Save it as a new video instead."
+        }
+        .into());
     }
     Ok(())
 }

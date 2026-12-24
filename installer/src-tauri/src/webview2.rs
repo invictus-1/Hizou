@@ -56,7 +56,7 @@ fn fetch_and_run(quiet: bool) -> bool {
 
 /// What someone reads who chose "Run as administrator".
 pub fn normal_start() {
-    let text = wide("Close this window and open Hizou's setup normally, without Run as administrator. This also applies to Hizou and to removing it.");
+    let text = wide(&crate::words::tr("Close this window and open Hizou's setup normally, without Run as administrator. This also applies to Hizou and to removing it."));
     unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), wide("Hizou Setup").as_ptr(), 0x40) };
 }
 
@@ -71,13 +71,13 @@ pub fn ensure(title: &str, quiet: bool) -> bool {
     }
     let say = |text: &str, kind: u32| unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide(title).as_ptr(), kind) };
     // OK and Cancel, with the information icon
-    if say("This PC is missing Microsoft WebView2, which draws the window.\n\nGet it from Microsoft now? It is free and takes about a minute.", 0x41) != 1 {
+    if say(&crate::words::tr("This PC is missing Microsoft WebView2, which draws the window.\n\nGet it from Microsoft now? It is free and takes about a minute."), 0x41) != 1 {
         return false;
     }
     if fetch_and_run(false) {
         return true;
     }
-    say("WebView2 couldn't be installed. Check your internet connection, then run this setup again.", 0x30);
+    say(&crate::words::tr("WebView2 couldn't be installed. Check your internet connection, then run this setup again."), 0x30);
     false
 }
 

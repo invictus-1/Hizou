@@ -5,6 +5,7 @@
 //   ?own&sealed  the phone's own folders, encrypted, so files can be deleted
 //   ?own&sealed&mix   with the vault's own folders, and ordinary files that can go into it; &pin with a PIN (1234)
 //   ?n=20000   how many files                        ?theme=shrine
+//   ?lang=de   the language; &long makes every text 40 % longer (tests/langs-web.mjs)
 const ask = new URLSearchParams(location.search), N = Number(ask.get('n') ?? 600), DAY = 864e5, NOW = Date.UTC(2026, 11, 1);
 let fresh = ask.has('new'), shut = ask.has('gate'), access = !fresh, callbacks = 0;
 const ears = new Map<string, Set<number>>(), heard = new Map<number, (e: unknown) => void>();
@@ -89,6 +90,11 @@ const commands: Record<string, (a: any) => unknown> = {
   safe_out: ({ files }) => work('Taking out of the vault', 'out', () => { for (const f of files) { (rows[f - 1] as any[])[4] = 3; (rows[f - 1] as any[])[23] = 0; } }),
   set_pin: async ({ old, new: next }) => { await wait(300); if (pin && old !== pin) throw "That isn't the current PIN."; pin = next; locked = false; },
   set_root: ({ id, private: on }) => { roots.find((r) => r.id === id).private = on; },
+  words: async () => {
+    const lang = ask.get('lang') ?? 'en', words = lang === 'en' ? {} : (await import(`../src/lang/${lang}.json`)).default as Record<string, string | string[]>;
+    const longer = (s: string) => `${s}${s.length > 12 ? ' ' : ''}${'wxyz '.repeat(s.length).slice(0, Math.max(1, Math.round(s.length * 0.4))).trim()}¦`;
+    return { lang, chosen: null, words: ask.has('long') ? Object.fromEntries(Object.entries(words).map(([k, v]) => [k, Array.isArray(v) ? v.map(() => longer(k.split('||')[0])) : longer(k.split('||')[0])])) : words };
+  },
   gate_shut: () => shut,
   gate_enter: ({ password }) => { if (password !== 'test') throw "That's not it."; shut = false; },
   gate_close: () => { shut = true; emit('locked', true); },

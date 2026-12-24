@@ -40,7 +40,7 @@ end
 local function plain(s) return (s:gsub('\\', '\\\u{2060}'):gsub('{', '\\{'):gsub('[\r\n]', ' ')) end
 
 local function text(x, y, str, size, color, align, font, clip)
-  out[#out + 1] = string.format('{\\an%d\\pos(%d,%d)\\bord0\\shad0\\q2\\fn%s\\fs%d\\1c&H%s&%s}%s', align or 4, x, y, font or 'Segoe UI Semibold', size, bgr(color),
+  out[#out + 1] = string.format('{\\an%d\\pos(%d,%d)\\bord0\\shad0\\q2\\fn%s\\fs%d\\1c&H%s&%s}%s', align or 4, x, y, font or info.font or 'Segoe UI Semibold', size, bgr(color),
     clip and string.format('\\clip(0,0,%d,%d)', clip, st.h) or '', plain(str))
 end
 
@@ -53,6 +53,18 @@ local function button(id, x, y, w, label, icon, color)
   zone(id, z.x, z.y, z.w, z.h)
   if inside(z) then box(x, y, w, 36 * s, C.raised, 0x20) end
   text(x + w / 2, y + 18 * s, label, (icon and 18 or 16) * s, color or C.ink, 5, icon and 'Segoe MDL2 Assets' or nil)
+end
+
+-- A text in the language Hizou speaks: the host sends them all along with what's playing (PLAYER in src/player.rs).
+local function tr(s, what)
+  local t = ((info.words or {})[s] or s):gsub('||.*', ''):gsub('{what}', function() return tostring(what) end)
+  return t
+end
+-- How many letters' room a text takes. Chinese, Japanese and Korean ones are twice as wide.
+local function wide(s)
+  local n = 0
+  for c in s:gmatch('[%z\1-\127\194-\244][\128-\191]*') do n = n + (#c >= 3 and c ~= '…' and c ~= '’' and 1.9 or 1) end
+  return n
 end
 
 local function clock(t)
@@ -289,17 +301,19 @@ local function open_menu(id)
   local at
   for i, t in ipairs(info.tabs) do if t.id == id then at = i end end
   if not at then return end
-  local items = { { 'Close', 'Ctrl+W', function() host('hz-tab-close', tostring(id)) end } }
-  if #info.tabs > 1 then items[#items + 1] = { 'Close the others', '', function() host('hz-tab-others', tostring(id)) end } end
-  if at < #info.tabs then items[#items + 1] = { 'Close those to the right', '', function() host('hz-tab-after', tostring(id)) end } end
-  if at > 1 then items[#items + 1] = { 'Move to the start', '', function() host('hz-tab-move', tostring(id), '0') end } end
-  if (info.closed or 0) > 0 then items[#items + 1] = { 'Open the last closed again', 'Ctrl+Shift+T', function() host('hz-tab-reopen') end } end
+  local items = { { tr('Close'), tr('Ctrl||key') .. '+W', function() host('hz-tab-close', tostring(id)) end } }
+  if #info.tabs > 1 then items[#items + 1] = { tr('Close the others'), '', function() host('hz-tab-others', tostring(id)) end } end
+  if at < #info.tabs then items[#items + 1] = { tr('Close those to the right'), '', function() host('hz-tab-after', tostring(id)) end } end
+  if at > 1 then items[#items + 1] = { tr('Move to the start'), '', function() host('hz-tab-move', tostring(id), '0') end } end
+  if (info.closed or 0) > 0 then items[#items + 1] = { tr('Open the last closed again'), tr('Ctrl||key') .. '+' .. tr('Shift||key') .. '+T', function() host('hz-tab-reopen') end } end
   st.menu = { x = st.x, y = st.y, items = items }
 end
 
 local function draw_menu()
   local m, s = st.menu, st.s
-  local w, row, pad = 290 * s, 34 * s, 6 * s
+  local w, row, pad = 290, 34 * s, 6 * s
+  for _, it in ipairs(m.items) do w = math.max(w, wide(it[1]) * 8 + wide(it[2]) * 7 + 56) end
+  w = w * s
   local h = #m.items * row + 2 * pad
   local x, y = math.max(4 * s, math.min(st.w - w - 4 * s, m.x)), math.max(4 * s, math.min(st.h - h - 4 * s, m.y))
   box(x - 1 * s, y - 1 * s, w + 2 * s, h + 2 * s, C.line)
@@ -377,13 +391,14 @@ local function draw_controls()
     if t.type == 'audio' then audio = audio + 1 elseif t.type == 'sub' then subs = subs + 1 end
   end
   local several = info.total > 1 or #info.tabs > 1
-  local played, time = info.plays == 1 and '1 play' or info.plays .. ' plays', clock(pos) .. ' / ' .. clock(dur)
+  local played, time = info.played or '', clock(pos) .. ' / ' .. clock(dur)
   -- In a narrow window something has to go: first the plays, then the volume's line (the wheel and the arrows still
   -- change it), then the length.
+  local auto = math.max(84, math.ceil(wide(tr('Autoplay')) * 8 + 16))
   local room = w / s - (24 + 84 + (info.total > 1 and 80 or 0)) - (40 * 3 + 56 + 64 + 12)
-    - (info.doga and 40 or 0) - (subs > 0 and 40 or 0) - (audio > 1 and 40 or 0) - (several and 84 or 0)
+    - (info.doga and 40 or 0) - (subs > 0 and 40 or 0) - (audio > 1 and 40 or 0) - (several and auto or 0)
   local need = #time * 8
-  local plays = room >= need + 114 + #played * 8 + 12
+  local plays = room >= need + 114 + wide(played) * 8 + 12
   local line = room >= need + 114
   if not line and room < need + 16 then time = clock(pos) end
 
@@ -413,7 +428,7 @@ local function draw_controls()
   right('again', 40, ICON.again, true, info['repeat'] and C.accent or C.ink)
   if subs > 0 then right('subs', 40, ICON.subs, true) end
   if audio > 1 then right('audio', 40, ICON.audio, true) end
-  if several then right('autoplay', 84, 'Autoplay', false, info.autoplay and C.accent or C.muted) end
+  if several then right('autoplay', auto, tr('Autoplay'), false, info.autoplay and C.accent or C.muted) end
   right('speed', 56, string.format('%g×', num('speed', 1)))
   right('o', 64, 'O  ' .. info.o, false, C.accent)
   if plays then text(x - 12 * s, vy, played, 15 * s, C.muted, 6) end
@@ -436,7 +451,7 @@ render = function()
   if st.shown and mp.get_property('path') then fine, why = pcall(draw_controls) else drop_thumb(); drop_strip() end
   if not fine then mp.msg.error('drawing: ' .. tostring(why)) end
   if st.toast then
-    local w = (#st.toast * 8.5 + 32) * st.s
+    local w = (wide(st.toast) * 8.5 + 32) * st.s
     local y = (#info.tabs > 0 and 106 or 70) * st.s
     box(st.w / 2 - w / 2, y, w, 36 * st.s, C.back, 0x30)
     text(st.w / 2, y + 18 * st.s, st.toast, 16 * st.s, C.ink, 5)
@@ -470,8 +485,8 @@ end
 local function cycle(prop, name)
   mp.commandv('cycle', prop)
   local id = mp.get_property(prop)
-  local label = id == 'no' and 'off' or (mp.get_property('current-tracks/' .. name .. '/title') or mp.get_property('current-tracks/' .. name .. '/lang') or id)
-  toast((name == 'sub' and 'Subtitles: ' or 'Audio: ') .. tostring(label))
+  local label = id == 'no' and tr('off||subtitles or sound') or (mp.get_property('current-tracks/' .. name .. '/title') or mp.get_property('current-tracks/' .. name .. '/lang') or id)
+  toast(name == 'sub' and tr('Subtitles: {what}', label) or tr('Audio: {what}', label))
 end
 
 local function play_pause()
@@ -482,10 +497,10 @@ local function play_pause()
 end
 
 local function seek(by) mp.commandv('seek', by, 'relative+exact'); wake() end
-local function volume(by) mp.commandv('add', 'volume', by); toast('Volume ' .. math.floor(num('volume', 100) + 0.5) .. '%') end
+local function volume(by) mp.commandv('add', 'volume', by); toast(tr('Volume {what}%', math.floor(num('volume', 100) + 0.5))) end
 local function speed(by)
   mp.set_property_number('speed', math.max(0.25, math.min(4, num('speed', 1) + by)))
-  toast(string.format('Speed %g×', num('speed', 1)))
+  toast(tr('Speed {what}×', string.format('%g', num('speed', 1))))
 end
 local function drag_volume() mp.set_property_number('volume', math.max(0, math.min(1, (st.x - st.vol.x) / st.vol.w)) * 100) end
 
@@ -495,21 +510,21 @@ local act = {
     info.strip = info.strip == false
     strip.jump = true
     host('hz-strip-on', info.strip and 'yes' or 'no')
-    toast(info.strip and 'Little pictures under the video: on' or 'Little pictures under the video: off')
+    toast(info.strip and tr('Little pictures under the video: on') or tr('Little pictures under the video: off'))
   end,
   again = function()
     host('hz-repeat')
-    toast(info['repeat'] and 'Repeat off' or info.autoplay and 'Repeat on: this video starts again when it ends, also with Autoplay' or 'Repeat on: this video starts again when it ends')
+    toast(info['repeat'] and tr('Repeat off') or info.autoplay and tr('Repeat on: this video starts again when it ends, also with Autoplay') or tr('Repeat on: this video starts again when it ends'))
   end,
   next = function() host('hz-next') end,
   prev = function() host('hz-prev') end,
-  o = function() host('hz-o'); toast('Counted') end,
+  o = function() host('hz-o'); toast(tr('Counted')) end,
   full = function() host('hz-fullscreen') end,
   doga = function() host('hz-doga') end,
   play = play_pause,
   autoplay = function()
     host('hz-autoplay')
-    toast(info.autoplay and 'Autoplay off' or #info.tabs > 1 and 'Autoplay on: the next tab plays when this one ends' or 'Autoplay on: the next video plays when this one ends')
+    toast(info.autoplay and tr('Autoplay off') or #info.tabs > 1 and tr('Autoplay on: the next tab plays when this one ends') or tr('Autoplay on: the next video plays when this one ends'))
   end,
   mute = function() mp.commandv('cycle', 'mute'); render() end,
   subs = function() cycle('sid', 'sub') end,
@@ -651,7 +666,7 @@ bind('b', act.audio)
 bind('[', function() speed(-0.25) end, again)
 bind(']', function() speed(0.25) end, again)
 bind('o', act.o)
-bind('O', function() host('hz-o-undo'); toast('Took one off') end)
+bind('O', function() host('hz-o-undo'); toast(tr('Took one off')) end)
 bind('F9', function() host('hz-hide') end)
 for i = 0, 9 do bind(tostring(i), function() mp.commandv('seek', i * 10, 'absolute-percent'); wake() end) end
 
@@ -708,7 +723,7 @@ mp.register_script_message('hz-info', function(json)
   if v.title ~= info.title or v.tab ~= info.tab then strip.hand = 0 end
   local fresh = v.title ~= info.title or v.index ~= info.index or v.tab ~= info.tab or #v.tabs ~= #info.tabs
   info = v
-  if v.resumed then toast('Picked up where you left off. Home starts over.') end
+  if v.resumed then toast(tr('Picked up where you left off. Home starts over.')) end
   if fresh then wake() else render() end
 end)
 

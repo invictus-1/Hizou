@@ -7,9 +7,10 @@ function read(name, model) {
   const input = readFileSync(new URL('../src/' + name + '.ts', import.meta.url), 'utf8');
   const js = ts.transpile(input.replaceAll('import.meta.env.', '({}).'), { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 });
   const exports = {};
-  runInNewContext(js, { exports, navigator: { languages: ['en'] }, require: id => id === './model' ? model : {} });
+  runInNewContext(js, { exports, navigator: { languages: ['en'] }, require: id => id === './model' ? model : id === './words' ? words : id === './lang/en.json' ? { __esModule: true, default: en } : {} });
   return exports;
 }
+const en = JSON.parse(readFileSync(new URL('../src/lang/en.json', import.meta.url), 'utf8')), words = read('words');
 const { vaultNews, vaultStuck } = read('vaultText', read('model'));
 const empty = { done: 0, bytes: 0, failed: 0, full: true, stopped: false };
 for (const what of ['in', 'out', 'copy', 'back', 'export', 'encrypt', 'backup']) {

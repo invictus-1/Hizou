@@ -70,13 +70,13 @@ class PhonePlugin(private val activity: Activity) : Plugin(activity) {
         if (Build.VERSION.SDK_INT >= 30) {
             for (v in activity.getSystemService(StorageManager::class.java).storageVolumes) {
                 if (v.state == Environment.MEDIA_MOUNTED || v.state == Environment.MEDIA_MOUNTED_READ_ONLY) {
-                    add(v.directory, if (v.isPrimary) "This phone" else v.getDescription(activity))
+                    add(v.directory, if (v.isPrimary) activity.said(R.string.this_phone) else v.getDescription(activity))
                 }
             }
         } else {
             // each volume's app folder is <volume>/Android/data/…
             activity.getExternalFilesDirs(null).filterNotNull().forEachIndexed { i, d ->
-                add(File(d.path.substringBefore("/Android/data/")), if (i == 0) "This phone" else "SD card")
+                add(File(d.path.substringBefore("/Android/data/")), activity.said(if (i == 0) R.string.this_phone else R.string.sd_card))
             }
         }
         main.runOnUiThread { main.tellInsets() }

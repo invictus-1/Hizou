@@ -1,0 +1,450 @@
+{
+ "Add {n} folders": [
+  "Add {n} folder",
+  "Add {n} folders"
+ ],
+ "Added {name} to {n} files.": [
+  "Added {name} to {n} file.",
+  "Added {name} to {n} files."
+ ],
+ "Backed up {n} files ({size}).": [
+  "Backed up {n} file ({size}).",
+  "Backed up {n} files ({size})."
+ ],
+ "Begin encrypting {n} files": [
+  "Begin encrypting {n} file",
+  "Begin encrypting {n} files"
+ ],
+ "Checked {n} files.": [
+  "Checked {n} file.",
+  "Checked {n} files."
+ ],
+ "Compare {n} images": [
+  "Compare {n} image",
+  "Compare {n} images"
+ ],
+ "Copied {n} files ({size}) into the vault.": [
+  "Copied {n} file ({size}) into the vault.",
+  "Copied {n} files ({size}) into the vault."
+ ],
+ "Copied {n} files. Paste them anywhere.": [
+  "Copied {n} file. Paste it anywhere.",
+  "Copied {n} files. Paste them anywhere."
+ ],
+ "Copy {n} files": [
+  "Copy {n} file",
+  "Copy {n} files"
+ ],
+ "Delete {n} files": [
+  "Delete {n} file",
+  "Delete {n} files"
+ ],
+ "Delete {n} files for good?": [
+  "Delete {n} file for good?",
+  "Delete {n} files for good?"
+ ],
+ "Delete {n} files?": [
+  "Delete {n} file?",
+  "Delete {n} files?"
+ ],
+ "Deleted: {n} files.": [
+  "Deleted: {n} file.",
+  "Deleted: {n} files."
+ ],
+ "Encrypted {n} files ({size}). Every one was read back and checked.": [
+  "Encrypted {n} file ({size}). Every one was read back and checked.",
+  "Encrypted {n} files ({size}). Every one was read back and checked."
+ ],
+ "Hizou keeps them in its bin for 30 days, and then they go for good.": [
+  "Hizou keeps it in its bin for 30 days, and then it goes for good.",
+  "Hizou keeps them in its bin for 30 days, and then they go for good."
+ ],
+ "Join {n} videos": [
+  "Join {n} video",
+  "Join {n} videos"
+ ],
+ "Join {n} videos…": [
+  "Join {n} video…",
+  "Join {n} videos…"
+ ],
+ "Move {n} files to": [
+  "Move {n} file to",
+  "Move {n} files to"
+ ],
+ "Move {n} files to another folder…": [
+  "Move {n} file to another folder…",
+  "Move {n} files to another folder…"
+ ],
+ "Move {n} files to the vault…": [
+  "Move {n} file to the vault…",
+  "Move {n} files to the vault…"
+ ],
+ "Move {n} files to…": [
+  "Move {n} file to…",
+  "Move {n} files to…"
+ ],
+ "Moved {n} files.": [
+  "Moved {n} file.",
+  "Moved {n} files."
+ ],
+ "Open {n} videos in tabs": [
+  "Open {n} video in a tab",
+  "Open {n} videos in tabs"
+ ],
+ "Plays, counts and tags are kept, and come back if you restore them.": [
+  "Plays, counts and tags are kept, and come back if you restore it.",
+  "Plays, counts and tags are kept, and come back if you restore them."
+ ],
+ "Put back {n} files ({size}).": [
+  "Put back {n} file ({size}).",
+  "Put back {n} files ({size})."
+ ],
+ "Put in the Recycle Bin: {n} files.": [
+  "Put in the Recycle Bin: {n} file.",
+  "Put in the Recycle Bin: {n} files."
+ ],
+ "Put {n} files in the Recycle Bin. Their plays and favorites are with the one you kept.": [
+  "Put {n} file in the Recycle Bin. Its plays and favorites are with the one you kept.",
+  "Put {n} files in the Recycle Bin. Their plays and favorites are with the one you kept."
+ ],
+ "Remove {n} Stash tags?": [
+  "Remove {n} Stash tag?",
+  "Remove {n} Stash tags?"
+ ],
+ "Remove {n} originals?": [
+  "Remove {n} original?",
+  "Remove {n} originals?"
+ ],
+ "Remove {n} originals…": [
+  "Remove {n} original…",
+  "Remove {n} originals…"
+ ],
+ "Removed {name} from {n} files.": [
+  "Removed {name} from {n} file.",
+  "Removed {name} from {n} files."
+ ],
+ "Removed {n} originals ({size}).": [
+  "Removed {n} original ({size}).",
+  "Removed {n} originals ({size})."
+ ],
+ "Restore {n} files?": [
+  "Restore {n} file?",
+  "Restore {n} files?"
+ ],
+ "Save copies of {n} files…": [
+  "Save a copy of {n} file…",
+  "Save copies of {n} files…"
+ ],
+ "Saved {n} copies.": [
+  "Saved {n} copy.",
+  "Saved {n} copies."
+ ],
+ "Tag {n} files again": [
+  "Tag {n} file again",
+  "Tag {n} files again"
+ ],
+ "Tagging {n} files again.": [
+  "Tagging {n} file again.",
+  "Tagging {n} files again."
+ ],
+ "Take {n} files out of the vault…": [
+  "Take {n} file out of the vault…",
+  "Take {n} files out of the vault…"
+ ],
+ "Take {n} files out?": [
+  "Take {n} file out?",
+  "Take {n} files out?"
+ ],
+ "The practice worked: the Rescue program opened your backup and read all {n} files in it ({size}). Nothing was saved.": [
+  "The practice worked: the Rescue program opened your backup and read the {n} file in it ({size}). Nothing was saved.",
+  "The practice worked: the Rescue program opened your backup and read all {n} files in it ({size}). Nothing was saved."
+ ],
+ "These earlier versions take the place of the pictures as they are now, which are then kept here for 30 days.": [
+  "This earlier version takes the place of the picture as it is now, which is then kept here for 30 days.",
+  "These earlier versions take the place of the pictures as they are now, which are then kept here for 30 days."
+ ],
+ "They go to Android's bin for 30 days. Other gallery apps can still see them there.": [
+  "It goes to Android's bin for 30 days. Other gallery apps can still see it there.",
+  "They go to Android's bin for 30 days. Other gallery apps can still see them there."
+ ],
+ "They go to the Recycle Bin ({size}).": [
+  "It goes to the Recycle Bin ({size}).",
+  "They go to the Recycle Bin ({size})."
+ ],
+ "They go to the Recycle Bin, or to the vault's own bin for 30 days if they're only in Hizou ({size}).": [
+  "It goes to the Recycle Bin, or to the vault's own bin for 30 days if it's only in Hizou ({size}).",
+  "They go to the Recycle Bin, or to the vault's own bin for 30 days if they're only in Hizou ({size})."
+ ],
+ "They go to the vault's bin, which keeps them for 30 days ({size}).": [
+  "It goes to the vault's bin, which keeps it for 30 days ({size}).",
+  "They go to the vault's bin, which keeps them for 30 days ({size})."
+ ],
+ "They may disappear there too.": [
+  "It may disappear there too.",
+  "They may disappear there too."
+ ],
+ "They stay encrypted in Hizou's bin for 30 days, and then they go for good.": [
+  "It stays encrypted in Hizou's bin for 30 days, and then it goes for good.",
+  "They stay encrypted in Hizou's bin for 30 days, and then they go for good."
+ ],
+ "Took {n} files ({size}) out of the vault, into {into}.": [
+  "Took {n} file ({size}) out of the vault, into {into}.",
+  "Took {n} files ({size}) out of the vault, into {into}."
+ ],
+ "Took {n} files ({size}) out of the vault.": [
+  "Took {n} file ({size}) out of the vault.",
+  "Took {n} files ({size}) out of the vault."
+ ],
+ "Up to {n} files ({size}) go to the Recycle Bin. One of each stays, with all the plays and favorites. Each copy is checked byte by byte first, so this can take a while.": [
+  "Up to {n} file ({size}) goes to the Recycle Bin. One of each stays, with all the plays and favorites. Each copy is checked byte by byte first, so this can take a while.",
+  "Up to {n} files ({size}) go to the Recycle Bin. One of each stays, with all the plays and favorites. Each copy is checked byte by byte first, so this can take a while."
+ ],
+ "You can bring them back from Hizou's Bin. ({size})": [
+  "You can bring it back from Hizou's Bin. ({size})",
+  "You can bring them back from Hizou's Bin. ({size})"
+ ],
+ "images||under a big number": [
+  "image",
+  "images"
+ ],
+ "plays||under a big number": [
+  "play",
+  "plays"
+ ],
+ "videos||under a big number": [
+  "video",
+  "videos"
+ ],
+ "{name} is off {n} files.": [
+  "{name} is off {n} file.",
+  "{name} is off {n} files."
+ ],
+ "{n} back": [
+  "{n} back",
+  "{n} back"
+ ],
+ "{n} bad copies in the backup were made again.": [
+  "{n} bad copy in the backup was made again.",
+  "{n} bad copies in the backup were made again."
+ ],
+ "{n} days left": [
+  "{n} day left",
+  "{n} days left"
+ ],
+ "{n} deleted files": [
+  "{n} deleted file",
+  "{n} deleted files"
+ ],
+ "{n} earlier versions take the place of the pictures as they are now, which are then kept here for 30 days.": [
+  "{n} earlier version takes the place of the picture as it is now, which is then kept here for 30 days.",
+  "{n} earlier versions take the place of the pictures as they are now, which are then kept here for 30 days."
+ ],
+ "{n} encrypted files aren't in their folder any more. Did another app tidy up? Look in its bin or in your own copy of that folder, and put them back.": [
+  "{n} encrypted file isn't in its folder any more. Did another app tidy up? Look in its bin or in your own copy of that folder, and put it back.",
+  "{n} encrypted files aren't in their folder any more. Did another app tidy up? Look in its bin or in your own copy of that folder, and put them back."
+ ],
+ "{n} encrypted files aren't in {folder} any more. Did another app tidy up? Look in its bin or in your own copy of that folder, and put them back.": [
+  "{n} encrypted file isn't in {folder} any more. Did another app tidy up? Look in its bin or in your own copy of that folder, and put it back.",
+  "{n} encrypted files aren't in {folder} any more. Did another app tidy up? Look in its bin or in your own copy of that folder, and put them back."
+ ],
+ "{n} encrypted files stay encrypted in Hizou's bin for 30 days.": [
+  "{n} encrypted file stays encrypted in Hizou's bin for 30 days.",
+  "{n} encrypted files stay encrypted in Hizou's bin for 30 days."
+ ],
+ "{n} files": [
+  "{n} file",
+  "{n} files"
+ ],
+ "{n} files ({size}) are in the vault now.": [
+  "{n} file ({size}) is in the vault now.",
+  "{n} files ({size}) are in the vault now."
+ ],
+ "{n} files are back.": [
+  "{n} file is back.",
+  "{n} files are back."
+ ],
+ "{n} files are encrypted, so only Hizou can open them.": [
+  "{n} file is encrypted, so only Hizou can open it.",
+  "{n} files are encrypted, so only Hizou can open them."
+ ],
+ "{n} files are in the vault's own folders, under Folders.": [
+  "{n} file is in the vault's own folders, under Folders.",
+  "{n} files are in the vault's own folders, under Folders."
+ ],
+ "{n} files are in the vault's own folders, which are under Folders.": [
+  "{n} file is in the vault's own folders, which are under Folders.",
+  "{n} files are in the vault's own folders, which are under Folders."
+ ],
+ "{n} files are only in Hizou now.": [
+  "{n} file is only in Hizou now.",
+  "{n} files are only in Hizou now."
+ ],
+ "{n} files aren't tagged yet. Once the originals are removed they can't be tagged by itself any more, so let that finish first.": [
+  "{n} file isn't tagged yet. Once the originals are removed it can't be tagged by itself any more, so let that finish first.",
+  "{n} files aren't tagged yet. Once the originals are removed they can't be tagged by itself any more, so let that finish first."
+ ],
+ "{n} files couldn't be deleted.": [
+  "{n} file couldn't be deleted.",
+  "{n} files couldn't be deleted."
+ ],
+ "{n} files couldn't be done": [
+  "{n} file couldn't be done",
+  "{n} files couldn't be done"
+ ],
+ "{n} files couldn't be done.": [
+  "{n} file couldn't be done.",
+  "{n} files couldn't be done."
+ ],
+ "{n} files couldn't be, and are still there.": [
+  "{n} file couldn't be, and is still there.",
+  "{n} files couldn't be, and are still there."
+ ],
+ "{n} files couldn't: {why}": [
+  "{n} file couldn't: {why}",
+  "{n} files couldn't: {why}"
+ ],
+ "{n} files deleted for good.": [
+  "{n} file deleted for good.",
+  "{n} files deleted for good."
+ ],
+ "{n} files in the bin for 30 days.": [
+  "{n} file in the bin for 30 days.",
+  "{n} files in the bin for 30 days."
+ ],
+ "{n} files in the library can't be found on disk. Their history is kept, and they come back by themselves if the files do.": [
+  "{n} file in the library can't be found on disk. Its history is kept, and it comes back by itself if the file does.",
+  "{n} files in the library can't be found on disk. Their history is kept, and they come back by themselves if the files do."
+ ],
+ "{n} files in these folders aren't encrypted yet.": [
+  "{n} file in these folders isn't encrypted yet.",
+  "{n} files in these folders aren't encrypted yet."
+ ],
+ "{n} files in your library": [
+  "{n} file in your library",
+  "{n} files in your library"
+ ],
+ "{n} files into the vault": [
+  "{n} file into the vault",
+  "{n} files into the vault"
+ ],
+ "{n} files left alone.": [
+  "{n} file left alone.",
+  "{n} files left alone."
+ ],
+ "{n} files left to tag": [
+  "{n} file left to tag",
+  "{n} files left to tag"
+ ],
+ "{n} files of your vault aren't in the backup yet, so back up again.": [
+  "{n} file of your vault isn't in the backup yet, so back up again.",
+  "{n} files of your vault aren't in the backup yet, so back up again."
+ ],
+ "{n} files on this phone": [
+  "{n} file on this phone",
+  "{n} files on this phone"
+ ],
+ "{n} files still need their cover made first, which happens by itself.": [
+  "{n} file still needs its cover made first, which happens by itself.",
+  "{n} files still need their cover made first, which happens by itself."
+ ],
+ "{n} files were damaged and came back from your backup. The rest are whole.": [
+  "{n} file was damaged and came back from your backup. The rest are whole.",
+  "{n} files were damaged and came back from your backup. The rest are whole."
+ ],
+ "{n} folders": [
+  "{n} folder",
+  "{n} folders"
+ ],
+ "{n} folders not connected": [
+  "{n} folder not connected",
+  "{n} folders not connected"
+ ],
+ "{n} images": [
+  "{n} image",
+  "{n} images"
+ ],
+ "{n} matches": [
+  "{n} match",
+  "{n} matches"
+ ],
+ "{n} missing": [
+  "{n} missing",
+  "{n} missing"
+ ],
+ "{n} more files are in the folder from your PC. Hizou only reads that one, so they stay.": [
+  "{n} more file is in the folder from your PC. Hizou only reads that one, so it stays.",
+  "{n} more files are in the folder from your PC. Hizou only reads that one, so they stay."
+ ],
+ "{n} more files are in the library but not in the folder you copied, so they aren't shown.": [
+  "{n} more file is in the library but not in the folder you copied, so it isn't shown.",
+  "{n} more files are in the library but not in the folder you copied, so they aren't shown."
+ ],
+ "{n} more files can't be found right now. Is their drive or card connected?": [
+  "{n} more file can't be found right now. Is its drive or card connected?",
+  "{n} more files can't be found right now. Is their drive or card connected?"
+ ],
+ "{n} moved": [
+  "{n} moved",
+  "{n} moved"
+ ],
+ "{n} new files": [
+  "{n} new file",
+  "{n} new files"
+ ],
+ "{n} new files in your folders": [
+  "{n} new file in your folders",
+  "{n} new files in your folders"
+ ],
+ "{n} older versions": [
+  "{n} older version",
+  "{n} older versions"
+ ],
+ "{n} originals are gone already. Choose “{first}” first to put everything back.": [
+  "{n} original is gone already. Choose “{first}” first to put everything back.",
+  "{n} originals are gone already. Choose “{first}” first to put everything back."
+ ],
+ "{n} originals of encrypted files are still in {folders}.": [
+  "{n} original of an encrypted file is still in {folders}.",
+  "{n} originals of encrypted files are still in {folders}."
+ ],
+ "{n} other files in those folders aren't Hizou's, so they stayed.": [
+  "{n} other file in those folders isn't Hizou's, so it stayed.",
+  "{n} other files in those folders aren't Hizou's, so they stayed."
+ ],
+ "{n} others go to Android's bin.": [
+  "{n} other goes to Android's bin.",
+  "{n} others go to Android's bin."
+ ],
+ "{n} others go to the bin as well.": [
+  "{n} other goes to the bin as well.",
+  "{n} others go to the bin as well."
+ ],
+ "{n} plays": [
+  "{n} play",
+  "{n} plays"
+ ],
+ "{n} seconds": [
+  "{n} second",
+  "{n} seconds"
+ ],
+ "{n} selected": [
+  "{n} selected",
+  "{n} selected"
+ ],
+ "{n} sets of duplicates": [
+  "{n} set of duplicates",
+  "{n} sets of duplicates"
+ ],
+ "{n} tags": [
+  "{n} tag",
+  "{n} tags"
+ ],
+ "{n} times": [
+  "{n} time",
+  "{n} times"
+ ],
+ "{n} videos": [
+  "{n} video",
+  "{n} videos"
+ ]
+}

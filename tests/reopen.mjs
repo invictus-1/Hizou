@@ -34,7 +34,7 @@ Get-CimInstance Win32_Process -Filter "Name='hizou.exe'" | Where-Object { $_.Exe
 };
 const post = (hwnd, msg, w) => ps(`${enumCs}
 [void][E]::PostMessage([IntPtr]${hwnd}, ${msg}, [IntPtr]${w}, [IntPtr]0)`);
-const start = (data, extra) => spawn(exe, [], { env: { ...process.env, HIZOU_DATA: data, ...extra }, stdio: 'ignore', detached: false });
+const start = (data, extra) => spawn(exe, [], { env: { ...process.env, HIZOU_LANG: 'en', HIZOU_DATA: data, ...extra }, stdio: 'ignore', detached: false });
 const closeWin = (pid) => { const c = copies().find((x) => x.pid === pid); if (c && c.hwnd !== '0') post(c.hwnd, 0x10, 0); };
 async function until(f, ms) {
   const end = Date.now() + ms;

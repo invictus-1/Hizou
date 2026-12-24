@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { coverUrl, label, type Library, type Row } from './model';
 import { still } from './motion';
 import { cx, Icon } from './ui';
+import { tr } from './words';
 
 export function Filmstrip({ lib, rows, at, go, touched, size = 46 }: { lib: Library; rows: Row[]; at: number; go: (i: number) => void; /** Somebody is using it. */ touched?: () => void; size?: number }) {
   const step = size + 4, box = useRef<HTMLDivElement>(null), [[from, to], setRange] = useState([0, 0]), [near, setNear] = useState(at);
@@ -47,7 +48,7 @@ export function Filmstrip({ lib, rows, at, go, touched, size = 46 }: { lib: Libr
       {src ? <img src={src} alt="" loading="lazy" decoding="async" draggable={false} /> : <Icon name={r.video ? 'film' : 'image'} size={16} />}{r.video && <i><Icon name="play" size={12} /></i>}</button>);
   }
   return (
-    <div ref={box} className="hz-film" role="group" aria-label="Small pictures" style={{ height: size + 8 }} onScroll={scroll} onTouchStart={() => { hand.current = true; touched?.(); }}
+    <div ref={box} className="hz-film" role="group" aria-label={tr('Small pictures')} style={{ height: size + 8 }} onScroll={scroll} onTouchStart={() => { hand.current = true; touched?.(); }}
       onWheel={(e) => { e.stopPropagation(); hand.current = true; box.current!.scrollLeft += e.deltaY || e.deltaX; }}
       // A mouse drags it along. Fingers scroll it by themselves.
       onPointerDown={(e) => { e.stopPropagation(); if (e.pointerType === 'mouse' && e.button === 0) drag.current = { x: e.clientX, left: box.current!.scrollLeft, moved: false }; }}

@@ -9,7 +9,7 @@ import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, use
 import { Gate, Lock } from '../Home';
 import type { Mode } from '../layout';
 import { Bin, type Frame } from '../Bin';
-import { entries, inPageOrder, loadLibrary, loadTags, many, newCovers, NO_FILTER, patch, PHONE, retag, tagsOf, viewKey, type Folder, type Library, type Row, type Sort, type View } from '../model';
+import { entries, inPageOrder, loadLibrary, loadTags, newCovers, NO_FILTER, patch, PHONE, retag, tagsOf, viewKey, type Folder, type Library, type Row, type Sort, type View } from '../model';
 import { hearts, slide, still } from '../motion';
 import { Details } from '../Panels';
 import { Button, cx, Icon, IconButton, useSaved } from '../ui';
@@ -27,6 +27,7 @@ import { vaultNews, vaultText, type VaultDone, type VaultJob, type VaultStatus }
 import { Sheet } from './Sheet';
 import { Viewer } from './Viewer';
 import { BAR, page, Pin, Tools, Wall, type Page, type Place } from './Wall';
+import { said, sentences, tr, trn } from '../words';
 
 const HALL = [page({ t: 'hall' })];
 const NONE: ReadonlySet<number> = new Set();
@@ -65,7 +66,7 @@ export default function Phone() {
   /** Counts the times everything was put away: what was asked for before that isn't shown after it. */
   const era = useRef(0);
 
-  const say = useCallback((t: unknown) => { setToast(String(t)); clearTimeout(timer.current); timer.current = window.setTimeout(() => setToast(''), 4000); }, []);
+  const say = useCallback((t: unknown) => { setToast(said(t)); clearTimeout(timer.current); timer.current = window.setTimeout(() => setToast(''), 4000); }, []);
   const load = useCallback(async () => {
     const now = era.current, l = await loadLibrary();
     if (now !== era.current) return;
@@ -84,8 +85,8 @@ export default function Phone() {
   }, [look, v.t, !!viewer, video, !!gate]);
 
   /** What came of a damaged library when Hizou started. Shown once. */
-  const [said, setSaid] = useState(''), told = useRef(false);
-  const begin = async () => { const s = await invoke<Start>('phone_start'); if (s.said && !told.current) { told.current = true; setSaid(s.said); } setStart(s); setPatience(s.patience); setShots(!!s.shots); return s; };
+  const [damage, setDamage] = useState(''), told = useRef(false);
+  const begin = async () => { const s = await invoke<Start>('phone_start'); if (s.said && !told.current) { told.current = true; setDamage(s.said); } setStart(s); setPatience(s.patience); setShots(!!s.shots); return s; };
   const openGate = async () => {
     const now = era.current;
     setSlam(false); await frame(); setGate('open');
@@ -106,7 +107,7 @@ export default function Phone() {
     await openGate();
     // One that ended behind shut gates
     invoke<{ last: VaultDone | null; running: VaultJob }>('vault_status').then((v) => { if (v.running) setVault(v.running); if (v.last) ended(v.last); }, () => {});
-    if (!s.new && !s.there) say("The folder with your files isn't there. Is the SD card in?");
+    if (!s.new && !s.there) say(tr("The folder with your files isn't there. Is the SD card in?"));
   };
   const putAway = () => { era.current++; setLib(null); setPages(HALL); setViewer(null); setPicked(NONE); setAsking(null); leaving.current = false; setEditing(null); setCutting(null); setJoining([]); setPlaying(null); setOpening(false); setDetail(null); setSheet(''); setStoring([]); setReadying(false); setOuting([]); setAbout(null); setMenu(null); setPinning(false); setBringing(''); setJob(''); setVault(null); setTrouble(null); setToast(''); forgetScrolls(); };
   const closeGate = async () => { byHand.current = true; setSlam(true); setGate('open'); await frame(); setGate('shut'); await wait(still() ? 0 : 260); invoke('gate_close').catch(say); };
@@ -133,18 +134,18 @@ export default function Phone() {
   useEffect(() => { line.current = shade(false).catch(() => {}); }, []);
   useEffect(() => {
     if (!shots) return;
-    let said: boolean | null = null;
-    const tell = () => { const now = clear && !document.querySelector('input[type=password],.hz-recovery,[aria-label="Recovery key"]'); if (now === said) return; said = now; line.current = shade(now).catch(() => { said = null; }); };
+    let shaded: boolean | null = null;
+    const tell = () => { const now = clear && !document.querySelector(`input[type=password],.hz-recovery,[aria-label=${JSON.stringify(tr('Recovery key'))}]`); if (now === shaded) return; shaded = now; line.current = shade(now).catch(() => { shaded = null; }); };
     const see = new MutationObserver(tell);
     see.observe(document.body, { childList: true, subtree: true });
-    (window as any).hizouShade = () => { said = null; tell(); };
+    (window as any).hizouShade = () => { shaded = null; tell(); };
     tell();
     return () => { see.disconnect(); delete (window as any).hizouShade; };
   }, [shots, clear]);
 
   const drawn = useRef(0);
   /** What came of a job with encrypted files. */
-  const ended = (d: VaultDone) => { if (d.sum?.failed) setTrouble(d); else { const said = vaultNews(d); if (said) say(said); } if (d.sum?.made) return edited(); if (d.what !== 'tidy') load().catch(say); };
+  const ended = (d: VaultDone) => { if (d.sum?.failed) setTrouble(d); else { const news = vaultNews(d); if (news) say(news); } if (d.sum?.made) return edited(); if (d.what !== 'tidy') load().catch(say); };
   const guarded = useRef(false);
   guarded.current = !!lib?.hasGate;
   useEffect(() => {
@@ -154,11 +155,11 @@ export default function Phone() {
       // By itself it goes from one video to the next, so where you are goes along.
       listen<Array<{ file: number; on: boolean }>>('player-tabs', (e) => { const on = e.payload.find((t) => t.on); if (!on || leaving.current) return; setFile(on.file); setViewer((v) => { const i = v ? v.ids.indexOf(on.file) : -1; return v && i >= 0 && i !== v.i ? { ...v, i } : v; }); }),
       listen<string>('notice', (e) => say(e.payload)),
-      listen<{ what: string; done: number; total: number } | null>('job', (e) => { const j = e.payload; if (!j) { over.current = Date.now(); if (looking.current) { looking.current = false; took.current = over.current - looked.current; } } setJob(!j ? '' : j.total ? `${j.what}, ${j.done.toLocaleString()} of ${j.total.toLocaleString()}` : j.what); }),
+      listen<{ what: string; done: number; total: number } | null>('job', (e) => { const j = e.payload; if (!j) { over.current = Date.now(); if (looking.current) { looking.current = false; took.current = over.current - looked.current; } } setJob(!j ? '' : j.total ? tr('{what}, {done} of {total}', { what: said(j.what), done: j.done, total: j.total }) : said(j.what)); }),
       listen<VaultJob>('vault', (e) => setVault(e.payload)),
       listen<VaultDone>('vault-done', (e) => { setVault(null); ended(e.payload); if (later.current) { later.current = false; seek(); } }),
       listen<number[][]>('covers', (e) => { newCovers(e.payload); clearTimeout(drawn.current); drawn.current = window.setTimeout(() => setLib((l) => l && { ...l }), 300); }),
-      listen<{ new?: number; changed?: boolean; error?: string }>('looked', (e) => { const l = e.payload; if (l.error) return say(l.error); if (l.new) say(`${many(l.new, 'new file')} in your folders`); if (l.changed) load().catch(say); }),
+      listen<{ new?: number; changed?: boolean; error?: string }>('looked', (e) => { const l = e.payload; if (l.error) return say(l.error); if (l.new) say(trn('{n} new files in your folders', l.new)); if (l.changed) load().catch(say); }),
       listen<boolean>('locked', (e) => { putAway(); if (e.payload) { setShut(true); setSlam(false); setGate('shut'); } else load().catch(say); }),
     ];
     (async () => {
@@ -234,7 +235,7 @@ export default function Phone() {
   };
   const openRow = (r: Row, at?: number) => {
     if (!lib) return;
-    if (r.missing) return say("That file isn't there any more.");
+    if (r.missing) return say(tr("That file isn't there any more."));
     const around = list.flatMap((e) => (e.row ? [e.row] : [])), all = around.some((x) => x.id === r.id) ? around : [r];
     // A folder of only pictures is read like a book, whatever the wall's order is.
     const rows = v.t === 'folder' && all.every((x) => !x.video) ? inPageOrder(lib, all) : all, ids = rows.map((x) => x.id);
@@ -271,7 +272,7 @@ export default function Phone() {
   const surprise = () => {
     const all = lib?.rows.filter((r) => r.main) ?? [], videos = all.filter((r) => r.video), some = videos.length ? videos : all, fresh = some.filter((r) => !lately.current.includes(r.id));
     const pool = fresh.length ? fresh : some, r = pool[Math.floor(Math.random() * pool.length)];
-    if (!r) return say('There is nothing to open yet.');
+    if (!r) return say(tr('There is nothing to open yet.'));
     lately.current = [...lately.current.slice(-50), r.id];
     openRow(r);
   };
@@ -289,17 +290,17 @@ export default function Phone() {
   const leaveFor = (to: () => void) => { setDetail(null); setViewer(null); if (playing) invoke('player_do', { what: 'close', value: null }).catch(() => {}); to(); };
   const mine = (r: Row) => !start?.from || r.id >= PHONE;
   /** Asks first. What came from the PC stays. */
-  const del = (all: Row[]) => { const rows = all.filter(mine), pc = all.length - rows.length; if (!rows.length) return say('The folder from your PC is only read here. Delete it in Hizou on the PC, then open a newer copy.'); setAsking({ rows, pc }); };
+  const del = (all: Row[]) => { const rows = all.filter(mine), pc = all.length - rows.length; if (!rows.length) return say(tr('The folder from your PC is only read here. Delete it in Hizou on the PC, then open a newer copy.')); setAsking({ rows, pc }); };
   /** Into the vault. The first time, that needs a password and a place for it. */
   const store = async (all: Row[]) => {
     const rows = all.filter(mine);
-    if (!rows.length) return say('The folder from your PC is only read here.');
-    if (vault) return say('Hizou is still busy with your files. Try again when it\'s done.');
+    if (!rows.length) return say(tr('The folder from your PC is only read here.'));
+    if (vault) return say(tr("Hizou is still busy with your files. Try again when it's done."));
     try { const s = await invoke<VaultStatus>('vault_status'); setReadying(!s.on || !s.dirs.some((d) => d.now)); setStoring(rows); } catch (e) { say(e); }
   };
   /** Takes the engine over from what's playing, so the player goes without being closed. */
   const cut = (r: Row) => { setDetail(null); setPicked(NONE); setPlaying(null); setOpening(false); setViewer(null); setCutting(r); };
-  const savingCut = () => say('Saving the new video. You can go on meanwhile.');
+  const savingCut = () => say(tr('Saving the new video. You can go on meanwhile.'));
   const chosen = () => [...picked].flatMap((id) => byId.get(id) ?? []);
   const pick = (id: number) => setPicked((p) => { const n = new Set(p); if (!n.delete(id)) n.add(id); return n; });
   return (
@@ -310,46 +311,46 @@ export default function Phone() {
           : !shut && <div ref={box} key={v.t === 'hall' ? 'hall' : 'page'} className="ph-room">
             {v.t === 'hall' ? <Hall {...{ lib, world, surprise }} job={vault ? vaultText(vault) : job} lit={gate !== 'shut'} go={(d) => go(d.t === 'tags' ? { t: 'search' } : d)} worlds={() => setSheet('worlds')} settings={() => go({ t: 'settings' })} unlock={() => setSheet('pin')} shut={closeGate} />
               : v.t === 'bin' ? <div className="ph-page"><Bin phone has={start?.bin} Frame={InSheet} say={say} locked={lib?.locked} changed={() => { load().catch(say); invoke('phone_look').catch(say); }}
-                title={(n, clear) => <header className="ph-bar">{n ? <IconButton icon="close" label="Stop selecting" onClick={clear} /> : <IconButton icon="back" label="Back" onClick={back} />}<b>{n ? `${n.toLocaleString()} selected` : 'Bin'}</b></header>} /></div>
+                title={(n, clear) => <header className="ph-bar">{n ? <IconButton icon="close" label={tr('Stop selecting')} onClick={clear} /> : <IconButton icon="back" label={tr('Back')} onClick={back} />}<b>{n ? trn('{n} selected', n) : tr('Bin')}</b></header>} /></div>
               : v.t === 'settings' && start ? <Settings unlock={() => setSheet('pin')} {...{ lib, job, vault, patience, setPatience, shots, setShots, theme, setTheme, autoTurn, setAutoTurn, film, setFilm, back, say }} openBin={() => go({ t: 'bin' })} start={start!} away={lib?.away ?? 0} from={start?.from ?? null} shut={closeGate} reload={() => load().catch(say)} bring={setBringing} />
               : lib ? <Wall more={v.t === 'folder' && lib.folders.get(v.id)?.safe === 1 ? () => setMenu(lib.folders.get(v.id)!) : null} {...{ lib, top, change, back, go, list, sort, mode, size, asked, picked, setPicked, wall }} calm={!video && !viewer && !shown && !sheet && !editing && !cutting && !joining.length} deep={!BAR.some(([b]) => b.t === v.t)} tools={() => setSheet('sort')}
                 open={(i) => { const e = list[i]; if (picked.size) { if (e?.row) pick(e.row.id); } else if (e?.folder) go({ t: 'folder', id: e.folder.id }); else if (e) openRow(e.row); }} hold={(i) => { const r = list[i]?.row; if (r) pick(r.id); }} />
-              : <div className="hz-none"><p role="status">Opening your library…</p></div>}</div>}
-        {!setup && !shut && !readying && picked.size > 0 ? <div className="ph-nav ph-picked" role="toolbar" aria-label="With what's selected">
-          <button type="button" onClick={() => { const all = chosen(), on = !all.every((r) => r.fav); if (on) hearts(); Promise.all([...new Set(all.map((r) => r.item))].map((item) => invoke('set_favorite', { item, on }))).then(() => setPicked(NONE), say); }}><Icon name="heart" /><span>Favorite</span></button>
-          <button type="button" disabled={picked.size > 1} onClick={() => setDetail([...picked][0])}><Icon name="info" /><span>Details</span></button>
-          {picked.size > 1 && chosen().every((r) => r.video && mine(r)) && <button type="button" onClick={() => setJoining(chosen())}><Icon name="join" /><span>Join</span></button>}
-          <button type="button" onClick={() => store(chosen())}><Icon name="lock" /><span>{lib && chosen().every((r) => stored(lib, r)) ? 'Move' : 'To vault'}</span></button>
-          <button type="button" onClick={() => del(chosen())}><Icon name="trash" /><span>Delete</span></button></div>
-          : !setup && !shut && !readying && v.t !== 'hall' && v.t !== 'settings' && v.t !== 'bin' && <nav className="ph-nav" aria-label="Pages">{BAR.map(([to, icon, name]) => <button key={to.t} type="button" aria-current={pages[1]?.v.t === to.t ? 'page' : undefined} onClick={() => go(to)}><Icon name={icon} /><span>{name}</span></button>)}</nav>}
+              : <div className="hz-none"><p role="status">{tr('Opening your library…')}</p></div>}</div>}
+        {!setup && !shut && !readying && picked.size > 0 ? <div className="ph-nav ph-picked" role="toolbar" aria-label={tr("With what's selected")}>
+          <button type="button" onClick={() => { const all = chosen(), on = !all.every((r) => r.fav); if (on) hearts(); Promise.all([...new Set(all.map((r) => r.item))].map((item) => invoke('set_favorite', { item, on }))).then(() => setPicked(NONE), say); }}><Icon name="heart" /><span>{tr('Favorite')}</span></button>
+          <button type="button" disabled={picked.size > 1} onClick={() => setDetail([...picked][0])}><Icon name="info" /><span>{tr('Details')}</span></button>
+          {picked.size > 1 && chosen().every((r) => r.video && mine(r)) && <button type="button" onClick={() => setJoining(chosen())}><Icon name="join" /><span>{tr('Join')}</span></button>}
+          <button type="button" onClick={() => store(chosen())}><Icon name="lock" /><span>{lib && chosen().every((r) => stored(lib, r)) ? tr('Move') : tr('To vault')}</span></button>
+          <button type="button" onClick={() => del(chosen())}><Icon name="trash" /><span>{tr('Delete')}</span></button></div>
+          : !setup && !shut && !readying && v.t !== 'hall' && v.t !== 'settings' && v.t !== 'bin' && <nav className="ph-nav" aria-label={tr('Pages')}>{BAR.map(([to, icon, name]) => <button key={to.t} type="button" aria-current={pages[1]?.v.t === to.t ? 'page' : undefined} onClick={() => go(to)}><Icon name={icon} /><span>{name}</span></button>)}</nav>}
       </div>
       {viewer && !playing && lib && rows.length > 0 && <Viewer enter={!want.current} {...{ lib, rows, film, favorite, say }} i={at} setI={turnTo} details={(r) => setDetail(r.id)} edit={(r) => setEditing(r.id)} del={mine(rows[at]) ? (r) => del([r]) : null} play={(r) => { tapped.current = true; start_(rows.map((x) => x.id), r); }} onClose={closeViewer} />}
       {editing != null && lib && byId.get(editing) && <Editor phone row={byId.get(editing)!} onClose={() => setEditing(null)} onSaved={edited} say={say} />}
       {cutting && <Cutter phone row={cutting} onClose={() => setCutting(null)} onSaving={savingCut} say={say} />}
-      {joining.length > 1 && lib && <Sheet title="Join videos" tall onClose={() => setJoining([])}>{(close) => <Join phone {...{ lib, say }} rows={joining} onClose={close} onSaving={() => { savingCut(); setPicked(NONE); }} />}</Sheet>}
-      {opening && !playing && <div className={cx('ph-opening', viewer && 'over')}><div className="ph-spin" role="status" aria-label="Loading" /></div>}
+      {joining.length > 1 && lib && <Sheet title={tr('Join videos')} tall onClose={() => setJoining([])}>{(close) => <Join phone {...{ lib, say }} rows={joining} onClose={close} onSaving={() => { savingCut(); setPicked(NONE); }} />}</Sheet>}
+      {opening && !playing && <div className={cx('ph-opening', viewer && 'over')}><div className="ph-spin" role="status" aria-label={tr('Loading')} /></div>}
       {playing && lib && <Player {...{ lib, rows, film, scenes, setScenes, favorite }} info={playing} row={byId.get(file)} i={at} go={turnTo} turns={autoTurn && tapped.current} hush={!!shown || !!asking} details={(r) => setDetail(r.id)} del={byId.get(file) && mine(byId.get(file)!) ? (r) => del([r]) : null} />}
       {asking && <Ask {...asking} bin={!!start?.bin} say={say} onClose={() => setAsking(null)} after={() => {
         setPicked(NONE); setDetail(null);
         // A video that's playing is closed first, and with it what's open.
         if (playing) invoke('player_do', { what: 'close', value: null }).catch(() => {});
         load().catch(say); }} />}
-      {shown && lib && <Sheet title="Details" tall onClose={() => setDetail(null)}>{(close) => <Details phone lib={lib} row={shown} onClose={close} tagItems={tagItems} favorite={favorite} say={say} edit={(r) => { close(); setPicked(NONE); setEditing(r.id); }} cut={mine(shown) ? cut : undefined} edited={edited} rename={(r) => { close(); setAbout({ what: 'file', row: r }); }}
+      {shown && lib && <Sheet title={tr('Details')} tall onClose={() => setDetail(null)}>{(close) => <Details phone lib={lib} row={shown} onClose={close} tagItems={tagItems} favorite={favorite} say={say} edit={(r) => { close(); setPicked(NONE); setEditing(r.id); }} cut={mine(shown) ? cut : undefined} edited={edited} rename={(r) => { close(); setAbout({ what: 'file', row: r }); }}
         play={(at) => { if (viewer && !shown.video) return close(); if (playing && file === shown.id) { if (at != null) invoke('player_do', { what: 'seek', value: String(at) }).catch(say); invoke('player_do', { what: 'pause', value: 'no' }).catch(say); return close(); } setPicked(NONE); leaveFor(() => openRow(shown, at)); }}
-        like={(r) => { if (tagsOf(lib, r.item).length) leaveFor(() => go({ t: 'like', id: r.item })); else say('More like this goes by tags, and this one has none.'); }}
+        like={(r) => { if (tagsOf(lib, r.item).length) leaveFor(() => go({ t: 'like', id: r.item })); else say(tr('More like this goes by tags, and this one has none.')); }}
         go={(id) => leaveFor(() => go({ t: 'tag', id }))} />}</Sheet>}
       {storing.length > 0 && !readying && lib && <Into phone bin={!!start?.bin} {...{ lib, say }} Frame={TallSheet} reload={load} rows={storing} onClose={() => setStoring([])} after={() => setPicked(NONE)} out={() => setOuting(storing)} />}
       {outing.length > 0 && lib && <Out phone {...{ lib, say }} Frame={TallSheet} rows={outing} onClose={() => setOuting([])} after={() => setPicked(NONE)} />}
       {about && lib && <AskFolder key={about.what} {...{ lib, say }} asked={about} Frame={InSheet} reload={load} onClose={() => setAbout(null)} />}
       {menu && lib && <Sheet title={menu.name} onClose={() => setMenu(null)}>{(close) => <><div className="ph-shelf">{folderActs(lib, lib.folders.get(menu.id) ?? menu, setAbout, load, say, back, () => setPinning(true)).map((a) => a !== '-' && <button key={a.label} type="button" onClick={() => { close(); a.run(); }}><Icon name={a.icon} /><span>{a.label}</span></button>)}</div>
-        {menu.parent == null && <p className="ph-small">What's in here is only in Hizou, encrypted, and no other app can open it. The encrypted files are in the folder “Hizou Phone Vault”, which stays if Hizou is ever uninstalled. With your password, Hizou opens them again, in the same folders.</p>}</>}</Sheet>}
+        {menu.parent == null && <p className="ph-small">{tr("What's in here is only in Hizou, encrypted, and no other app can open it. The encrypted files are in the folder “Hizou Phone Vault”, which stays if Hizou is ever uninstalled. With your password, Hizou opens them again, in the same folders.")}</p>}</>}</Sheet>}
       {pinning && <PinSheet has={false} say={say} done={() => load().catch(say)} onClose={() => setPinning(false)} />}
-      {sheet === 'worlds' && <Sheet title="Change world" onClose={() => setSheet('')}>{(close) => <Worlds theme={theme} setTheme={(t) => { close(); setTimeout(() => travel(t), still() ? 0 : 240); }} />}</Sheet>}
-      {sheet === 'pin' && <Sheet title="Private folders" onClose={() => setSheet('')}>{(close) => <Pin done={() => { close(); load().catch(say); }} />}</Sheet>}
-      {sheet === 'sort' && lib && <Sheet title="Sort and filter" onClose={() => setSheet('')}><Tools {...{ lib, sort, setSort, mode, setMode, size, setSize, wall, setWall }} filter={top.filter} setFilter={(filter) => change({ filter })} count={list.length} /></Sheet>}
-      {trouble && <Sheet title={`${many(trouble.sum!.failed, 'file')} couldn't be done`} tall onClose={() => setTrouble(null)}>{(close) => <div className="ph-ask"><p>{vaultNews(trouble)} Here's why:</p>
-        {trouble.sum!.why.map((w) => <p key={w} className="hz-path">{w}</p>)}{trouble.sum!.failed > trouble.sum!.why.length && <p>and {trouble.sum!.failed - trouble.sum!.why.length} more</p>}<Button variant="primary" onClick={close}>OK</Button></div>}</Sheet>}
-      {said && <Sheet title="Your library was damaged" onClose={() => setSaid('')}>{(close) => <div className="ph-ask"><p>{said}</p><Button variant="primary" onClick={close}>OK</Button></div>}</Sheet>}
+      {sheet === 'worlds' && <Sheet title={tr('Change world')} onClose={() => setSheet('')}>{(close) => <Worlds theme={theme} setTheme={(t) => { close(); setTimeout(() => travel(t), still() ? 0 : 240); }} />}</Sheet>}
+      {sheet === 'pin' && <Sheet title={tr('Private folders')} onClose={() => setSheet('')}>{(close) => <Pin done={() => { close(); load().catch(say); }} />}</Sheet>}
+      {sheet === 'sort' && lib && <Sheet title={tr('Sort and filter')} onClose={() => setSheet('')}><Tools {...{ lib, sort, setSort, mode, setMode, size, setSize, wall, setWall }} filter={top.filter} setFilter={(filter) => change({ filter })} count={list.length} /></Sheet>}
+      {trouble && <Sheet title={trn("{n} files couldn't be done", trouble.sum!.failed)} tall onClose={() => setTrouble(null)}>{(close) => <div className="ph-ask"><p>{sentences(vaultNews(trouble), tr("Here's why:"))}</p>
+        {trouble.sum!.why.map((w) => <p key={w} className="hz-path">{w}</p>)}{trouble.sum!.failed > trouble.sum!.why.length && <p>{tr('and {n} more', { n: trouble.sum!.failed - trouble.sum!.why.length })}</p>}<Button variant="primary" onClick={close}>{tr('OK')}</Button></div>}</Sheet>}
+      {damage && <Sheet title={tr('Your library was damaged')} onClose={() => setDamage('')}>{(close) => <div className="ph-ask"><p>{said(damage)}</p><Button variant="primary" onClick={close}>{tr('OK')}</Button></div>}</Sheet>}
       {toast && <div className="hz-toast ph-toast" role="status">{toast}</div>}
       {gate && <Gate open={gate === 'open'} slam={slam} look={gateLook || look} />}
       {gate === 'shut' && shut && finger != null && <Lock look={look} finger={finger ? { now: !byHand.current } : undefined} enter={() => { byHand.current = false; comeIn().catch(say); }} />}

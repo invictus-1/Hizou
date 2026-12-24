@@ -310,7 +310,7 @@ pub fn refuses() -> bool {
     if !raised() {
         return false;
     }
-    let text = "Close this window and open Hizou normally, without Run as administrator. This also applies to setup and removal.";
+    let text = &crate::words::tr("Close this window and open Hizou normally, without Run as administrator. This also applies to setup and removal.");
     unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide("Hizou").as_ptr(), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND) };
     true
 }

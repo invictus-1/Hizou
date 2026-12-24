@@ -12,10 +12,10 @@ import '../styles/app.css';
 import '../styles/editor.css';
 import '../styles/cut.css';
 import '../styles/store.css';
-import Phone from './Phone';
+import '../styles/lang.css';
 import './phone.css';
 import './rest';
-import { Whole } from '../Broken';
+import { learn } from '../words';
 import { watchPage } from '../trouble';
 
 watchPage();
@@ -25,4 +25,5 @@ window.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // Only for looking at it in a browser.
 const ready = import.meta.env.DEV ? import('../../tests/phone-mock') : null;
-Promise.resolve(ready).then(() => ReactDOM.createRoot(document.getElementById('root')!).render(<Whole><Phone /></Whole>));
+// First the language: many texts are looked up as soon as their file is loaded.
+Promise.resolve(ready).then(learn).then(() => Promise.all([import('./Phone'), import('../Broken')])).then(([{ default: Phone }, { Whole }]) => ReactDOM.createRoot(document.getElementById('root')!).render(<Whole><Phone /></Whole>));

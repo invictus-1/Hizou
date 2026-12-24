@@ -239,7 +239,7 @@ dt { color: var(--ink-muted); } dd { margin: 0; }
 .hz-doc section { display: flex; flex-direction: column; gap: 12px; }
 .hz-doc p, .hz-welcome p { color: var(--ink-muted); max-width: 640px; }
 .hz-settings > * { max-width: 760px; }
-.hz-roots { border-collapse: collapse; } .hz-roots th { font-size: 12px; font-weight: 500; color: var(--ink-muted); text-align: center; padding: 4px 12px; }
+.hz-roots { border-collapse: collapse; } .hz-roots th { white-space: nowrap; font-size: 12px; font-weight: 500; color: var(--ink-muted); text-align: center; padding: 4px 12px; }
 .hz-roots th:first-child { text-align: left; padding-left: 0; } .hz-roots td { border-top: 1px solid var(--line); padding: 8px 12px; text-align: center; }
 .hz-roots td:first-child { text-align: left; padding-left: 0; color: var(--ink); width: 100%; }
 .hz-themes { display: flex; flex-wrap: wrap; gap: 8px; }

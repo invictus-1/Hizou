@@ -79,5 +79,5 @@
 .hz-home { margin-bottom: 8px; }
 .hz-home b { width: 18px; text-align: center; font: 600 17px/1 "Yu Mincho", "BIZ UDPMincho", "MS Mincho", serif; color: var(--accent-ink); }
 
-@media (max-width: 820px) { .hm-plate { font-size: 12px; } .hm-plate em { display: none; } }
+@media (max-width: 820px) { .hm-plate { font-size: 12px; } .hm-plate b { white-space: normal; } .hm-plate em { display: none; } .hm-floor { gap: 12px; } }
 @media (prefers-reduced-motion: reduce) { .hm, .hm *, .wg, .wg * { animation: none !important; transition-duration: 1ms !important; transition-delay: 0ms !important; } }

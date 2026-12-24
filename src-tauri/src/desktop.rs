@@ -1,9 +1,10 @@
 //! Hizou on the PC: the window, the commands and starting up.
 
-use crate::{ai, clip, db, dupes, edit, files, folderhost, gate, import, leave, library, media, player, safe, scan, secure, shutdown, tagger, tags, trash, trouble, turn, update, vault, win, winstate};
+use crate::{ai, clip, db, dupes, edit, files, folderhost, gate, import, language, leave, library, media, player, safe, scan, secure, shutdown, tagger, tags, trash, trouble, turn, update, vault, win, winstate, words};
 use crate::db::Lib;
 use crate::problem_list::Problem;
 use crate::problems::{self, note, Detail};
+use crate::words::{fill, said, tr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -393,8 +394,8 @@ pub fn open_vault(app: &AppHandle, lib: &Lib, keys: std::sync::Arc<vault::Keys>)
         }
         let backup = db::newest_backup(&lib.dir, true);
         let ask = match backup.as_ref().and_then(|p| p.file_stem()) {
-            Some(n) => format!("Hizou's encrypted library is damaged or missing.\n\nPut back the backup from {}? Plays, tags and other changes since then will be missing. Your encrypted files aren't touched, and Hizou finds the ones that came after by itself.", n.to_string_lossy().replace("library-", "")),
-            None => "Hizou's encrypted library is missing, and there is no backup of it.\n\nStart with an empty one? Your encrypted files aren't touched. Choose your vault folder under Maximum security in the settings, and Hizou fills the library in again from the files.".into(),
+            Some(n) => fill("Hizou's encrypted library is damaged or missing.\n\nPut back the backup from {day}? Plays, tags and other changes since then will be missing. Your encrypted files aren't touched, and Hizou finds the ones that came after by itself.", &[("day", &n.to_string_lossy().replace("library-", ""))]),
+            None => tr("Hizou's encrypted library is missing, and there is no backup of it.\n\nStart with an empty one? Your encrypted files aren't touched. Choose your vault folder under Maximum security in the settings, and Hizou fills the library in again from the files."),
         };
         if !win::message(&ask, true) {
             return Err(e);
@@ -420,7 +421,7 @@ fn open_library(dir: &Path) -> Lib {
     let sorry = |e: String| -> ! {
         trouble::library(Problem::LibraryOpen);
         problems::finish();
-        win::message(&format!("Hizou can't open its library, so it has to close.\n\n{e}\n\nThe library is in {}", dir.display()), false);
+        win::message(&fill("Hizou can't open its library, so it has to close.\n\n{e}\n\nThe library is in {path}", &[("e", &said(&e)), ("path", &dir.display())]), false);
         std::process::exit(1)
     };
     match Lib::open(dir) {
@@ -428,7 +429,7 @@ fn open_library(dir: &Path) -> Lib {
         Err(e) if db::damaged(&e) => {
             trouble::library(Problem::LibraryDamaged);
             let Some(day) = db::newest_backup(dir, false).and_then(|p| Some(p.file_stem()?.to_string_lossy().replace("library-", ""))) else { sorry(e) };
-            if !win::message(&format!("Hizou's library is damaged or missing.\n\nPut back the backup from {day}? Plays, tags and other changes since then will be missing. Your videos and images aren't touched, and a damaged library is kept."), true) {
+            if !win::message(&fill("Hizou's library is damaged or missing.\n\nPut back the backup from {day}? Plays, tags and other changes since then will be missing. Your videos and images aren't touched, and a damaged library is kept.", &[("day", &day)]), true) {
                 problems::finish();
                 std::process::exit(1)
             }
@@ -448,6 +449,7 @@ pub fn run() {
         }
         return;
     }
+    words::start(&data_dir(), None);
     if win::refuses() {
         std::process::exit(1);
     }
@@ -693,6 +695,8 @@ pub fn run() {
             library::count_o,
             library::set_favorite,
             library::set_title,
+            language::words,
+            language::set_language,
             tags::tags,
             tags::tag_items,
             tags::rename_tag,

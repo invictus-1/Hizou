@@ -11,6 +11,7 @@ mod exif;
 mod eye;
 mod gate;
 mod import;
+mod language;
 mod library;
 mod make;
 mod media;
@@ -27,6 +28,7 @@ mod trash;
 mod trouble;
 pub mod vault;
 mod vfs;
+mod words;
 
 #[cfg(desktop)]
 mod ai;

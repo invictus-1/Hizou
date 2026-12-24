@@ -5,6 +5,7 @@ import { clock } from '../model';
 import { still } from '../motion';
 import { sheetOf, type Shot } from '../Panels';
 import { cx } from '../ui';
+import { tr } from '../words';
 
 const TALL = 52, GAP = 4;
 
@@ -26,9 +27,9 @@ export function Scenes({ shots, item, at, pos, dur, go, touched }: { shots: Shot
   useEffect(() => { const t = setInterval(follow, 1000); return () => clearInterval(t); });
   const hold = () => { hand.current = performance.now() + 4000; touched(); };
   return (
-    <div ref={box} className="ph-scenes" role="group" aria-label="Moments of this video" style={{ height: TALL + 4 }} onTouchStart={hold} onTouchMove={hold}>
+    <div ref={box} className="ph-scenes" role="group" aria-label={tr('Moments of this video')} style={{ height: TALL + 4 }} onTouchStart={hold} onTouchMove={hold}>
       <div style={{ padding: `2px calc(50% - ${wide / 2}px)`, gap: GAP }}>{shots.map((s, i) => (
-        <button key={i} type="button" tabIndex={-1} className={cx(i === now && 'on')} aria-label={`Go to ${clock(s.t)}`} aria-current={i === now || undefined} style={{ width: wide, height: TALL }} onClick={() => { hand.current = 0; touched(); go(Math.min(s.t, dur || s.t)); }}>
+        <button key={i} type="button" tabIndex={-1} className={cx(i === now && 'on')} aria-label={tr('Go to {time}', { time: clock(s.t) })} aria-current={i === now || undefined} style={{ width: wide, height: TALL }} onClick={() => { hand.current = 0; touched(); go(Math.min(s.t, dur || s.t)); }}>
           <i style={{ width: s.w, height: s.h, transform: `translate(${(wide - s.w * k) / 2}px,${(TALL - s.h * k) / 2}px) scale(${k})`, backgroundImage: `url(${sheetOf(item, at)})`, backgroundPosition: `-${s.x}px -${s.y}px` }} /><em>{clock(s.t)}</em></button>))}</div></div>
   );
 }

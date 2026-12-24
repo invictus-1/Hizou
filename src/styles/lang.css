@@ -1,0 +1,8 @@
+/* Each language in the letters Windows itself uses for it. Latin ones stay as they are. */
+:root:lang(zh) { --font-sans: "IBM Plex Sans", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif; --font-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace; }
+:root:lang(ja) { --font-sans: "IBM Plex Sans", "Yu Gothic UI", "Meiryo UI", "Noto Sans JP", system-ui, sans-serif; --font-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, "Yu Gothic UI", monospace; }
+:root:lang(ko) { --font-sans: "IBM Plex Sans", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif; --font-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, "Malgun Gothic", monospace; }
+/* Korean breaks between words, as it's written. */
+:root:lang(ko) body { word-break: keep-all; overflow-wrap: anywhere; }
+/* These may break between any two letters, so a short button would. */
+:root:is(:lang(zh), :lang(ja), :lang(ko)) .gz-btn { white-space: nowrap; }

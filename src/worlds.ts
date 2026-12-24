@@ -1,7 +1,12 @@
 // Which world Hizou is in. A world is a theme with a gate and a place of its own; the plain themes
 // have the storehouse. The drawings are shared with the installer.
-import { anyWorld, WORLDS } from '../installer/ui/worlds.js';
-export { gate, palette, scene, THINGS, worldOf, WORLDS } from '../installer/ui/worlds.js';
+import { anyWorld, WORLDS as ALL } from '../installer/ui/worlds.js';
+import { key, tr } from './words';
+export { gate, palette, scene, THINGS, worldOf } from '../installer/ui/worlds.js';
+
+[key('Storehouse'), key('Shrine at night'), key('Night train'), key('Deep sea'), key('Moon castle'), key('Snowed-in inn'), key('Neon city'), key('Clockwork'), key('Crimson manor')];
+/** Each world by its name. */
+export const WORLDS = Object.fromEntries(Object.entries(ALL).map(([id, name]) => [id, tr(name)])) as typeof ALL;
 
 export const SURPRISE = 'surprise';
 const KEY = 'hizou.theme';

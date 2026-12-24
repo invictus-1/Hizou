@@ -1,9 +1,10 @@
 // The wall of pictures and videos. Like on the PC, only what's on screen exists in the page.
 import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { plan, rowAt, type Mode } from '../layout';
-import { clock, coverUrl, date, label, many, quality, WORDS, type Entry, type Library, type Sort } from '../model';
+import { clock, coverUrl, date, label, many, quality, type Entry, type Library, type Sort } from '../model';
 import { cx, Icon } from '../ui';
 import { Sheet, useSeen } from '../Wall';
+import { locale, tr } from '../words';
 
 export type GridActs = { open: (i: number) => void; hold: (i: number) => void };
 
@@ -26,7 +27,7 @@ const MOST = 30;
 const Cell = memo(function Cell({ lib, e, i, acts, x: left, y, w, pic, names, sort, mark, live, go }: { lib: Library; e: Entry; i: number; /** Selecting: whether this one is. */ mark: boolean | null; acts: React.MutableRefObject<GridActs>; x: number; y: number; w: number; pic: number; /** On the wall, and whether it moves. */ live: boolean; go: boolean; names: boolean; sort: Sort['by'] }) {
   const r = e.row ?? e.folder.cover, src = r && coverUrl(lib, r), x = e.row ?? e.folder;
   const when = sort === 'created' ? x.created : sort === 'added' ? x.added : sort === 'played' ? x.played : x.modified;
-  const sub = e.folder ? [e.folder.videos && many(e.folder.videos, 'video'), e.folder.images && many(e.folder.images, 'image')].filter(Boolean).join(', ') || 'Empty'
+  const sub = e.folder ? [e.folder.videos && many(e.folder.videos, 'video'), e.folder.images && many(e.folder.images, 'image')].filter(Boolean).join(', ') || tr('Empty')
     : [date(when), e.row.o > 0 && `O ${e.row.o}`].filter(Boolean).join(' · ');
   return (
     <div className={cx('hz-card ph-cell', e.folder && 'hz-card-folder', mark != null && 'picking', mark && 'picked')} style={{ transform: `translate(${left}px,${y}px)`, width: w }} data-file={e.row?.id} role={mark != null && e.row ? 'checkbox' : 'button'} aria-checked={mark != null && e.row ? mark : undefined} aria-label={e.folder ? e.folder.name : label(e.row)} {...useHold(acts, i)}>
@@ -46,7 +47,7 @@ const Cell = memo(function Cell({ lib, e, i, acts, x: left, y, w, pic, names, so
 
 const scrolls = new Map<string, number>();
 export const forgetScrolls = () => scrolls.clear();
-const month = new Intl.DateTimeFormat(WORDS, { year: 'numeric', month: 'short' });
+const month = new Intl.DateTimeFormat(locale(), { year: 'numeric', month: 'short' });
 
 export function Grid({ lib, list, place, size, mode, sort, acts, head, seen, picked, wall, calm }: { lib: Library; list: Entry[]; /** Empty while nothing is being selected. */ picked: ReadonlySet<number>; place: string; size: number; mode: Mode; sort: Sort; acts: GridActs; /** Scrolls along above it. */ head?: React.ReactNode; /** The picture you were on when you closed it. */ seen: number; /** Every video in sight moves. */ wall: boolean; calm: boolean }) {
   const ref = useRef<HTMLDivElement>(null), top = useRef<HTMLDivElement>(null);

@@ -1,6 +1,9 @@
 @font-face { font-family: "IBM Plex Sans"; font-weight: 400; src: url(fonts/ibm-plex-sans-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-weight: 400; src: url(fonts/ibm-plex-sans-cyrillic-400-normal.woff2) format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
 @font-face { font-family: "IBM Plex Sans"; font-weight: 500; src: url(fonts/ibm-plex-sans-latin-500-normal.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-weight: 500; src: url(fonts/ibm-plex-sans-cyrillic-500-normal.woff2) format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
 @font-face { font-family: "IBM Plex Sans"; font-weight: 600; src: url(fonts/ibm-plex-sans-latin-600-normal.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-weight: 600; src: url(fonts/ibm-plex-sans-cyrillic-600-normal.woff2) format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
 @font-face { font-family: "IBM Plex Mono"; font-weight: 400; src: url(fonts/ibm-plex-mono-latin-400-normal.woff2) format("woff2"); }
 
 :root { --slide: cubic-bezier(.7, 0, .2, 1); --land: cubic-bezier(.3, 1.4, .6, 1); --out: cubic-bezier(.2, .8, .2, 1); }
@@ -62,11 +65,11 @@ body.open .floor::before { opacity: 1; }
 h1 { margin: 0 0 6px; font-size: 28px; line-height: 1.2; font-weight: 600; letter-spacing: -.015em; }
 p { margin: 0; color: var(--ink-muted); overflow-wrap: anywhere; }
 .path { margin-top: 10px; font: 400 12px/1.4 var(--font-mono); }
-.do { display: grid; gap: 10px; width: 176px; flex: none; justify-items: center; }
+.do { display: grid; gap: 10px; min-width: 176px; max-width: 264px; flex: none; justify-items: center; }
 .pct { font-size: 76px; line-height: 1; font-weight: 500; letter-spacing: -.04em; color: var(--accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pct small { font-size: 30px; letter-spacing: 0; margin-left: 4px; }
 
-.btn { width: 100%; height: 40px; border-radius: 20px; border: 1px solid var(--line); background: transparent; color: var(--ink); font-weight: 500; cursor: pointer; transition: background-color 140ms, transform 140ms; }
+.btn { width: 100%; padding: 0 18px; white-space: nowrap; height: 40px; border-radius: 20px; border: 1px solid var(--line); background: transparent; color: var(--ink); font-weight: 500; cursor: pointer; transition: background-color 140ms, transform 140ms; }
 .btn:hover { background: var(--surface-raised); }
 .btn:active { transform: scale(.97); }
 .btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -84,3 +87,10 @@ p { margin: 0; color: var(--ink-muted); overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition-duration: 1ms !important; transition-delay: 0ms !important; }
 }
+
+/* Each language in the letters Windows itself uses for it. Latin ones stay as they are. */
+:root:lang(zh) { --font-sans: "IBM Plex Sans", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif; --font-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace; }
+:root:lang(ja) { --font-sans: "IBM Plex Sans", "Yu Gothic UI", "Meiryo UI", "Noto Sans JP", system-ui, sans-serif; --font-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, "Yu Gothic UI", monospace; }
+:root:lang(ko) { --font-sans: "IBM Plex Sans", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif; --font-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, "Malgun Gothic", monospace; }
+/* Korean breaks between words, as it's written. */
+:root:lang(ko) body { word-break: keep-all; overflow-wrap: anywhere; }

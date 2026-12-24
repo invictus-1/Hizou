@@ -4,6 +4,7 @@ import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { bytes, many, type Filter, type Library, type Tag } from './model';
 import type { Say } from './Panels';
 import { Button, cx, Dialog, Icon, IconButton, Menu } from './ui';
+import { lang, said, sentences, tr, trn } from './words';
 
 /** Tags that fit what's typed: exact first, then the start of any word, the most used first. */
 export function suggest(list: Tag[], typed: string, max = 8) {
@@ -38,7 +39,7 @@ export function TagBox({ list, value, onChange, onPick, fresh, up, placeholder, 
         onChange={(e) => { onChange(e.target.value); setAt(-1); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={key} />
       {found.length > 0 && <div className={cx('gz-menu hz-suggest', up && 'hz-suggest-up')} role="listbox" onMouseDown={(e) => e.preventDefault()}>
         {found.map((t, i) => <button key={t.id} type="button" role="option" tabIndex={-1} aria-selected={i === at} className="gz-menu-item" onClick={() => take(t)}>
-          <span className="gz-menu-item-label">{value.startsWith('-') && 'Without '}{t.name}</span><em>{t.n.toLocaleString()}</em></button>)}
+          <span className="gz-menu-item-label">{value.startsWith('-') ? tr('Without {name}', { name: t.name }) : t.name}</span><em>{t.n.toLocaleString(lang)}</em></button>)}
       </div>}
     </div>
   );
@@ -50,14 +51,14 @@ export function Search({ lib, filter, setFilter, text, setText, where, inputRef 
 }) {
   const chip = (id: number, key: 'tags' | 'not') => {
     const name = lib.tagById.get(id)?.name ?? '';
-    return <button key={key + id} type="button" className={cx('hz-chip', key === 'not' && 'hz-chip-not')} title="Remove from the search" aria-label={`Remove ${name} from the search`}
+    return <button key={key + id} type="button" className={cx('hz-chip', key === 'not' && 'hz-chip-not')} title={tr('Remove from the search')} aria-label={tr('Remove {name} from the search', { name })}
       onClick={() => setFilter({ ...filter, [key]: filter[key].filter((x) => x !== id) })}>{key === 'not' && 'not '}{name}<Icon name="close" size={12} /></button>;
   };
   const list = useMemo(() => lib.tags.filter((t) => t.n && !filter.tags.includes(t.id) && !filter.not.includes(t.id)), [lib.tags, filter]);
   return (
     <div className="hz-search"><Icon name="search" size={16} />
       {filter.tags.map((id) => chip(id, 'tags'))}{filter.not.map((id) => chip(id, 'not'))}
-      <TagBox list={list} value={text} onChange={setText} inputRef={inputRef} label="Search" placeholder={where ? `Search in ${where}` : 'Search names and tags'}
+      <TagBox list={list} value={text} onChange={setText} inputRef={inputRef} label={tr('Search')} placeholder={where ? tr('Search in {where}', { where }) : tr('Search names and tags')}
         onPick={(_, t) => { if (!t) return; const key = text.startsWith('-') ? 'not' : 'tags'; setFilter({ ...filter, [key]: [...filter[key], t.id] }); setText(''); }} />
     </div>
   );
@@ -67,19 +68,19 @@ export function Search({ lib, filter, setFilter, text, setText, where, inputRef 
 export type TaggerNow = { phase: '' | 'downloading' | 'tagging' | 'waiting'; done: number; total: number; error: string | null };
 type Status = { on: boolean; ready: boolean; left: number; stash: number; now: TaggerNow };
 
-export const taggerText = (n: TaggerNow) => (n.phase === 'downloading' ? `Downloading the tagger: ${bytes(n.done)} of ${bytes(n.total)}`
-  : n.phase === 'waiting' ? 'Tagging waits for your video or game' : n.phase === 'tagging' ? `Tagging ${n.done.toLocaleString()} / ${n.total.toLocaleString()}` : '');
+export const taggerText = (n: TaggerNow) => (n.phase === 'downloading' ? tr('Downloading the tagger: {done} of {total}', { done: bytes(n.done), total: bytes(n.total) })
+  : n.phase === 'waiting' ? tr('Tagging waits for your video or game') : n.phase === 'tagging' ? tr('Tagging {done} / {total}', { done: n.done, total: n.total }) : '');
 
 function Tagger({ s, now, set }: { s: Status; now: TaggerNow; set: (on: boolean) => void }) {
   return (
     <section className="hz-tagger">
       <div>
-        <h2>{!s.on ? 'Automatic tags' : now.phase ? taggerText(now) : now.error ? 'Tagging stopped' : s.left ? `${many(s.left, 'file')} left to tag` : 'Everything is tagged'}</h2>
-        <p role="status">{s.on && now.error ? now.error : s.on && !now.phase ? (s.left ? 'These start after the next check for changes. Videos need ffmpeg.' : 'New files are tagged as they come in.')
-          : `Hizou looks at each image and video and tags what's in it: characters, clothes, places and more. It runs on your graphics card and nothing leaves this PC.${s.ready ? '' : ' The first time, it downloads 1 GB.'}`}</p>
+        <h2>{!s.on ? tr('Automatic tags') : now.phase ? taggerText(now) : now.error ? tr('Tagging stopped') : s.left ? trn('{n} files left to tag', s.left) : tr('Everything is tagged')}</h2>
+        <p role="status">{s.on && now.error ? said(now.error) : s.on && !now.phase ? (s.left ? tr('These start after the next check for changes. Videos need ffmpeg.') : tr('New files are tagged as they come in.'))
+          : sentences(tr("Hizou looks at each image and video and tags what's in it: characters, clothes, places and more. It runs on your graphics card and nothing leaves this PC."), !s.ready && tr('The first time, it downloads 1 GB.'))}</p>
       </div>
-      {!s.on ? <Button variant="primary" onClick={() => set(true)}>{s.ready ? 'Carry on tagging' : 'Tag my library'}</Button>
-        : now.error ? <Button variant="primary" onClick={() => set(true)}>Try again</Button> : <Button onClick={() => set(false)}>{now.phase ? 'Pause' : 'Turn off'}</Button>}
+      {!s.on ? <Button variant="primary" onClick={() => set(true)}>{s.ready ? tr('Carry on tagging') : tr('Tag my library')}</Button>
+        : now.error ? <Button variant="primary" onClick={() => set(true)}>{tr('Try again')}</Button> : <Button onClick={() => set(false)}>{now.phase ? tr('Pause') : tr('Turn off')}</Button>}
     </section>
   );
 }
@@ -103,45 +104,45 @@ export function TagsPage({ lib, now, go, refresh, say }: { lib: Library; now: Ta
   const used = useMemo(() => lib.tags.filter((t) => t.n > 0).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)), [lib.tags]);
   const shown = useMemo(() => (typed.trim() ? suggest(used, typed, SHOWN) : used), [used, typed]);
   const removed = lib.tags.filter((t) => t.blocked);
-  const groups: Array<[string, Tag[]]> = [['Pinned', shown.filter((t) => t.fav)], ['Characters', shown.filter((t) => t.kind === 1 && !t.fav)], ['Tags', shown.filter((t) => t.kind !== 1 && !t.fav)]];
+  const groups: Array<[string, Tag[]]> = [[tr('Pinned'), shown.filter((t) => t.fav)], [tr('Characters'), shown.filter((t) => t.kind === 1 && !t.fav)], [tr('Tags'), shown.filter((t) => t.kind !== 1 && !t.fav)]];
   const saveName = (to: string) => {
     if (!rename || !to.trim()) return;
     const other = lib.tags.find((t) => t.id !== rename.id && t.n > 0 && t.name.toLowerCase() === to.trim().toLowerCase());
-    run('rename_tag', { id: rename.id, name: to }, other ? `${rename.name} is now part of ${other.name}.` : undefined);
+    run('rename_tag', { id: rename.id, name: to }, other ? tr('{name} is now part of {other}.', { name: rename.name, other: other.name }) : undefined);
     setRename(null);
   };
   return (
     <div className="hz-doc hz-tagpage">
       {status && <Tagger s={status} now={now} set={(on) => invoke('set_tagger', { on }).then(ask, say)} />}
-      {used.length > 0 && <div className="hz-row"><input className="hz-input hz-tagfind" value={q} placeholder="Find a tag" aria-label="Find a tag" spellCheck={false} onChange={(e) => setQ(e.target.value)} />
+      {used.length > 0 && <div className="hz-row"><input className="hz-input hz-tagfind" value={q} placeholder={tr('Find a tag')} aria-label={tr('Find a tag')} spellCheck={false} onChange={(e) => setQ(e.target.value)} />
         <span className="hz-n">{many(shown.length, 'tag')}</span><span className="hz-gap" />
-        {status?.ready && <Button onClick={() => setAgain(true)}>Tag everything again</Button>}
-        {!!status?.stash && <Button onClick={() => setClearing(true)}>Remove old Stash tags</Button>}</div>}
+        {status?.ready && <Button onClick={() => setAgain(true)}>{tr('Tag everything again')}</Button>}
+        {!!status?.stash && <Button onClick={() => setClearing(true)}>{tr('Remove old Stash tags')}</Button>}</div>}
       {groups.map(([title, list]) => list.length > 0 && <section key={title}><h2>{title}</h2><div className="hz-tagcloud">
         {list.slice(0, SHOWN).map((t) => (
           <div key={t.id} className="hz-tagitem" onContextMenu={(e) => { e.preventDefault(); setMenu({ t, x: e.clientX, y: e.clientY }); }}>
-            <button type="button" onClick={() => go(t.id)}><span>{t.name}</span><em>{t.n.toLocaleString()}</em></button>
-            <IconButton icon="settings" label={`Change ${t.name}`} onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); setMenu({ t, x: b.left, y: b.bottom }); }} />
+            <button type="button" onClick={() => go(t.id)}><span>{t.name}</span><em>{t.n.toLocaleString(lang)}</em></button>
+            <IconButton icon="settings" label={tr('Change {name}', { name: t.name })} onClick={(e) => { const b = e.currentTarget.getBoundingClientRect(); setMenu({ t, x: b.left, y: b.bottom }); }} />
           </div>))}
-      </div>{list.length > SHOWN && <p>These are the {SHOWN} most used. Type above to find any of the other {(list.length - SHOWN).toLocaleString()}.</p>}</section>)}
-      {removed.length > 0 && <section><h2>Removed</h2><p>Automatic tagging doesn't use these any more. Click one to allow it again.</p>
+      </div>{list.length > SHOWN && <p>{tr('These are the {shown} most used. Type above to find any of the other {n}.', { shown: SHOWN, n: list.length - SHOWN })}</p>}</section>)}
+      {removed.length > 0 && <section><h2>{tr('Removed')}</h2><p>{tr("Automatic tagging doesn't use these any more. Click one to allow it again.")}</p>
         <div className="hz-tags">{removed.map((t) => <button key={t.id} type="button" onClick={() => run('block_tag', { id: t.id, on: false })}>{t.name}<Icon name="undo" size={12} /></button>)}</div></section>}
       {menu && <Menu x={menu.x} y={menu.y} onDone={() => setMenu(null)} items={[
-        { icon: 'search', label: 'Show its files', run: () => go(menu.t.id) },
-        { icon: 'stack', label: menu.t.fav ? 'Unpin from the side' : 'Pin to the side', run: () => run('pin_tag', { id: menu.t.id, on: !menu.t.fav }) },
-        { icon: 'tag', label: 'Rename or merge', run: () => { setRename(menu.t); setName(menu.t.name); } },
+        { icon: 'search', label: tr('Show its files'), run: () => go(menu.t.id) },
+        { icon: 'stack', label: menu.t.fav ? tr('Unpin from the side') : tr('Pin to the side'), run: () => run('pin_tag', { id: menu.t.id, on: !menu.t.fav }) },
+        { icon: 'tag', label: tr('Rename or merge'), run: () => { setRename(menu.t); setName(menu.t.name); } },
         '-',
-        { icon: 'close', label: 'Remove from everything', run: () => run('block_tag', { id: menu.t.id, on: true }, `${menu.t.name} is off ${many(menu.t.n, 'file')}.`) },
+        { icon: 'close', label: tr('Remove from everything'), run: () => run('block_tag', { id: menu.t.id, on: true }, trn('{name} is off {n} files.', menu.t.n, { name: menu.t.name })) },
       ]} />}
-      {rename && <Dialog title={`Rename ${rename.name}`} onClose={() => setRename(null)}><form onSubmit={(e) => { e.preventDefault(); saveName(name); }}>
-        <TagBox className="hz-input" list={used.filter((t) => t.id !== rename.id)} value={name} onChange={setName} onPick={saveName} fresh autoFocus label="New name" placeholder="New name" />
-        <p>Use another tag's name to merge the two.</p><div className="hz-row"><Button variant="primary" type="submit" disabled={!name.trim()}>Rename</Button></div></form></Dialog>}
-      {again && <Dialog title="Tag everything again?" onClose={() => setAgain(false)}><form onSubmit={(e) => { e.preventDefault(); setAgain(false); run('tag_again', { items: null }, 'Tagging everything again.'); }}>
-        <p>Useful after an update brings a better tagger. It takes as long as the first time. Your tags stay until the new ones are in, and so do the tags you added, renamed or removed.</p>
-        <div className="hz-row"><Button variant="primary" type="submit" autoFocus>Tag again</Button><Button onClick={() => setAgain(false)}>Cancel</Button></div></form></Dialog>}
-      {clearing && <Dialog title={`Remove ${many(status?.stash ?? 0, 'Stash tag')}?`} onClose={() => setClearing(false)}><form onSubmit={(e) => { e.preventDefault(); setClearing(false); run('clear_stash_tags', {}, 'The old Stash tags are gone.'); }}>
-        <p>They come off every file. Tags you add in Hizou and automatic ones stay, and so do plays, markers and everything else.</p>
-        <div className="hz-row"><Button variant="danger" type="submit" autoFocus>Remove them</Button><Button onClick={() => setClearing(false)}>Keep them</Button></div></form></Dialog>}
+      {rename && <Dialog title={tr('Rename {name}', { name: rename.name })} onClose={() => setRename(null)}><form onSubmit={(e) => { e.preventDefault(); saveName(name); }}>
+        <TagBox className="hz-input" list={used.filter((t) => t.id !== rename.id)} value={name} onChange={setName} onPick={saveName} fresh autoFocus label={tr('New name')} placeholder={tr('New name')} />
+        <p>{tr("Use another tag's name to merge the two.")}</p><div className="hz-row"><Button variant="primary" type="submit" disabled={!name.trim()}>{tr('Rename')}</Button></div></form></Dialog>}
+      {again && <Dialog title={tr('Tag everything again?')} onClose={() => setAgain(false)}><form onSubmit={(e) => { e.preventDefault(); setAgain(false); run('tag_again', { items: null }, tr('Tagging everything again.')); }}>
+        <p>{tr('Useful after an update brings a better tagger. It takes as long as the first time. Your tags stay until the new ones are in, and so do the tags you added, renamed or removed.')}</p>
+        <div className="hz-row"><Button variant="primary" type="submit" autoFocus>{tr('Tag again')}</Button><Button onClick={() => setAgain(false)}>{tr('Cancel')}</Button></div></form></Dialog>}
+      {clearing && <Dialog title={trn('Remove {n} Stash tags?', status?.stash ?? 0)} onClose={() => setClearing(false)}><form onSubmit={(e) => { e.preventDefault(); setClearing(false); run('clear_stash_tags', {}, tr('The old Stash tags are gone.')); }}>
+        <p>{tr('They come off every file. Tags you add in Hizou and automatic ones stay, and so do plays, markers and everything else.')}</p>
+        <div className="hz-row"><Button variant="danger" type="submit" autoFocus>{tr('Remove them')}</Button><Button onClick={() => setClearing(false)}>{tr('Keep them')}</Button></div></form></Dialog>}
     </div>
   );
 }

@@ -13,16 +13,17 @@ import { moves } from './moving';
 import { leaveNow, useUnsaved } from '../unsaved';
 import { geometryMatrix, ImageRect, Mark, Tool } from './marks';
 import { MarkupBar, MarksLayer } from './Markup';
+import { sentences, tr } from '../words';
 
 type Tab = 'crop' | 'light' | 'markup';
 type Ratio = 'free' | 'original' | '1:1' | '4:3' | '16:9';
-const RATIOS: Record<Ratio, string> = { free: 'Free', original: 'Original', '1:1': 'Square', '4:3': '4:3', '16:9': '16:9' };
+const RATIOS: Record<Ratio, string> = { free: tr('Free'), original: tr('Original'), '1:1': tr('Square'), '4:3': '4:3', '16:9': '16:9' };
 const TABS: Array<{ t: Tab; icon: IconName; label: string }> = [
-  { t: 'crop', icon: 'crop', label: 'Crop and turn' }, { t: 'light', icon: 'brightness', label: 'Light and colour' }, { t: 'markup', icon: 'pen', label: 'Draw' },
+  { t: 'crop', icon: 'crop', label: tr('Crop and turn') }, { t: 'light', icon: 'brightness', label: tr('Light and colour') }, { t: 'markup', icon: 'pen', label: tr('Draw') },
 ];
 const LIGHT: Array<{ k: keyof Adjust; icon: IconName; label: string }> = [
-  { k: 'b', icon: 'brightness', label: 'Brightness' }, { k: 'c', icon: 'contrast', label: 'Contrast' },
-  { k: 's', icon: 'saturation', label: 'Saturation' }, { k: 'w', icon: 'temperature', label: 'Warmth' },
+  { k: 'b', icon: 'brightness', label: tr('Brightness') }, { k: 'c', icon: 'contrast', label: tr('Contrast') },
+  { k: 's', icon: 'saturation', label: tr('Saturation') }, { k: 'w', icon: 'temperature', label: tr('Warmth') },
 ];
 /** Kinds Hizou writes back as they are. Others are saved as JPEG (edit.rs takes only these from the page). */
 const WRITES = ['jpg', 'jpeg', 'png', 'webp'];
@@ -65,13 +66,13 @@ export function Editor({ row, phone, onClose, onSaved, say }: { row: Row; phone?
     let on = true, url = '';
     (async () => {
       const buf = await invoke<ArrayBuffer>('edit_source', { id: row.id });
-      if (moves(new Uint8Array(buf))) throw new Error("This picture moves, and would stop moving if it was edited. So Hizou leaves it as it is.");
+      if (moves(new Uint8Array(buf))) throw new Error(tr('This picture moves, and would stop moving if it was edited. So Hizou leaves it as it is.'));
       url = URL.createObjectURL(new Blob([buf]));
       const el = new Image();
       el.src = url;
       await el.decode();
       const w = el.naturalWidth, h = el.naturalHeight;
-      if (w * h > (phone ? PHONE_MOST : PC_MOST)) throw new Error(phone ? 'This picture is too large to edit on a phone.' : 'This picture is too large to edit.');
+      if (w * h > (phone ? PHONE_MOST : PC_MOST)) throw new Error(phone ? tr('This picture is too large to edit on a phone.') : tr('This picture is too large to edit.'));
       const k = Math.min(1, PREVIEW / Math.max(w, h)), small = document.createElement('canvas');
       small.width = Math.max(1, Math.round(w * k)); small.height = Math.max(1, Math.round(h * k));
       const g = small.getContext('2d')!;
@@ -123,7 +124,7 @@ export function Editor({ row, phone, onClose, onSaved, say }: { row: Row; phone?
       // The phone's page can't send bytes as they are, so there they go as text.
       if (phone) await invoke('edit_save_text', { id: row.id, ext, data: await asText(bytes) });
       else await invoke('edit_save', bytes, { headers: { file: String(row.id), ext } });
-      say(ext === was ? 'Saved. The picture as it was is kept for 30 days.' : `Saved as a .${ext} file. The picture as it was is kept for 30 days.`);
+      say(ext === was ? tr('Saved. The picture as it was is kept for 30 days.') : tr('Saved as a .{ext} file. The picture as it was is kept for 30 days.', { ext }));
       onSaved();
       onClose();
     } catch (e) { say(e); setSaving(false); }
@@ -194,13 +195,13 @@ export function Editor({ row, phone, onClose, onSaved, say }: { row: Row; phone?
   const h = past.current;
 
   return (
-    <div className={cx('hz-cover hz-editor', phone && 'phone')} role="dialog" aria-label={`Editing ${label(row)}`}>
+    <div className={cx('hz-cover hz-editor', phone && 'phone')} role="dialog" aria-label={tr('Editing {name}', { name: label(row) })}>
       <div className="hz-editor-bar">
-        <IconButton icon="close" label={phone ? 'Close' : 'Close (Esc)'} onClick={leave} />
+        <IconButton icon="close" label={phone ? tr('Close') : tr('Close (Esc)')} onClick={leave} />
         <span className="hz-editor-name">{label(row)}</span>
-        <IconButton icon="undo" label={phone ? 'Undo' : 'Undo (Ctrl+Z)'} disabled={!h.undo.length} onClick={undo} />
-        <IconButton icon="redo" label={phone ? 'Redo' : 'Redo (Ctrl+Y)'} disabled={!h.redo.length} onClick={redo} />
-        <Button variant="primary" icon="check" disabled={!dirty || saving || !src} onClick={save}>{saving ? 'Saving…' : 'Save'}</Button>
+        <IconButton icon="undo" label={phone ? tr('Undo') : tr('Undo (Ctrl+Z)')} disabled={!h.undo.length} onClick={undo} />
+        <IconButton icon="redo" label={phone ? tr('Redo') : tr('Redo (Ctrl+Y)')} disabled={!h.redo.length} onClick={redo} />
+        <Button variant="primary" icon="check" disabled={!dirty || saving || !src} onClick={save}>{saving ? tr('Saving…') : tr('Save')}</Button>
       </div>
       <div className="hz-editor-main">
         <div ref={stage} className="hz-editor-stage">
@@ -214,7 +215,7 @@ export function Editor({ row, phone, onClose, onSaved, say }: { row: Row; phone?
               </feComponentTransfer>
             </filter>
           </svg>
-          {!src && <div className="hz-editor-wait">Opening the picture…</div>}
+          {!src && <div className="hz-editor-wait">{tr('Opening the picture…')}</div>}
           {src && rect && (
             <>
               <canvas ref={canvas} className="hz-editor-pic" style={{ ...rect, filter: hasAdjust(edits.adj) ? 'url(#hz-adjust)' : undefined }} />
@@ -238,39 +239,39 @@ export function Editor({ row, phone, onClose, onSaved, say }: { row: Row; phone?
             {tab === 'crop' && (
               <>
                 <div className="hz-ed-row">
-                  <IconButton icon="rotate-left" label={phone ? 'Turn left' : 'Turn left (Shift+R)'} onClick={() => turn(false)} />
-                  <IconButton icon="rotate-right" label={phone ? 'Turn right' : 'Turn right (R)'} onClick={() => turn(true)} />
-                  <IconButton icon="flip-horizontal" label={phone ? 'Flip sideways' : 'Flip sideways (H)'} active={edits.flipH} onClick={() => flip(true)} />
-                  <IconButton icon="flip-vertical" label={phone ? 'Flip upside down' : 'Flip upside down (V)'} active={edits.flipV} onClick={() => flip(false)} />
+                  <IconButton icon="rotate-left" label={phone ? tr('Turn left') : tr('Turn left (Shift+R)')} onClick={() => turn(false)} />
+                  <IconButton icon="rotate-right" label={phone ? tr('Turn right') : tr('Turn right (R)')} onClick={() => turn(true)} />
+                  <IconButton icon="flip-horizontal" label={phone ? tr('Flip sideways') : tr('Flip sideways (H)')} active={edits.flipH} onClick={() => flip(true)} />
+                  <IconButton icon="flip-vertical" label={phone ? tr('Flip upside down') : tr('Flip upside down (V)')} active={edits.flipV} onClick={() => flip(false)} />
                 </div>
-                <div className="hz-ed-chips" role="radiogroup" aria-label="Shape">
+                <div className="hz-ed-chips" role="radiogroup" aria-label={tr('Shape')}>
                   {(Object.keys(RATIOS) as Ratio[]).map((r) => (
                     <button key={r} type="button" role="radio" aria-checked={ratio === r} className={cx('hz-ratio', ratio === r && 'on')} onClick={() => pickRatio(r)}>{RATIOS[r]}</button>
                   ))}
                 </div>
-                {edits.crop && <Button variant="ghost" onClick={() => setCrop(FULL)}>Take the crop away</Button>}
+                {edits.crop && <Button variant="ghost" onClick={() => setCrop(FULL)}>{tr('Take the crop away')}</Button>}
               </>
             )}
             {tab === 'light' && (
               <>
                 {LIGHT.map((l) => <Slider key={l.k} icon={l.icon} label={l.label} value={edits.adj[l.k]} onChange={(v) => setLight(l.k, v)} />)}
-                <Button variant="ghost" disabled={!hasAdjust(edits.adj)} onClick={() => apply((e) => ({ ...e, adj: NO_ADJUST }))}>Put back as it was</Button>
+                <Button variant="ghost" disabled={!hasAdjust(edits.adj)} onClick={() => apply((e) => ({ ...e, adj: NO_ADJUST }))}>{tr('Put back as it was')}</Button>
               </>
             )}
             {tab === 'markup' && (
               <>
                 <MarkupBar tool={tool} onTool={pickTool} eraser={eraser} color={color} onColor={setColor} step={step} onStep={setStep} />
-                <Button variant="ghost" icon="trash" disabled={!edits.marks.length} onClick={() => apply((e) => ({ ...e, marks: [] }))}>Remove all drawing</Button>
+                <Button variant="ghost" icon="trash" disabled={!edits.marks.length} onClick={() => apply((e) => ({ ...e, marks: [] }))}>{tr('Remove all drawing')}</Button>
               </>
             )}
           </div>
-          {!phone && <p className="hz-editor-note">Saving replaces the picture{row.sealed ? ', encrypted as it is now' : ''}. The one before is kept for 30 days, under Earlier versions in its details.</p>}
+          {!phone && <p className="hz-editor-note">{sentences(row.sealed ? tr('Saving replaces the picture, encrypted as it is now.') : tr('Saving replaces the picture.'), tr('The one before is kept for 30 days, under Earlier versions in its details.'))}</p>}
         </div>
       </div>
       {leaving && (
-        <Dialog title="Leave without saving?" onClose={() => setLeaving(false)}>
-          <p>Your changes to {label(row)} will be lost.</p>
-          <div className="hz-row"><Button variant="primary" onClick={() => setLeaving(false)}>Keep editing</Button><Button variant="danger" onClick={leaving === 'window' ? leaveNow : onClose}>{leaving === 'window' ? 'Close Hizou' : 'Leave'}</Button></div>
+        <Dialog title={tr('Leave without saving?')} onClose={() => setLeaving(false)}>
+          <p>{tr('Your changes to {name} will be lost.', { name: label(row) })}</p>
+          <div className="hz-row"><Button variant="primary" onClick={() => setLeaving(false)}>{tr('Keep editing')}</Button><Button variant="danger" onClick={leaving === 'window' ? leaveNow : onClose}>{leaving === 'window' ? tr('Close Hizou') : tr('Leave')}</Button></div>
         </Dialog>
       )}
     </div>

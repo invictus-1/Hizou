@@ -27,4 +27,7 @@ const { newer } = await load('export ' + app.match(/^const newer = .*$/m)[0]);
 assert.ok(newer('1.8.0', '1.7.1') && newer('1.10.0', '1.9.9') && newer('2.0.0', '1.9.9'));
 assert.ok(!newer('1.7.1', '1.7.1') && !newer('1.7.1', '1.8.0') && !newer('1.9.9', '1.10.0'));
 console.log('ok   an older setup says so');
+// Every text in every language.
+const { check } = await import('./words.mjs');
+await check((name, fine, why) => { assert.ok(fine, `${name}\n${why}`); console.log('ok   ' + name); });
 console.log('all good');

@@ -33,7 +33,7 @@ pub fn listen(window: isize, ask: impl Fn() + Send + Sync + 'static) {
     unsafe extern "system" fn heard(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
         if msg == WM_QUERYENDSESSION && leave::unsaved_now() {
             // (Windows takes a copy.)
-            let why: Vec<u16> = "Something you edited isn't saved yet".encode_utf16().chain(Some(0)).collect();
+            let why: Vec<u16> = crate::words::tr("Something you edited isn't saved yet").encode_utf16().chain(Some(0)).collect();
             unsafe { ShutdownBlockReasonCreate(h, why.as_ptr()) };
             HELD.store(true, Ordering::SeqCst);
             std::thread::spawn(|| ASK.get().map(|ask| ask()));

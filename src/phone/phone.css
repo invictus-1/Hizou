@@ -113,7 +113,9 @@ input { font-size: 16px !important; user-select: text; }
 .ph-hall .hm-doors { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 14px; padding: 14px 18px 12px; }
 .ph-hall .hm-door { max-width: none; color: var(--ink); }
 .ph-hall .hm-frame { flex: none; height: var(--door); border-width: 5px 5px 0; }
-.ph-hall .hm-plate { padding: 6px 2px 0; font-size: 13px; }
+.ph-hall .hm-plate { padding: 6px 2px 0; font-size: 13px; flex-wrap: wrap; }
+/* Beside a long name there's no room for the number: it goes below. */
+.ph-hall .hm-plate b { flex: 1 0 auto; max-width: 100%; }
 .ph-hall .hm-plate em { display: block; font-size: 11.5px; }
 .ph-hall .hm-leaf b { font-size: min(7vh, 15vw); }
 .ph-hall .hm-leaf i { width: 14px; height: 14px; border-width: 2.5px; }

@@ -5,6 +5,7 @@
 //! lands or none of it does. It can be run again later: history that came from Stash is replaced
 //! with Stash's current history, and anything recorded in Hizou itself is kept.
 
+use crate::words::key;
 use crate::db::{self, err, Lib, HAS_COVER, HAS_PREVIEW, HAS_SPRITE, IMAGE, SRC_STASH, VIDEO};
 use rayon::prelude::*;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -565,10 +566,10 @@ fn report(lib: &Lib, s: &Connection) -> Report {
     ];
     lines.push(Line { label: "Marker clips", stash: count(s, "select count(*) from scene_markers"), hizou: files("marker", ".mp4") });
     let mut skipped = Vec::new();
-    for (table, what) in [("performers", "performers"), ("studios", "studios"), ("saved_filters", "saved filters"), ("galleries_tags", "gallery tags")] {
+    for (table, what) in [("performers", key("{n} performers")), ("studios", key("{n} studios")), ("saved_filters", key("{n} saved filters")), ("galleries_tags", key("{n} gallery tags"))] {
         let n = count(s, &format!("select count(*) from {table}"));
         if n > 0 {
-            skipped.push(format!("{n} {what}"));
+            skipped.push(what.replace("{n}", &n.to_string()));
         }
     }
     let zipped = count(s, "select count(*) from files where zip_file_id is not null");

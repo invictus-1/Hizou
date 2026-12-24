@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import React, { useRef, useState } from 'react';
 import { coverUrl, label, type Library, type Row } from './model';
 import { cx, Icon, IconButton, Button, Menu, type MenuItem } from './ui';
+import { tr } from './words';
 
 export type Tab = { id: number; file: number; on: boolean };
 export type OpenTab = Tab & { row: Row };
@@ -52,27 +53,27 @@ export function TabStrip({ lib, tabs, show, move, say }: { lib: Library; tabs: O
     const i = tabs.findIndex((t) => t.id === id), t = tabs[i];
     if (!t) return [];
     return [
-      { icon: 'play', label: 'Go to it', run: () => show(t) },
-      { icon: 'close', label: 'Close', keys: 'Middle-click', run: () => close(id) },
-      ...(tabs.length > 1 ? [{ icon: 'close', label: 'Close the others', run: () => invoke('tab_close_beside', { id, after: false }).catch(say) }] as MenuItem[] : []),
-      ...(i < tabs.length - 1 ? [{ icon: 'close', label: 'Close those to the right', run: () => invoke('tab_close_beside', { id, after: true }).catch(say) }] as MenuItem[] : []),
+      { icon: 'play', label: tr('Go to it'), run: () => show(t) },
+      { icon: 'close', label: tr('Close'), keys: 'Middle-click', run: () => close(id) },
+      ...(tabs.length > 1 ? [{ icon: 'close', label: tr('Close the others'), run: () => invoke('tab_close_beside', { id, after: false }).catch(say) }] as MenuItem[] : []),
+      ...(i < tabs.length - 1 ? [{ icon: 'close', label: tr('Close those to the right'), run: () => invoke('tab_close_beside', { id, after: true }).catch(say) }] as MenuItem[] : []),
       '-',
-      ...(i > 0 ? [{ icon: 'back', label: 'Move to the start', run: () => move(id, 0) }] as MenuItem[] : []),
-      { icon: 'undo', label: 'Open the last closed again', keys: 'Ctrl+Shift+T', run: () => reopen(say) },
+      ...(i > 0 ? [{ icon: 'back', label: tr('Move to the start'), run: () => move(id, 0) }] as MenuItem[] : []),
+      { icon: 'undo', label: tr('Open the last closed again'), keys: 'Ctrl+Shift+T', run: () => reopen(say) },
     ];
   };
   return (
-    <div className="hz-tabs" role="toolbar" aria-label="Videos open in tabs">
-      <span className="hz-tab-lib" aria-current="page"><Icon name="grid" size={14} />Library</span>
+    <div className="hz-tabs" role="toolbar" aria-label={tr('Videos open in tabs')}>
+      <span className="hz-tab-lib" aria-current="page"><Icon name="grid" size={14} />{tr('Library')}</span>
       <div ref={row} className={cx('hz-tabs-row', drag && 'dragging')} onWheel={(e) => { row.current!.scrollLeft += e.deltaY || e.deltaX; }}>
         {tabs.map((t, i) => { const src = coverUrl(lib, t.row), by = aside(i); return (
           <div key={t.id} className={cx('hz-tab', t.on && 'on', drag?.i === i && 'held')} style={by ? { transform: `translateX(${drag?.i === i ? by + 'px' : `calc(${by} * ${held.current?.step ?? 0}px)`})` } : undefined}
             onPointerDown={(e) => down(e, i)} onPointerMove={go} onPointerUp={up} onPointerCancel={up}
             onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }} onAuxClick={(e) => { if (e.button === 1) close(t.id); }}
             onContextMenu={(e) => { e.preventDefault(); setMenu({ id: t.id, x: e.clientX, y: e.clientY }); }}>
-            <button type="button" className="hz-tab-main" title={`Play ${label(t.row)}`} onClick={() => { if (performance.now() - dragged.current > 80) show(t); }}>{src ? <img src={src} alt="" draggable={false} /> : <Icon name="film" size={14} />}<span>{label(t.row)}</span></button>
-            <IconButton icon="close" label={`Close ${label(t.row)}`} onClick={() => close(t.id)} /></div>); })}</div>
-      {tabs.length > 1 && <Button variant="ghost" onClick={() => close(null)}>Close all</Button>}
+            <button type="button" className="hz-tab-main" title={tr('Play {name}', { name: label(t.row) })} onClick={() => { if (performance.now() - dragged.current > 80) show(t); }}>{src ? <img src={src} alt="" draggable={false} /> : <Icon name="film" size={14} />}<span>{label(t.row)}</span></button>
+            <IconButton icon="close" label={tr('Close {name}', { name: label(t.row) })} onClick={() => close(t.id)} /></div>); })}</div>
+      {tabs.length > 1 && <Button variant="ghost" onClick={() => close(null)}>{tr('Close all')}</Button>}
       {menu && <Menu x={menu.x} y={menu.y} items={items(menu.id)} onDone={() => setMenu(null)} />}
     </div>
   );
@@ -88,4 +89,4 @@ export function playerKey(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 
 }
 
 /** The tab that was closed last, again. */
-export const reopen = (say: (t: unknown) => void) => invoke<boolean>('tab_reopen').then((was) => { if (!was) say('There\'s no closed tab to open again.'); }, say);
+export const reopen = (say: (t: unknown) => void) => invoke<boolean>('tab_reopen').then((was) => { if (!was) say(tr("There's no closed tab to open again.")); }, say);
