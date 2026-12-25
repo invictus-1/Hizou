@@ -36,6 +36,7 @@ Free · No account · Nothing leaves your device
 - 🎞️ **Look ahead.** A strip of little pictures under the video shows what's coming. Scroll along it, and click one to go there.
 - 🔒 **It's private.** Put a password on the gates, or folders behind a PIN. F9 hides everything at once.
 - 🔐 **Encrypt it, if you want.** 256-bit AES with your password, for the library and for each folder you choose. Or pick single files and put them in the vault, with folders of its own.
+- 🌏 **English, Deutsch, Español, Русский, 中文, 日本語 and 한국어.** In the language of Windows or your phone, or the one you choose in Settings.
 
 ## See it
 
