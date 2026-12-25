@@ -21,7 +21,8 @@ export function Filmstrip({ lib, rows, at, go, touched, size = 46 }: { lib: Libr
     setNear(at); look();
   }, [at, rows.length, step]);
   useEffect(() => {
-    const see = new ResizeObserver(() => { center(live.current.at, false); look(); });
+    // (Once more after the strip is gone, now and then.)
+    const see = new ResizeObserver(() => { if (!box.current) return; center(live.current.at, false); look(); });
     see.observe(box.current!);
     return () => { see.disconnect(); clearTimeout(rest.current); };
   }, []);
@@ -35,7 +36,7 @@ export function Filmstrip({ lib, rows, at, go, touched, size = 46 }: { lib: Libr
     // It goes there once the strip comes to rest, so that sliding past a video doesn't start it.
     clearTimeout(rest.current);
     rest.current = window.setTimeout(() => {
-      if (drag.current) return;
+      if (drag.current || !box.current) return;
       hand.current = false;
       if (i !== live.current.at) live.current.go(i); else center(i, true);
     }, 160);
