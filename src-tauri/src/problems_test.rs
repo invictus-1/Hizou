@@ -469,6 +469,39 @@ fn a_tightly_held_sign_is_no_crash() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// One single call to the sign never comes back: closing goes on without it all the same. (Whoever has asked Windows to
+/// be told first lets everybody else wait, as an antivirus can.)
+#[cfg(windows)]
+#[test]
+fn a_call_that_hangs_holds_nobody_up() {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn DeviceIoControl(file: *mut std::ffi::c_void, code: u32, input: *const u8, input_len: u32, output: *mut u8, output_len: u32, got: *mut u32, overlapped: *mut usize) -> i32;
+    }
+    const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
+    const FSCTL_REQUEST_BATCH_OPLOCK: u32 = 0x9_0008;
+    let dir = folder();
+    assert!(!empty(&dir).opened());
+    let first = fs::OpenOptions::new().read(true).custom_flags(FILE_FLAG_OVERLAPPED).open(dir.join("open.txt")).unwrap();
+    // OVERLAPPED is 32 bytes. Windows writes there until `first` is closed and after, so it's never freed.
+    let state = Box::leak(Box::new([0usize; 4]));
+    let asked = unsafe { DeviceIoControl(first.as_raw_handle().cast(), FSCTL_REQUEST_BATCH_OPLOCK, std::ptr::null(), 0, std::ptr::null_mut(), 0, std::ptr::null_mut(), state.as_mut_ptr()) };
+    assert_eq!((asked, io::Error::last_os_error().raw_os_error()), (0, Some(997)), "Windows would tell us first");
+    // Without this nothing would be tested: a call from elsewhere really hangs.
+    let file = dir.join("open.txt");
+    let (back, wait) = mpsc::channel();
+    let since = Instant::now();
+    empty(&dir).closed();
+    let took = since.elapsed();
+    std::thread::spawn(move || back.send(fs::remove_file(file).is_ok()));
+    assert!(wait.recv_timeout(Duration::from_millis(300)).is_err(), "the call didn't hang");
+    assert!((800..2500).contains(&took.as_millis()), "{took:?}");
+    drop(first);
+    let _ = wait.recv_timeout(Duration::from_secs(20)).expect("it goes on once it's let go");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// Many runs that each end in the same crash, and repeats still unwritten at closing.
 #[test]
 fn crashes_are_all_counted() {

@@ -34,7 +34,8 @@ use std::io;
 use std::ops::{Deref, DerefMut};
 use std::panic::Location;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, Once, TryLockError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, Once, TryLockError};
 use std::time::{Duration, Instant};
 
 const KEEP: usize = 200;
@@ -649,14 +650,37 @@ impl Log {
         let done = !new.unread && new.save();
         (new, done)
     }
+    /// About a second at most, even if Windows never answers: a single call to a file can hang for as long as it likes
+    /// (an antivirus that looks at it first, a drive that fell asleep). So a thread of its own does the work in a folder,
+    /// and when the time is up the app goes on without it.
     fn closed(&mut self) {
+        let At::Folder(dir) = &self.dir.at else { return self.close(&AtomicBool::new(false)) };
+        let dir = Place { at: At::Folder(dir.clone()), day_only: self.dir.day_only };
+        let mut l = Log { dir, on: self.on, list: self.list.clone(), added: self.added, day: self.day, unsaved: self.unsaved, unread: self.unread, left: None };
+        let late = Arc::new(AtomicBool::new(false));
+        let (done, wait) = mpsc::channel();
+        let theirs = late.clone();
+        let work = move || {
+            l.close(&theirs);
+            let _ = done.send(l.unsaved);
+        };
+        // (No thread to be had: the sign stays, and the next start takes this for a crash.)
+        if std::thread::Builder::new().spawn(work).is_ok() {
+            match wait.recv_timeout(Duration::from_secs(1)) {
+                Ok(unsaved) => self.unsaved = unsaved,
+                Err(_) => late.store(true, Ordering::SeqCst),
+            }
+        }
+    }
+    /// `late`: nobody waits any more, so nothing new is begun.
+    fn close(&mut self, late: &AtomicBool) {
         if self.ours() {
             if self.unsaved && !self.unread {
                 self.save();
             }
             // Another program may be reading the sign just now (a backup, an antivirus). It's done in a moment.
             let since = Instant::now();
-            while !self.sign_gone() && since.elapsed() < Duration::from_secs(1) {
+            while !late.load(Ordering::SeqCst) && !self.sign_gone() && since.elapsed() < Duration::from_secs(1) {
                 std::thread::sleep(Duration::from_millis(25));
             }
         }
@@ -674,12 +698,15 @@ impl Log {
         if gone(fs::remove_file(&marker)) || !fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file()) {
             return true;
         }
-        match fs::read_to_string(&marker) {
-            Ok(s) if s.trim().parse::<u64>().is_ok() => fs::write(&marker, "closed").is_ok(),
-            // Not a sign of ours, or it says so already.
-            Ok(_) => true,
-            Err(_) => false,
+        // Opened for writing from the start: while it's held that is refused at once, but reading it alone was let
+        // through, and could take more than a second (2026-12-25).
+        let Ok(mut f) = fs::OpenOptions::new().read(true).write(true).open(&marker) else { return false };
+        let mut s = String::new();
+        // Not a sign of ours, or it says so already.
+        if io::Read::read_to_string(&mut io::Read::take(&mut f, 32), &mut s).is_err() || s.trim().parse::<u64>().is_err() {
+            return true;
         }
+        f.set_len(0).and_then(|_| io::Seek::rewind(&mut f)).and_then(|_| io::Write::write_all(&mut f, b"closed")).is_ok()
     }
 }
 
