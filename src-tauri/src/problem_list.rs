@@ -9,7 +9,7 @@ pub const APP: &str = "Hizou";
 pub const FILES: &[&str] = &[
     "ai.rs", "bring.rs", "clip.rs", "cut.rs", "db.rs", "desktop.rs", "dupes.rs", "edit.rs", "exif.rs", "eye.rs", "files.rs", "finger.rs", "folderhost.rs", "gate.rs", "import.rs", "leave.rs", "lib.rs", "library.rs", "main.rs", "make.rs", "make_test.rs",
     "media.rs", "mod.rs", "mpv.rs", "order.rs", "own.rs", "player.rs", "problem_list.rs", "problems.rs", "problems_test.rs", "safe.rs", "safe_test.rs", "scan.rs", "secure.rs", "shade.rs", "shutdown.rs", "stage.rs", "tagger.rs", "tags.rs", "thumbs.rs",
-    "trash.rs", "trouble.rs", "update.rs", "vault.rs", "vfs.rs", "win.rs", "winstate.rs",
+    "trash.rs", "trouble.rs", "turn.rs", "update.rs", "vault.rs", "vfs.rs", "win.rs", "winstate.rs",
 ];
 #[cfg(test)]
 pub const SOURCES: &[&str] = &["src"];

@@ -44,6 +44,8 @@ mod leave;
 mod shutdown;
 #[cfg(desktop)]
 mod tagger;
+#[cfg(windows)]
+mod turn;
 #[cfg(desktop)]
 mod update;
 #[cfg(desktop)]

@@ -1,6 +1,6 @@
 //! Hizou on the PC: the window, the commands and starting up.
 
-use crate::{ai, clip, db, dupes, edit, files, folderhost, gate, import, leave, library, media, player, safe, scan, secure, shutdown, tagger, tags, trash, trouble, update, vault, win, winstate};
+use crate::{ai, clip, db, dupes, edit, files, folderhost, gate, import, leave, library, media, player, safe, scan, secure, shutdown, tagger, tags, trash, trouble, turn, update, vault, win, winstate};
 use crate::db::Lib;
 use crate::problem_list::Problem;
 use crate::problems::{self, note, Detail};
@@ -210,15 +210,23 @@ fn keep_start(args: Vec<String>) {
 /// Opens the new copy for a start that came in while Hizou was closing.
 fn again(app: &AppHandle) {
     QUITTING.store(true, Ordering::SeqCst);
+    // Not while a new copy is just looking whether Hizou runs: it would find nobody and end (turn.rs).
+    let turn = single().then(|| turn::Turn::take(&app.config().identifier));
     win::take_waiting();
     // Lets go of "Hizou is running", or the new copy would hand its start to this one again.
     tauri_plugin_single_instance::destroy(app);
+    drop(turn);
     let Some(args) = AGAIN.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
     if let Ok(exe) = std::env::current_exe() {
         if let Ok(new) = std::process::Command::new(exe).arg("--after").arg(std::process::id().to_string()).args(args).spawn() {
             win::may_come_forward(new.id());
         }
     }
+}
+
+/// Test copies have their own library, and only keep to one copy when a test asks.
+fn single() -> bool {
+    std::env::var_os("HIZOU_DATA").is_none() || std::env::var_os("HIZOU_TEST_SINGLE").is_some()
 }
 
 /// The title bar goes with the theme: the page sends the colour behind everything (red, green, blue).
@@ -452,14 +460,15 @@ pub fn run() {
     }
     SETTINGS.store(args.iter().any(|a| a == "--settings"), Ordering::Relaxed);
     let mut builder = tauri::Builder::default();
-    // Opening Hizou again brings up the one already running. Test copies have their own library, and
-    // only keep to one copy when a test asks, under a name of their own, so they never reach the real Hizou.
+    // Opening Hizou again brings up the one already running. Test copies do that
+    // (single) under a name of their own, so they never reach the real Hizou.
     let mut context = tauri::generate_context!();
-    let test = std::env::var_os("HIZOU_DATA").is_some();
-    if test {
+    if std::env::var_os("HIZOU_DATA").is_some() {
         context.config_mut().identifier.push_str(".test");
     }
-    if !test || std::env::var_os("HIZOU_TEST_SINGLE").is_some() {
+    // Until this copy has handed over or is the running one (turn.rs).
+    let turn = single().then(|| turn::Turn::take(&context.config().identifier));
+    if turn.is_some() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if quitting() {
                 keep_start(args.into_iter().skip(1).collect());
@@ -493,7 +502,8 @@ pub fn run() {
             tauri::async_runtime::spawn_blocking(move || responder.respond(secure::answer(&app.state::<Lib>(), &request)));
         })
         .plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("navigation-guard").on_navigation(|_, url| folderhost::allowed_navigation(url)).build())
-        .setup(|app| {
+        .setup(move |app| {
+            drop(turn);
             // First, so whatever fails from here on is noted.
             trouble::early(&data_dir());
             let new = !data_dir().join("library.db").exists();
