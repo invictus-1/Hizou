@@ -97,7 +97,7 @@ export function Duplicates({ lib, busy, after, compare, open, say }: { lib: Libr
       {all.length > shown && <Button onClick={() => setShown(shown + 40)}>{tr('Show more')}</Button>}
       {asking && <Dialog title={tr('Delete all exact copies?')} onClose={() => setAsking(false)}><form onSubmit={(e) => { e.preventDefault(); setAsking(false); run(exact.map((g) => ({ keep: g.rows[0].id, drop: g.rows.slice(1).map((r) => r.id) })), true); }}>
         <p>{trn('Up to {n} files ({size}) go to the Recycle Bin. One of each stays, with all the plays and favorites. Each copy is checked byte by byte first, so this can take a while.', exact.reduce((n, g) => n + g.rows.length - 1, 0), { size: bytes(exact.reduce((n, g) => n + spare(g), 0)) })}</p>
-        <div className="hz-row"><Button variant="danger" type="submit" autoFocus>{tr('Delete')}</Button><Button onClick={() => setAsking(false)}>{tr('Keep')}</Button></div></form></Dialog>}
+        <div className="hz-row"><Button variant="danger" type="submit">{tr('Delete')}</Button><Button autoFocus onClick={() => setAsking(false)}>{tr('Keep')}</Button></div></form></Dialog>}
     </div>
   );
 }

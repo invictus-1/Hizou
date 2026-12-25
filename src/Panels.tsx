@@ -12,7 +12,7 @@ import { TagBox } from './Tags';
 import { Vault } from './Vault';
 import type { VaultJob } from './vaultText';
 import { stored } from './Store';
-import { Button, cx, Dialog, Icon, IconButton, Pick, Ticker, useSaved } from './ui';
+import { Button, cx, Dialog, Icon, IconButton, Pick, Ticker, useSaved, useOver } from './ui';
 import { editable } from './edit/Editor';
 import { SURPRISE, WORLDS } from './worlds';
 import { trx } from './rich';
@@ -191,6 +191,7 @@ export function Viewer({ lib, rows, start, show, onClose, say, edit }: { lib: Li
   const last = useRef(0);
   const go = (by: number) => setI((n) => Math.max(0, Math.min(rows.length - 1, n + by)));
   const shell = useRef<HTMLDivElement>(null);
+  useOver(shell);
   const page = () => { const b = shell.current!.getBoundingClientRect(); return new DOMRect(b.x, b.y + 44, b.width, b.height - 44 - (shell.current!.querySelector<HTMLElement>('.hz-film')?.offsetHeight ?? 0)); };
   useLayoutEffect(() => { if (!show) grow(rows[start], page()); return settle; }, []);
   useEffect(() => { if (i !== start || strip) settle(); }, [i, strip]);
@@ -249,7 +250,7 @@ export function Viewer({ lib, rows, start, show, onClose, say, edit }: { lib: Li
     if (el) setI(Number(el.dataset.p));
   };
   return (
-    <div ref={shell} className={cx('hz-viewer', on && 'hz-show', quiet && 'hz-quiet')} role="dialog" aria-label={tr('Image viewer')}>
+    <div ref={shell} tabIndex={-1} className={cx('hz-viewer', on && 'hz-show', quiet && 'hz-quiet')} role="dialog" aria-label={tr('Image viewer')}>
       <div className="hz-viewer-bar">
         <IconButton icon="back" label={tr('Back (Esc)')} onClick={close} /><span className="hz-viewer-name">{label(r)}</span><span className="hz-viewer-n">{i + 1} / {rows.length}</span>
         {on && <Pick label="" value={pace} options={PACES as Record<string, string>} onChange={setPace} />}
@@ -354,7 +355,7 @@ export function Welcome({ busy, after, addFolder, say }: { busy: boolean; after:
 /* ---------- Settings ---------- */
 /** Colours only, with the storehouse's doors. */
 export const THEMES: Record<string, string> = { light: tr('Light'), midnight: tr('Midnight'), oled: tr('True black'), forest: tr('Forest'), plum: tr('Plum'), nightshade: tr('Nightshade'), paper: tr('Paper'), rose: tr('Rose') };
-const KEYS: Array<[string, string]> = [[tr('1 to 6'), tr('On the home page, go through that door')], ['R', tr('Surprise me: open something at random')], [tr('Right-click'), tr('Anywhere: go to Settings or any other page')], [keys('Ctrl+F'), tr('Search')], [tr('Arrows, Enter'), tr('Move around and open')], ['I', tr('Details')], [tr('Alt+←, mouse back'), tr('Go back')], [tr('Ctrl or Shift+click'), tr('Select files to tag (Ctrl+A for all)')], [tr('Ctrl+C, or drag'), tr('Copy files into another app')], [tr('Middle-click'), tr('Open a video in a tab, for later')], ['W', tr('The wall: every video in sight plays its preview')], [tr('Ctrl+Tab, Ctrl+1 to 9'), tr('To the videos in tabs')], [keys('Ctrl+Shift+T'), tr('Open the last closed tab again')], [tr('Delete||key'), tr("To the Recycle Bin, or the vault's own for encrypted files")], [tr('-tag||typed into the search: a minus and a tag'), tr('In search, leaves a tag out')], ['F9', tr('Hide: close every video, lock, shut the gates and minimize')],
+const KEYS: Array<[string, string]> = [[tr('1 to 6'), tr('On the home page, go through that door')], ['R', tr('Surprise me: open something at random')], [tr('Right-click'), tr('Anywhere: go to Settings or any other page')], [keys('Ctrl+F'), tr('Search')], [tr('Arrows, Enter'), tr('Move around and open')], ['I', tr('Details')], [tr('Alt+←, mouse back'), tr('Go back')], [tr('Space||key'), tr("Select the file you're on")], [tr('Ctrl or Shift+click'), tr('Select files to tag (Ctrl+A for all)')], [tr('Ctrl+C, or drag'), tr('Copy files into another app')], [tr('Middle-click'), tr('Open a video in a tab, for later')], ['W', tr('The wall: every video in sight plays its preview')], [tr('Ctrl+Tab, Ctrl+1 to 9'), tr('To the videos in tabs')], [keys('Ctrl+Shift+T'), tr('Open the last closed tab again')], [tr('Delete||key'), tr("To the Recycle Bin, or the vault's own for encrypted files")], [tr('-tag||typed into the search: a minus and a tag'), tr('In search, leaves a tag out')], ['F9', tr('Hide: close every video, lock, shut the gates and minimize')],
   [tr('Space||key'), tr('Play or pause')], ['← →', tr('5 seconds (Ctrl: 1 minute)')], [', .', tr('One frame')], [tr('Page Up / Down'), tr('Previous or next video')], [keys('Ctrl+Tab, Alt+→'), tr('Next tab (Ctrl+Shift+Tab, Alt+←: the one before)')], [tr('Ctrl+1 to 9'), tr('To that tab')], [tr('Alt+Shift+← →, or drag'), tr('Move the tab')], [tr('Ctrl+W, middle-click'), tr('Close a tab (right-click it for more)')], [keys('Ctrl+T'), tr('To the library, to open more. The video waits')], ['T', tr('The little pictures under the video, on or off')], ['A', tr('Autoplay: the next video plays when one ends')], [tr('R, in the player'), tr('Repeat: each video starts again when it ends')], [tr('Esc||key'), tr('Back to the library. Your tabs stay open')], [keys('O / Shift+O'), tr('Count, or take one back')], [tr('F, double-click'), tr('Fullscreen')], ['V / B', tr('Subtitles / audio track')], ['[ ]', tr('Speed')], ['P', tr('Image viewer: slideshow')], ['S', tr('Image viewer: scroll all pages. Comparing: slider')], [tr('Ctrl+wheel'), tr('Image viewer: zoom, then drag to move')]];
 
 export type Update = { current: string; ready: string | null; checked: number | null; auto: boolean };

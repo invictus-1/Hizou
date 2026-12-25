@@ -72,7 +72,7 @@ function Tree({ f, depth, view, go, openIds, toggle, menu }: { f: Folder; depth:
     <>
       <div className={cx('hz-nav hz-tree', on && 'on')} style={{ paddingLeft: 4 + depth * 14 }} onContextMenu={(e) => { if (f.safe === 1) { e.preventDefault(); menu(f, e.clientX, e.clientY); } }}>
         <button type="button" className={cx('hz-twist', isOpen && 'open')} style={{ visibility: f.kids.length ? 'visible' : 'hidden' }} aria-label={isOpen ? tr('Close {name}', { name: f.name }) : tr('Open {name}', { name: f.name })} onClick={() => toggle(f.id)}><Icon name="next" size={14} /></button>
-        <button type="button" className="hz-nav-main" title={f.path} onClick={() => go({ t: 'folder', id: f.id })}>{(f.hidden === 1 || (f.safe > 0 && f.parent == null)) && <Icon name="lock" size={14} />}<span>{f.name}</span><em>{(f.videos + f.images).toLocaleString(lang)}</em></button>
+        <button type="button" className="hz-nav-main" aria-current={on ? 'page' : undefined} title={f.path} onClick={() => go({ t: 'folder', id: f.id })}>{(f.hidden === 1 || (f.safe > 0 && f.parent == null)) && <Icon name="lock" size={14} />}<span>{f.name}</span><em>{(f.videos + f.images).toLocaleString(lang)}</em></button>
       </div>
       {isOpen && f.kids.map((k) => <Tree key={k.id} {...{ view, go, openIds, toggle, menu }} f={k} depth={depth + 1} />)}
     </>
@@ -568,25 +568,25 @@ export default function App() {
       <nav className="hz-side">
         <div className="hz-side-scroll">
           <button type="button" className="hz-nav hz-home" onClick={() => setHome(true)}><b aria-hidden="true">蔵</b><span>{tr('Home')}</span></button>
-          {NAV.map(([t, icon, name]) => <button key={t} type="button" className={cx('hz-nav', view.t === t && 'on')} onClick={() => go({ t } as View)}><Icon name={icon} /><span>{name}</span></button>)}
-          {pinned.map((t) => <button key={t.id} type="button" className={cx('hz-nav hz-pinned', view.t === 'tag' && view.id === t.id && 'on')} onClick={() => go({ t: 'tag', id: t.id })}><span>{t.name}</span><em>{t.n.toLocaleString(lang)}</em></button>)}
-          <div className="hz-head"><button type="button" className={cx('hz-nav', view.t === 'folders' && 'on')} onClick={() => go({ t: 'folders' })}><Icon name="folder" /><span>{tr('Folders')}</span></button>
+          {NAV.map(([t, icon, name]) => <button key={t} type="button" className={cx('hz-nav', view.t === t && 'on')} aria-current={view.t === t ? 'page' : undefined} onClick={() => go({ t } as View)}><Icon name={icon} /><span>{name}</span></button>)}
+          {pinned.map((t) => <button key={t.id} type="button" className={cx('hz-nav hz-pinned', view.t === 'tag' && view.id === t.id && 'on')} aria-current={view.t === 'tag' && view.id === t.id ? 'page' : undefined} onClick={() => go({ t: 'tag', id: t.id })}><span>{t.name}</span><em>{t.n.toLocaleString(lang)}</em></button>)}
+          <div className="hz-head"><button type="button" className={cx('hz-nav', view.t === 'folders' && 'on')} aria-current={view.t === 'folders' ? 'page' : undefined} onClick={() => go({ t: 'folders' })}><Icon name="folder" /><span>{tr('Folders')}</span></button>
             <IconButton icon="plus" label={tr('Add folders')} onClick={addFolder} /></div>
           {lib.top.map((f) => <Tree key={f.id} f={f} depth={0} view={view} go={go} menu={(f, x, y) => setFolderMenu({ f, x, y })} openIds={new Set(tree)} toggle={(id) => setTree(tree.includes(id) ? tree.filter((x) => x !== id) : [...tree, id])} />)}
           {lib.collections.length + lib.smart.length > 0 && <div className="hz-label">{tr('Collections')}</div>}
-          {lib.smart.map((s) => <button key={'s' + s.id} type="button" className={cx('hz-nav', view.t === 'smart' && view.id === s.id && 'on')} title={tr('Right-click to rename or delete')} onClick={() => { setFilter(NO_FILTER); go({ t: 'smart', id: s.id }); }}
+          {lib.smart.map((s) => <button key={'s' + s.id} type="button" className={cx('hz-nav', view.t === 'smart' && view.id === s.id && 'on')} aria-current={view.t === 'smart' && view.id === s.id ? 'page' : undefined} title={tr('Right-click to rename or delete')} onClick={() => { setFilter(NO_FILTER); go({ t: 'smart', id: s.id }); }}
             onContextMenu={(e) => { e.preventDefault(); setSmartMenu({ s, x: e.clientX, y: e.clientY }); }}><Icon name="spark" /><span>{s.name}</span></button>)}
-          {lib.collections.map((c) => <button key={c.id} type="button" className={cx('hz-nav', view.t === 'collection' && view.id === c.id && 'on')} onClick={() => go({ t: 'collection', id: c.id })}><Icon name="stack" /><span>{c.name}</span></button>)}
+          {lib.collections.map((c) => <button key={c.id} type="button" className={cx('hz-nav', view.t === 'collection' && view.id === c.id && 'on')} aria-current={view.t === 'collection' && view.id === c.id ? 'page' : undefined} onClick={() => go({ t: 'collection', id: c.id })}><Icon name="stack" /><span>{c.name}</span></button>)}
         </div>
         {job && <div className="hz-job"><span>{said(job.what)}{job.total > 0 && ` ${job.done.toLocaleString(lang)} / ${job.total.toLocaleString(lang)}`}</span><i style={{ width: job.total ? `${(job.done / job.total) * 100}%` : '100%' }} /></div>}
         {vault && <button type="button" className="hz-job" onClick={() => go({ t: 'settings' })}><span>{vaultText(vault)}</span><i style={{ width: `${vaultPart(vault)}%` }} /></button>}
         {tagger.phase && <button type="button" className="hz-job" onClick={() => go({ t: 'tags' })}><span>{taggerText(tagger)}</span><i style={{ width: `${(tagger.done / Math.max(1, tagger.total)) * 100}%` }} /></button>}
         <div className="hz-foot">
           {update?.ready && <button type="button" className="hz-nav hz-update" title={tr('Hizou closes, updates and opens again')} onClick={() => invoke('install_update').catch(say)}><Icon name="downward" /><span>{tr('Update to {ready}', { ready: update.ready })}</span></button>}
-          <button type="button" className={cx('hz-nav', view.t === 'duplicates' && 'on')} onClick={() => go({ t: 'duplicates' })}><Icon name="twins" /><span>{tr('Duplicates')}</span></button>
-          <button type="button" className={cx('hz-nav', view.t === 'bin' && 'on')} onClick={() => go({ t: 'bin' })}><Icon name="trash" /><span>{tr('Bin')}</span></button>
-          <button type="button" className={cx('hz-nav', view.t === 'stats' && 'on')} onClick={() => go({ t: 'stats' })}><Icon name="chart" /><span>{tr('Stats')}</span></button>
-          <button type="button" className={cx('hz-nav', view.t === 'settings' && 'on')} onClick={() => go({ t: 'settings' })}><Icon name="settings" /><span>{tr('Settings')}</span></button>
+          <button type="button" className={cx('hz-nav', view.t === 'duplicates' && 'on')} aria-current={view.t === 'duplicates' ? 'page' : undefined} onClick={() => go({ t: 'duplicates' })}><Icon name="twins" /><span>{tr('Duplicates')}</span></button>
+          <button type="button" className={cx('hz-nav', view.t === 'bin' && 'on')} aria-current={view.t === 'bin' ? 'page' : undefined} onClick={() => go({ t: 'bin' })}><Icon name="trash" /><span>{tr('Bin')}</span></button>
+          <button type="button" className={cx('hz-nav', view.t === 'stats' && 'on')} aria-current={view.t === 'stats' ? 'page' : undefined} onClick={() => go({ t: 'stats' })}><Icon name="chart" /><span>{tr('Stats')}</span></button>
+          <button type="button" className={cx('hz-nav', view.t === 'settings' && 'on')} aria-current={view.t === 'settings' ? 'page' : undefined} onClick={() => go({ t: 'settings' })}><Icon name="settings" /><span>{tr('Settings')}</span></button>
           {lib.hasGate && <button type="button" className="hz-nav" title={tr('Closes everything and asks for the password again')} onClick={() => invoke('gate_close')}><Icon name="gate" /><span>{tr('Shut the gates')}</span></button>}
           {lib.hasPin && <button type="button" className="hz-nav" onClick={lock}><Icon name="lock" /><span>{lib.locked ? tr('Unlock') : tr('Lock')}</span></button>}
           {(lib.hasGate || lib.hasPin) && <button type="button" className="hz-nav" title={tr("Waits for a safe end of what's running, locks the library and closes Hizou")} onClick={closeAndLock}><Icon name="close" /><span>{tr('Close and lock')}</span></button>}
@@ -665,7 +665,7 @@ export default function App() {
     </Dialog>}
     {trouble && <VaultTrouble done={trouble} close={() => setTrouble(null)} />}
     {closing && <Dialog title={tr('Hizou closes in a moment')} onClose={() => {}}><p role="status">{said(closing.what)}</p><p>{sentences(tr('Then it locks and closes.'), closing.may && tr("If you don't want to wait, close it now. What isn't done has to be done again."))}</p>
-      <div className="hz-row"><Button variant="primary" onClick={() => stay()}>{tr('Go back')}</Button>{closing.may && <Button variant="danger" onClick={() => invoke('close_lock_answer', { now: true })}>{tr('Close now')}</Button>}</div></Dialog>}
+      <div className="hz-row"><Button variant="primary" autoFocus onClick={() => stay()}>{tr('Go back')}</Button>{closing.may && <Button variant="danger" onClick={() => invoke('close_lock_answer', { now: true })}>{tr('Close now')}</Button>}</div></Dialog>}
     {places && <Menu key={String(!!places.worlds)} x={places.x} y={places.y} items={placeItems(places)} onDone={() => setPlaces(null)} />}
       {asking && <Dialog title={tr('Unlock private folders')} onClose={() => { setAsking(false); setWrong(''); }}>
         <form onSubmit={(e) => { e.preventDefault(); const pin = String(new FormData(e.currentTarget).get('pin')); invoke('unlock', { pin }).then(() => { setAsking(false); setWrong(''); askedKept.current = false; reload(); }, (x) => setWrong(String(x))); }}>

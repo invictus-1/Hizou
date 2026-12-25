@@ -9,7 +9,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { label, type Row } from '../model';
 import { sheetOf, shotsOf, type Shot } from '../Panels';
 import { useBack, useEdges } from '../phone/back';
-import { Button, cx, Dialog, Icon, IconButton } from '../ui';
+import { Button, cx, Dialog, Icon, IconButton, useOver } from '../ui';
 import type { Rect } from '../edit/edit';
 import { useKept, type CutSteps } from '../kept';
 import { leaveNow, useUnsaved } from '../unsaved';
@@ -115,7 +115,8 @@ export function Cutter({ row, start: last, phone, onClose, onSaving, say }: { ro
   };
 
   /* ---------- the handles ---------- */
-  const line = useRef<HTMLDivElement>(null);
+  const line = useRef<HTMLDivElement>(null), shell = useRef<HTMLDivElement>(null);
+  useOver(shell, !phone);
   const placeOf = (e: React.PointerEvent) => { const r = line.current!.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * dur; };
   const ask = (from: number, to: number) => invoke<Point[]>('cut_points', { id: row.id, from: Math.max(0, Math.round(from)), to: Math.round(to) });
   // At the very beginning and end the handles are where Android would go back instead.
@@ -260,7 +261,7 @@ export function Cutter({ row, start: last, phone, onClose, onSaving, say }: { ro
   );
   const playing = !time.paused && !time.end;
   return (
-    <div className={cx('hz-cover hz-cutter', phone && 'phone')} role="dialog" aria-label={tr('Cutting {name}', { name: label(row) })}>
+    <div ref={shell} tabIndex={-1} className={cx('hz-cover hz-cutter', phone && 'phone')} role="dialog" aria-label={tr('Cutting {name}', { name: label(row) })}>
       <div className="hz-editor-bar">
         <IconButton icon="close" label={saving && again ? tr('Stop') : phone ? tr('Close') : tr('Close (Esc)')} onClick={leave} />
         <span className="hz-editor-name">{label(row)}</span>
@@ -310,7 +311,7 @@ export function Cutter({ row, start: last, phone, onClose, onSaving, say }: { ro
       {leaving && (
         <Dialog title={tr('Leave without saving?')} onClose={() => setLeaving(false)}>
           <p>{tr("What you chose for {name} will be lost. The video itself doesn't change.", { name: label(row) })}</p>
-          <div className="hz-row"><Button variant="primary" onClick={() => setLeaving(false)}>{tr('Go on cutting')}</Button><Button variant="danger" onClick={() => kept.done().then(leaving === 'window' ? leaveNow : onClose)}>{leaving === 'window' ? tr('Close Hizou') : tr('Leave')}</Button></div>
+          <div className="hz-row"><Button variant="primary" autoFocus onClick={() => setLeaving(false)}>{tr('Go on cutting')}</Button><Button variant="danger" onClick={() => kept.done().then(leaving === 'window' ? leaveNow : onClose)}>{leaving === 'window' ? tr('Close Hizou') : tr('Leave')}</Button></div>
         </Dialog>
       )}
     </div>

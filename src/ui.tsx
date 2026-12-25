@@ -83,15 +83,55 @@ export function Pick<T extends string>({ label, value, options, onChange }: { la
   );
 }
 
+/** How many open questions switch an element off. The mark is ours, so what the page switches off itself stays off. */
+const offs = new WeakMap<Element, number>();
+const OURS = 'over';
+/** Where the keyboard was before each thing that's open, the nearest first. */
+const befores = new WeakMap<Element, Element[]>();
+
+/** For what lies over the page: the keyboard comes in and stays in, a screen reader hears nothing of what's behind,
+ *  and afterwards the keyboard is back where it was. */
+export function useOver(ref: React.RefObject<HTMLElement>, on = true) {
+  const [from] = useState<Element[]>(() => {
+    const a = document.activeElement;
+    if (!a || a === document.body) return [];
+    const under = a.closest('.hz-cover,.hz-viewer');
+    return [a, ...((under && befores.get(under)) ?? [])];
+  });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!on || !el) return;
+    befores.set(el, from);
+    const behind: Element[] = [];
+    for (let at: Element = el; at !== document.body && at.parentElement; at = at.parentElement)
+      for (const x of at.parentElement.children) {
+        // What's announced has to stay to be heard.
+        if (x === at || x.matches('script,style,[role=status],[role=alert]') || (x.hasAttribute('inert') && x.getAttribute('inert') !== OURS)) continue;
+        offs.set(x, (offs.get(x) ?? 0) + 1); x.setAttribute('inert', OURS); behind.push(x);
+      }
+    if (!el.contains(document.activeElement)) (el.querySelector<HTMLElement>('[role=dialog]') ?? el).focus({ preventScroll: true });
+    return () => {
+      for (const x of behind) { const n = (offs.get(x) ?? 1) - 1; offs.set(x, n); if (!n && x.getAttribute('inert') === OURS) x.removeAttribute('inert'); }
+      queueMicrotask(() => {
+        if (document.activeElement && document.activeElement !== document.body) return;
+        const to = from.find((x) => x.isConnected && !x.closest('[inert]'));
+        // Among the cards it goes to the one you're on now: in the viewer you may have gone on to another.
+        (to?.matches('.hz-card,.hz-line') ? document.querySelector<HTMLElement>('.hz-card.hz-focus,.hz-line.hz-focus') : to as HTMLElement | undefined)?.focus({ preventScroll: true });
+      });
+    };
+  }, [on]);
+}
+
 export type MenuItem = { icon: IconName; label: string; keys?: string; run: () => void } | '-';
 export function Menu({ x, y, items, onDone }: { x: number; y: number; items: MenuItem[]; onDone: () => void }) {
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useRef<HTMLDivElement>(null), cover = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState({ left: x, top: y });
   useLayoutEffect(() => {
     const b = ref.current!.getBoundingClientRect();
     setAt({ left: Math.max(8, Math.min(x, innerWidth - b.width - 8)), top: Math.max(8, Math.min(y, innerHeight - b.height - 8)) });
     ref.current!.querySelector('button')?.focus();
   }, [x, y]);
+  useOver(cover);
   const move = (e: React.KeyboardEvent) => {
     e.stopPropagation();
     if (e.key === 'Escape') return onDone();
@@ -101,7 +141,7 @@ export function Menu({ x, y, items, onDone }: { x: number; y: number; items: Men
     all[(all.indexOf(document.activeElement as HTMLButtonElement) + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length].focus();
   };
   return (
-    <div className="hz-cover" onMouseDown={(e) => { if (e.target === e.currentTarget) onDone(); }} onContextMenu={(e) => { e.preventDefault(); onDone(); }}>
+    <div ref={cover} className="hz-cover" onMouseDown={(e) => { if (e.target === e.currentTarget) onDone(); }} onContextMenu={(e) => { e.preventDefault(); onDone(); }}>
       <div ref={ref} className="gz-menu hz-menu" role="menu" style={at} onKeyDown={move}>
         {items.map((it, i) => it === '-' ? <div key={i} className="gz-menu-sep" /> : (
           <button key={i} type="button" role="menuitem" className="gz-menu-item" onClick={() => { onDone(); it.run(); }}>
@@ -114,8 +154,10 @@ export function Menu({ x, y, items, onDone }: { x: number; y: number; items: Men
 }
 
 export function Dialog({ title, children, onClose }: { title: string; children: React.ReactNode; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useOver(ref);
   return (
-    <div className="hz-cover hz-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') onClose(); }}>
+    <div ref={ref} className="hz-cover hz-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Escape') onClose(); }}>
       <div className="hz-dialog" tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}><div className="gz-panel-title">{title}</div>{children}</div>
     </div>
   );

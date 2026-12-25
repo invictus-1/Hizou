@@ -6,7 +6,7 @@ import { invoke } from '@tauri-apps/api/core';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { label, type Row } from '../model';
 import { useBack, useEdges } from '../phone/back';
-import { Button, cx, Dialog, Icon, IconButton, type IconName } from '../ui';
+import { Button, cx, Dialog, Icon, IconButton, type IconName, useOver } from '../ui';
 import { centredRect, CropOverlay } from './Crop';
 import { Adjust, adjustParams, encode, Edits, hasAdjust, isDirty, NO_ADJUST, NO_EDITS, Rect, renderGeometry } from './edit';
 import { moves } from './moving';
@@ -160,7 +160,8 @@ export function Editor({ row, start, phone, onClose, onSaved, say }: { row: Row;
   }, []);
 
   // Where the picture goes on the screen.
-  const stage = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null), shell = useRef<HTMLDivElement>(null);
+  useOver(shell, !phone);
   const [box, setBox] = useState({ w: 0, h: 0 });
   useLayoutEffect(() => {
     const el = stage.current!, see = () => setBox({ w: el.clientWidth, h: el.clientHeight });
@@ -198,7 +199,7 @@ export function Editor({ row, start, phone, onClose, onSaved, say }: { row: Row;
   const h = past.current;
 
   return (
-    <div className={cx('hz-cover hz-editor', phone && 'phone')} role="dialog" aria-label={tr('Editing {name}', { name: label(row) })}>
+    <div ref={shell} tabIndex={-1} className={cx('hz-cover hz-editor', phone && 'phone')} role="dialog" aria-label={tr('Editing {name}', { name: label(row) })}>
       <div className="hz-editor-bar">
         <IconButton icon="close" label={phone ? tr('Close') : tr('Close (Esc)')} onClick={leave} />
         <span className="hz-editor-name">{label(row)}</span>
@@ -274,7 +275,7 @@ export function Editor({ row, start, phone, onClose, onSaved, say }: { row: Row;
       {leaving && (
         <Dialog title={tr('Leave without saving?')} onClose={() => setLeaving(false)}>
           <p>{tr('Your changes to {name} will be lost.', { name: label(row) })}</p>
-          <div className="hz-row"><Button variant="primary" onClick={() => setLeaving(false)}>{tr('Keep editing')}</Button><Button variant="danger" onClick={() => kept.done().then(leaving === 'window' ? leaveNow : onClose)}>{leaving === 'window' ? tr('Close Hizou') : tr('Leave')}</Button></div>
+          <div className="hz-row"><Button variant="primary" autoFocus onClick={() => setLeaving(false)}>{tr('Keep editing')}</Button><Button variant="danger" onClick={() => kept.done().then(leaving === 'window' ? leaveNow : onClose)}>{leaving === 'window' ? tr('Close Hizou') : tr('Leave')}</Button></div>
         </Dialog>
       )}
     </div>

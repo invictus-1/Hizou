@@ -4,7 +4,7 @@ import { open as pickFolder } from '@tauri-apps/plugin-dialog';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { bytes, dateTime, fileUrl, label, type Library, type Row } from './model';
 import type { Say } from './Panels';
-import { Button, cx, Dialog, Icon, IconButton } from './ui';
+import { Button, cx, Dialog, Icon, IconButton, useOver } from './ui';
 import { sentences, tr, trn } from './words';
 
 /* ---------- zooming ---------- */
@@ -41,7 +41,8 @@ export function Compare({ lib, rows, onClose, drop, fav }: { lib: Library; rows:
   const zoom = useZoom();
   const [split, setSplit] = useState(false);
   const [cut, setCut] = useState(50);
-  const box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null), shell = useRef<HTMLDivElement>(null);
+  useOver(shell);
   const sliding = split && rows.length === 2;
   const most = Math.max(...rows.map((r) => r.w * r.h)), heaviest = Math.max(...rows.map((r) => r.size));
   useEffect(() => {
@@ -62,7 +63,7 @@ export function Compare({ lib, rows, onClose, drop, fav }: { lib: Library; rows:
       <i /><IconButton icon={r.fav ? 'heart-on' : 'heart'} label={r.fav ? tr('Remove from favorites') : tr('Add to favorites')} onClick={() => fav(r)} /><IconButton icon="trash" label={tr('Delete {name}', { name: label(r) })} onClick={() => drop(r)} /></div>
   );
   return (
-    <div className="hz-viewer hz-cmp" role="dialog" aria-label={tr('Compare images')}>
+    <div ref={shell} tabIndex={-1} className="hz-viewer hz-cmp" role="dialog" aria-label={tr('Compare images')}>
       <div className="hz-viewer-bar"><IconButton icon="back" label={tr('Back (Esc)')} onClick={onClose} /><span className="hz-viewer-name">{tr('Compare')}</span>
         <span className="hz-viewer-n">{Math.round(zoom.at.k * 100)}%</span>
         {zoom.at.k > 1 && <IconButton icon="undo" label={tr('Fit again (0)')} onClick={zoom.reset} />}
@@ -113,6 +114,6 @@ export function Delete({ rows, onClose, after, say }: { rows: Row[]; onClose: ()
       <p>{sentences(inVault === n ? trn("They go to the vault's bin, which keeps them for 30 days ({size}).", n, { size })
         : inVault ? trn("They go to the Recycle Bin, or to the vault's own bin for 30 days if they're only in Hizou ({size}).", n, { size }) : trn('They go to the Recycle Bin ({size}).', n, { size }),
         trn('Plays, counts and tags are kept, and come back if you restore them.', n))}</p>
-      <div className="hz-row"><Button variant="danger" type="submit" autoFocus disabled={busy}>{tr('Delete')}</Button><Button onClick={onClose}>{tr('Keep')}</Button></div></form></Dialog>
+      <div className="hz-row"><Button variant="danger" type="submit" disabled={busy}>{tr('Delete')}</Button><Button autoFocus onClick={onClose}>{tr('Keep')}</Button></div></form></Dialog>
   );
 }

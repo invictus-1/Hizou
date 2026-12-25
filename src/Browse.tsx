@@ -19,8 +19,16 @@ const middle = (acts: React.MutableRefObject<Acts>, i: number) => ({
 /** Dragging a file carries it out of Hizou, into a chat or a folder. */
 const drag = (acts: React.MutableRefObject<Acts>, i: number) => (ev: React.DragEvent) => { ev.preventDefault(); acts.current.drag(i); };
 
-const Card = memo(function Card({ lib, e, i, focus, on, selecting, sort, acts, x, y, w, pic, live, go }: {
-  lib: Library; e: Entry; i: number; focus: boolean; on: boolean; selecting: boolean; sort: SortKey; acts: React.MutableRefObject<Acts>; x: number; y: number; w: number; pic: number; /** On the wall: what plays here, and whether it moves. */ live: Live; go: boolean;
+type At = React.MutableRefObject<(i: number) => void>;
+/** What a screen reader hears of a card: which of how many, and whether it's selected. The keyboard is really on the one
+ *  you're on. A card reached with Tab becomes that one; a mouse button that goes down doesn't move anything yet. */
+const told = (i: number, n: number, stop: boolean, focus: boolean, on: boolean, at: At) => ({
+  role: 'option', tabIndex: stop ? 0 : -1, 'aria-selected': on, 'aria-posinset': i + 1, 'aria-setsize': n,
+  onFocus: (ev: React.FocusEvent) => { if (!focus && ev.target === ev.currentTarget && ev.target.matches(':focus-visible')) at.current(i); },
+});
+
+const Card = memo(function Card({ lib, e, i, n, stop, focus, on, selecting, sort, acts, at, x, y, w, pic, live, go }: {
+  lib: Library; e: Entry; i: number; /** Of so many. */ n: number; /** The one card Tab stops at. */ stop: boolean; focus: boolean; on: boolean; selecting: boolean; sort: SortKey; acts: React.MutableRefObject<Acts>; at: At; x: number; y: number; w: number; pic: number; /** On the wall: what plays here, and whether it moves. */ live: Live; go: boolean;
 }) {
   const [hover, setHover] = useState(false);
   const timer = useRef(0);
@@ -34,7 +42,7 @@ const Card = memo(function Card({ lib, e, i, focus, on, selecting, sort, acts, x
     ? [e.folder.videos && many(e.folder.videos, 'video'), e.folder.images && many(e.folder.images, 'image')].filter(Boolean).join(', ')
     : [fact, e.row.plays > 0 && sort !== 'plays' && many(e.row.plays, 'play'), e.row.o > 0 && sort !== 'o' && `O ${e.row.o}`].filter(Boolean).join(' · ');
   return (
-    <div className={cx('hz-card', focus && 'hz-focus', on && 'hz-on', e.folder && 'hz-card-folder')} style={{ transform: `translate(${x}px,${y}px)`, width: w }} data-i={i} data-file={e.row?.id} role="button" aria-label={e.folder ? e.folder.name : label(e.row)} aria-pressed={selecting ? on : undefined}
+    <div className={cx('hz-card', focus && 'hz-focus', on && 'hz-on', e.folder && 'hz-card-folder')} style={{ transform: `translate(${x}px,${y}px)`, width: w }} data-i={i} data-file={e.row?.id} {...told(i, n, stop, focus, on, at)} aria-label={e.folder ? e.folder.name : label(e.row)}
       draggable={!!e.row} onDragStart={drag(acts, i)} {...middle(acts, i)} onClick={(ev) => click(acts.current, i, e, selecting)(ev)} onContextMenu={(ev) => { ev.preventDefault(); acts.current.menu(i, ev.clientX, ev.clientY); }}
       onMouseEnter={() => { if (e.row && e.row.media & 2) timer.current = window.setTimeout(() => setHover(true), 120); }}
       onMouseLeave={() => { clearTimeout(timer.current); setHover(false); }}>
@@ -47,7 +55,7 @@ const Card = memo(function Card({ lib, e, i, focus, on, selecting, sort, acts, x
         {e.row?.video && <span className="hz-badge">{[quality(e.row), e.row.dur > 0 && clock(e.row.dur)].filter(Boolean).join('  ')}</span>}
         {e.row?.fav && <span className="hz-fav"><Icon name="heart-on" size={16} /></span>}
         {e.row && e.row.resume > 5 && e.row.dur > 0 && <span className="hz-left"><i style={{ width: `${Math.min(100, (e.row.resume / e.row.dur) * 100)}%` }} /></span>}
-        {e.row && <button type="button" className={cx('hz-tick', (on || selecting) && 'hz-tick-on')} tabIndex={-1} aria-label={tr('Select')} title={tr('Select')} onClick={(ev) => { ev.stopPropagation(); acts.current.pick(i, ev.shiftKey); }}>{on && <Icon name="check" size={16} />}</button>}
+        {e.row && <button type="button" className={cx('hz-tick', (on || selecting) && 'hz-tick-on')} tabIndex={-1} role="checkbox" aria-checked={on} aria-label={tr('Select {name}', { name: label(e.row) })} title={tr('Select')} onClick={(ev) => { ev.stopPropagation(); acts.current.pick(i, ev.shiftKey); }}>{on && <Icon name="check" size={16} />}</button>}
         {e.row && <button type="button" className="hz-more" tabIndex={-1} aria-label={tr('Details')} title={tr('Details')} onClick={(ev) => { ev.stopPropagation(); acts.current.info(i); }}><Icon name="info" /></button>}
       </div>
       <div className="hz-name" title={e.folder ? e.folder.name : e.row.name}>{e.folder ? e.folder.name : label(e.row)}</div>
@@ -58,10 +66,10 @@ const Card = memo(function Card({ lib, e, i, focus, on, selecting, sort, acts, x
 
 const COLUMNS: Array<[SortKey | 'where', string]> = [['name', tr('Name')], ['where', tr('Folder')], ['modified', tr('Modified')], ['created', tr('Created')], ['added', tr('Added')], ['dur', tr('Length')], ['size', tr('Size')], ['plays', tr('Plays')], ['o', 'O'], ['played', tr('Last played')]];
 
-const Line = memo(function Line({ lib, e, i, focus, on, selecting, acts, style }: { lib: Library; e: Entry; i: number; focus: boolean; on: boolean; selecting: boolean; acts: React.MutableRefObject<Acts>; style: React.CSSProperties }) {
+const Line = memo(function Line({ lib, e, i, n, stop, focus, on, selecting, acts, at, style }: { lib: Library; e: Entry; i: number; n: number; stop: boolean; focus: boolean; on: boolean; selecting: boolean; acts: React.MutableRefObject<Acts>; at: At; style: React.CSSProperties }) {
   const x = e.row ?? e.folder, r = e.row ?? e.folder.cover, src = r && coverUrl(lib, r);
   return (
-    <div className={cx('hz-line', focus && 'hz-focus', on && 'hz-on')} style={style} data-i={i} role="button" draggable={!!e.row} onDragStart={drag(acts, i)} {...middle(acts, i)} onClick={(ev) => click(acts.current, i, e, selecting)(ev)}
+    <div className={cx('hz-line', focus && 'hz-focus', on && 'hz-on')} style={style} data-i={i} {...told(i, n, stop, focus, on, at)} draggable={!!e.row} onDragStart={drag(acts, i)} {...middle(acts, i)} onClick={(ev) => click(acts.current, i, e, selecting)(ev)}
       onContextMenu={(ev) => { ev.preventDefault(); acts.current.menu(i, ev.clientX, ev.clientY); }}>
       <span className="hz-line-name"><span className="hz-mini">{e.folder ? <Icon name="folder" /> : src && <img src={src} alt="" decoding="async" draggable={false} />}</span><b>{e.folder ? e.folder.name : label(e.row)}</b></span>
       <span>{e.row ? lib.folders.get(e.row.folder)?.name : many(e.folder.videos + e.folder.images, 'file')}</span>
@@ -83,6 +91,10 @@ export function Browse({ lib, list, place, size, shapes, mode, sort, onSort, act
   const [top, setTop] = useState(0);
   const live = useRef(acts);
   live.current = acts;
+  const at = useRef(setFocus);
+  at.current = setFocus;
+  /** The card the keyboard goes to as soon as it's in the page. */
+  const want = useRef(-1);
 
   useLayoutEffect(() => {
     const el = ref.current!;
@@ -118,12 +130,21 @@ export function Browse({ lib, list, place, size, shapes, mode, sort, onSort, act
   useEffect(() => {
     const was = on.current, now = list[focus];
     on.current = now;
+    // The keyboard follows if it's among the cards, or nowhere (a picture was closed).
+    const a = document.activeElement;
+    if (now && calm && (!a || a === document.body || ref.current!.contains(a))) want.current = focus;
     // Moved along with a list that changed: no need to jump after it.
     if (!now || !box.w || (was && same(was, now))) return;
     const el = ref.current!, r = p.rowOf(focus), y = p.top(r);
     if (y < el.scrollTop) el.scrollTop = r ? y - GAP : 0;
     else if (y + p.tall(r) > el.scrollTop + box.h) el.scrollTop = y + p.tall(r) - box.h;
   }, [focus]);
+  useEffect(() => {
+    if (want.current < 0) return;
+    const card = want.current === focus && !document.querySelector('.hz-cover,.hz-viewer') ? ref.current!.querySelector<HTMLElement>(`[data-i="${focus}"]`) : null;
+    if (card) card.focus({ preventScroll: true });
+    if (card || want.current !== focus) want.current = -1;
+  });
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest('input,select,textarea,.hz-cover,.hz-viewer') || document.querySelector('.hz-cover,.hz-viewer') || e.ctrlKey || e.altKey) return;
@@ -140,7 +161,8 @@ export function Browse({ lib, list, place, size, shapes, mode, sort, onSort, act
           case 'End': return list.length - 1;
         }
       };
-      if (/^(Arrow|Page|Home|End)/.test(e.key) && list.length) { e.preventDefault(); setFocus(focus < 0 || focus >= list.length ? 0 : Math.max(0, Math.min(list.length - 1, to() ?? focus))); }
+      if (/^(Arrow|Page|Home|End)/.test(e.key) && list.length) { e.preventDefault(); const n = focus < 0 || focus >= list.length ? 0 : Math.max(0, Math.min(list.length - 1, to() ?? focus)); if (n === focus) ref.current!.querySelector<HTMLElement>(`[data-i="${n}"]`)?.focus({ preventScroll: true }); else { want.current = n; setFocus(n); } }
+      else if (e.key === ' ' && calm && list[focus] && !(e.target as HTMLElement).closest('button')) { e.preventDefault(); if (list[focus].row) live.current.pick(focus, e.shiftKey); }
       else if (e.key === 'Enter' && focus >= 0 && !(e.target as HTMLElement).closest('button')) live.current.open(focus);
       else if ((e.key === 'i' || e.key === 'I') && list[focus]?.row) live.current.info(focus);
     };
@@ -163,15 +185,16 @@ export function Browse({ lib, list, place, size, shapes, mode, sort, onSort, act
   const shown: React.ReactNode[] = [];
   if (box.w && list.length) {
     let films = 0;
-    const selecting = picked.size > 0;
-    for (let r = Math.max(0, rowAt(p, top) - 2), last = Math.min(p.rows - 1, rowAt(p, top + box.h) + 2); r <= last; r++) {
+    const selecting = picked.size > 0, first = Math.max(0, rowAt(p, top) - 2), last = Math.min(p.rows - 1, rowAt(p, top + box.h) + 2);
+    const row = focus >= 0 && focus < list.length ? p.rowOf(focus) : -1, stop = row >= first && row <= last ? focus : p.first(inSight[0]);
+    for (let r = first; r <= last; r++) {
       p.cells(r).forEach(([x, w], c) => {
         const i = p.first(r) + c, e = list[i], k = e.row ? 'f' + e.row.id : 'd' + e.folder.id, on = !!e.row && picked.has(e.row.id);
         const as: Live = wall && mode !== 'list' && i >= span.from && i <= span.to ? liveAs(e.row, films) : '';
         if (as === 'film') films++;
         shown.push(mode === 'list'
-          ? <Line key={k} {...{ lib, e, i, on, selecting }} focus={i === focus} acts={live} style={{ transform: `translateY(${p.top(r)}px)` }} />
-          : <Card key={k} {...{ lib, e, i, on, selecting, x, w }} y={p.top(r)} pic={p.pic(r)} sort={sort.by} focus={i === focus} acts={live} live={as} go={go} />);
+          ? <Line key={k} {...{ lib, e, i, on, selecting, at }} n={list.length} stop={i === stop} focus={i === focus} acts={live} style={{ transform: `translateY(${p.top(r)}px)` }} />
+          : <Card key={k} {...{ lib, e, i, on, selecting, at, x, w }} n={list.length} stop={i === stop} y={p.top(r)} pic={p.pic(r)} sort={sort.by} focus={i === focus} acts={live} live={as} go={go} />);
       });
     }
   }
@@ -180,7 +203,7 @@ export function Browse({ lib, list, place, size, shapes, mode, sort, onSort, act
       {mode === 'list' && <div className="hz-line hz-line-head">{COLUMNS.map(([k, name]) => k === 'where' ? <span key={k}>{name}</span> : (
         <button key={k} type="button" title={tr('Sort by {what}', { what: lang === 'en' ? SORTS[k].toLowerCase() : SORTS[k] })} aria-pressed={sort.by === k} onClick={() => onSort(k)}>{name}{sort.by === k && <Icon name={sort.desc ? 'downward' : 'up'} size={12} />}</button>))}</div>}
       <div ref={ref} className="hz-scroll" onScroll={(e) => { const t = e.currentTarget.scrollTop; scrolls.set(place, t); setTop(t); }}>
-        <div className={cx('hz-space', mode === 'flow' && 'hz-flow')} style={{ height: p.height }}>{shown}</div>
+        <div className={cx('hz-space', mode === 'flow' && 'hz-flow')} role="listbox" aria-multiselectable="true" aria-label={tr('Files')} style={{ height: p.height }}>{shown}</div>
       </div>
     </div>
   );

@@ -142,7 +142,7 @@ export function TagsPage({ lib, now, go, refresh, say }: { lib: Library; now: Ta
         <div className="hz-row"><Button variant="primary" type="submit" autoFocus>{tr('Tag again')}</Button><Button onClick={() => setAgain(false)}>{tr('Cancel')}</Button></div></form></Dialog>}
       {clearing && <Dialog title={trn('Remove {n} Stash tags?', status?.stash ?? 0)} onClose={() => setClearing(false)}><form onSubmit={(e) => { e.preventDefault(); setClearing(false); run('clear_stash_tags', {}, tr('The old Stash tags are gone.')); }}>
         <p>{tr('They come off every file. Tags you add in Hizou and automatic ones stay, and so do plays, markers and everything else.')}</p>
-        <div className="hz-row"><Button variant="danger" type="submit" autoFocus>{tr('Remove them')}</Button><Button onClick={() => setClearing(false)}>{tr('Keep them')}</Button></div></form></Dialog>}
+        <div className="hz-row"><Button variant="danger" type="submit">{tr('Remove them')}</Button><Button autoFocus onClick={() => setClearing(false)}>{tr('Keep them')}</Button></div></form></Dialog>}
     </div>
   );
 }
