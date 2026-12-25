@@ -2,6 +2,7 @@
 //   node tests/reopen.mjs <exe> <work> [rounds]   (exe: npx tauri build --debug --no-bundle; work: a test folder)
 // A: the page never asks for the window (HIZOU_TEST_NO_SHOW): it must still come up after ~10 s.
 // B: close, then start again at once (HIZOU_TEST_SINGLE: one copy, test name): a window must come up every time.
+// D: two starts in the same moment, with nothing running: one window, one copy, every time (src-tauri/src/turn.rs).
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -107,6 +108,20 @@ if (copies().length) { console.log('A copy of the test exe is already running; s
   }
   console.log(`${caught} of ${rounds} starts met the closing copy and were reopened.`);
   await stopAll();
+}
+// D
+{
+  const data = join(root, 'both'); mkdirSync(data, { recursive: true });
+  const env = { HIZOU_TEST_SINGLE: '1' };
+  for (let i = 0; i < rounds; i++) {
+    start(data, env); start(data, env);
+    const one = await until(() => { const c = copies(); return c.length === 1 && c[0].visible ? c[0] : null; }, 25000);
+    await sleep(1000);
+    const c = copies();
+    say(!!one && c.length === 1, `both at once, round ${i + 1}: ${one && c.length === 1 ? 'one window' : 'NOT ONE (' + JSON.stringify(c) + ')'}`);
+    await stopAll();
+    if (!one) break;
+  }
 }
 console.log(fails ? `${fails} failed` : 'All good');
 process.exit(fails ? 1 : 0);
