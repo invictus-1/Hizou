@@ -73,7 +73,7 @@ input { font-size: 16px !important; user-select: text; }
 .ph-small { color: var(--ink-muted); font-size: 13px; }
 
 /* ---------- sheets ---------- */
-.ph-over { position: fixed; inset: 0; z-index: 70; }
+.ph-over { position: fixed; inset: 0; z-index: 70; outline: 0; }
 .ph-shade { position: absolute; inset: 0; background: rgba(0, 0, 0, .55); }
 .ph-sheet { position: absolute; left: 0; right: 0; bottom: 0; max-width: 620px; margin: 0 auto; max-height: calc(100% - var(--in-top) - 40px); display: flex; flex-direction: column; background: var(--surface); border-radius: 22px 22px 0 0; box-shadow: var(--shadow-float); will-change: transform; }
 .ph-grip { flex: none; padding: 10px 20px 8px; touch-action: none; }
