@@ -137,9 +137,9 @@ export async function launch(data, { exe = 'src-tauri/target/release/hizou.exe',
     /** Loads it again so new library folders show. */
     remap: (code = '') => anew(`${code}; setTimeout(() => window.__TAURI_INTERNALS__.invoke('remap'), 0)`),
     until: async (code, ms = 30000) => { for (const t = Date.now(); Date.now() - t < ms; await sleep(50)) if (await run(`return !!(${code})`).catch(() => false)) return; throw new Error('Timed out waiting for: ' + code); },
-    /** What Windows asks before it shuts down. False: Hizou has it wait. */
-    mayShutDown: () => {
-      const said = execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type 'using System; using System.Runtime.InteropServices; public static class Q { [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr w, IntPtr l, uint how, uint ms, out IntPtr said); }'; $said = [IntPtr]7; $done = [Q]::SendMessageTimeoutW((Get-Process -Id ${app.pid}).MainWindowHandle, 0x11, [IntPtr]0, [IntPtr]0, 0, 20000, [ref]$said); "$done $said"`], { encoding: 'utf8' }).trim();
+    /** What Windows asks before it shuts down. False: Hizou has it wait. With `anyway` it only says that it does now. */
+    mayShutDown: (anyway = false) => {
+      const said = execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type 'using System; using System.Runtime.InteropServices; public static class Q { [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeoutW(IntPtr h, uint m, IntPtr w, IntPtr l, uint how, uint ms, out IntPtr said); }'; $said = [IntPtr]7; $done = [Q]::SendMessageTimeoutW((Get-Process -Id ${app.pid}).MainWindowHandle, ${anyway ? '0x16, [IntPtr]1' : '0x11, [IntPtr]0'}, [IntPtr]0, 0, 20000, [ref]$said); "$done $said"`], { encoding: 'utf8' }).trim();
       if (!/^1 [01]$/.test(said)) throw new Error('no answer to the shutdown: ' + said);
       return said === '1 1';
     },

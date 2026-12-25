@@ -16,6 +16,7 @@ import { lookFor, startLook, SURPRISE, worldOf, WORLDS } from './worlds';
 import { Details, Settings, Stats, Viewer, Welcome, type Taps, type Update } from './Panels';
 import { Editor } from './edit/Editor';
 import { Cutter } from './cut/Cutter';
+import { forget, type Kept } from './kept';
 import { Join } from './cut/Join';
 import { saveCopies, VaultTrouble } from './Vault';
 import { vaultNews, vaultPart, vaultText, type VaultDone, type VaultJob } from './vaultText';
@@ -124,6 +125,8 @@ export default function App() {
   const [editing, setEditing] = useState<Row | null>(null);
   /** A video that's being cut, and videos that may become one. */
   const [cutting, setCutting] = useState<Row | null>(null), [joining, setJoining] = useState<Row[]>([]);
+  /** What wasn't saved the last time: asked about, and gone on with. */
+  const [kept, setKept] = useState<Kept | null>(null), [goOn, setGoOn] = useState<Kept | null>(null), askedKept = useRef(false);
   /** Videos open in the player, which keeps them while you're here. */
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [shapes, setShapes] = useState(0), reshape = useRef(0);
@@ -238,7 +241,7 @@ export default function App() {
       listen<string>('notice', (e) => say(e.payload)),
       // Asked while the gates are shut: it's looked at again once they open.
       listen('settings', () => askedForSettings().catch(() => {})),
-      listen<boolean>('locked', (e) => { era.current++; if (e.payload) { setShut(true); setAsking(false); setToast(''); } setLib((l) => (e.payload || l?.hasPin ? null : l)); setViewer(null); setEditing(null); setCutting(null); setJoining([]); setStoring([]); setOuting([]); setAsked(null); setFolderMenu(null); setSaving(null); setSmartMenu(null); setPlaces(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setCompare([]); setMoving([]); setDeleting([]); setTrouble(null); setClosing(null); setPast([]); setView({ t: 'videos' }); setHome(localStorage.getItem('hizou.home') !== 'false'); if (!e.payload) reload(); }),
+      listen<boolean>('locked', (e) => { era.current++; if (e.payload) { setShut(true); setAsking(false); setToast(''); } setLib((l) => (e.payload || l?.hasPin ? null : l)); setViewer(null); setEditing(null); setCutting(null); setJoining([]); setKept(null); setGoOn(null); setStoring([]); setOuting([]); setAsked(null); setFolderMenu(null); setSaving(null); setSmartMenu(null); setPlaces(null); setDetail(null); setMenu(null); setSearch(''); setFilter(NO_FILTER); setPicked(new Set()); setCompare([]); setMoving([]); setDeleting([]); setTrouble(null); setClosing(null); setPast([]); setView({ t: 'videos' }); setHome(localStorage.getItem('hizou.home') !== 'false'); if (!e.payload) reload(); }),
     ];
     (async () => {
       const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -330,7 +333,19 @@ export default function App() {
 
   /** Loading the page again now would close something. */
   const busyNow = useRef(false);
-  busyNow.current = !home && (!!viewer || !!cutting || joining.length > 0 || !!detail || !!search || !!menu || compare.length > 0 || picked.size > 0 || moving.length > 0 || deleting.length > 0 || view.t !== 'videos');
+  busyNow.current = !!kept || !home && (!!viewer || !!cutting || joining.length > 0 || !!detail || !!search || !!menu || compare.length > 0 || picked.size > 0 || moving.length > 0 || deleting.length > 0 || view.t !== 'videos');
+  /** Hizou ended in the middle of an edit: the next start asks once, and so does opening what was locked. */
+  const askKept = () => { invoke<Kept | null>('kept_edit').then((k) => setKept(k), () => {}); };
+  useEffect(() => {
+    if (!lib) { askedKept.current = false; return; }
+    if (askedKept.current || shut || gate || asking || closing || editing || cutting || joining.length || viewer) return;
+    askedKept.current = true; askKept();
+  }, [lib, shut, gate, asking, closing, editing, cutting, joining, viewer]);
+  const keptRows = kept ? kept.files.flatMap((id) => byId.get(id) ?? []) : [];
+  const goOnWith = (k: Kept) => {
+    setKept(null); setGoOn(k); setHome(false);
+    if (k.kind === 'picture') setEditing(keptRows[0]); else if (k.kind === 'cut') setCutting(keptRows[0]); else setJoining(keptRows);
+  };
   const compared = compare.flatMap((id) => byId.get(id) ?? []).filter((r) => !r.missing);
   const openRow = (r: Row, from?: number, place: 'front' | 'behind' = 'front') => {
     if (!lib) return;
@@ -640,16 +655,20 @@ export default function App() {
       {folderMenu && <Menu x={folderMenu.x} y={folderMenu.y} items={ofFolder(folderMenu.f)} onDone={() => setFolderMenu(null)} />}
       {deleting.length > 0 && <Delete {...{ say }} rows={deleting} onClose={() => setDeleting([])} after={changedFiles} />}
       {viewer && <Viewer lib={lib} {...viewer} say={say} edit={setEditing} onClose={(r) => { setViewer(null); setFocus(list.findIndex((e) => e.row?.id === r.id)); }} />}
-      {editing && lib && <Editor row={editing} onClose={() => setEditing(null)} onSaved={edited} say={say} />}
-      {cutting && lib && <Cutter row={cutting} onClose={() => setCutting(null)} onSaving={savingCut} say={say} />}
-      {joining.length > 1 && <Dialog title={tr('Join videos')} onClose={() => setJoining([])}><Join {...{ lib, say }} rows={joining} onClose={() => setJoining([])} onSaving={() => { savingCut(); setPicked(new Set()); }} /></Dialog>}
+      {editing && lib && <Editor row={editing} start={goOn?.kind === 'picture' ? goOn.steps : undefined} onClose={() => { setEditing(null); setGoOn(null); }} onSaved={edited} say={say} />}
+      {cutting && lib && <Cutter row={cutting} start={goOn?.kind === 'cut' ? goOn.steps : undefined} onClose={() => { setCutting(null); setGoOn(null); }} onSaving={savingCut} say={say} />}
+      {joining.length > 1 && <Dialog title={tr('Join videos')} onClose={() => { forget('join', joining.map((r) => r.id)); setJoining([]); setGoOn(null); }}><Join {...{ lib, say }} rows={joining} start={goOn?.kind === 'join' ? goOn.steps : undefined} onClose={() => { setJoining([]); setGoOn(null); }} onSaving={() => { savingCut(); setPicked(new Set()); }} /></Dialog>}
     </div>
+    {kept && keptRows.length === kept.files.length && <Dialog title={tr('Go on where you stopped?')} onClose={() => setKept(null)}>
+      <p>{kept.kind === 'join' ? tr("The videos you were joining weren't joined. Go on with them?") : tr("Your changes to {name} weren't saved. Go on with them?", { name: label(keptRows[0]) })}</p>
+      <div className="hz-row"><Button variant="primary" autoFocus onClick={() => goOnWith(kept)}>{tr('Go on')}</Button><Button variant="ghost" onClick={() => setKept(null)}>{tr('Not now')}</Button><Button variant="danger" onClick={() => { const k = kept; setKept(null); forget(k.kind, k.files).then(askKept); }}>{tr('Discard them')}</Button></div>
+    </Dialog>}
     {trouble && <VaultTrouble done={trouble} close={() => setTrouble(null)} />}
     {closing && <Dialog title={tr('Hizou closes in a moment')} onClose={() => {}}><p role="status">{said(closing.what)}</p><p>{sentences(tr('Then it locks and closes.'), closing.may && tr("If you don't want to wait, close it now. What isn't done has to be done again."))}</p>
       <div className="hz-row"><Button variant="primary" onClick={() => stay()}>{tr('Go back')}</Button>{closing.may && <Button variant="danger" onClick={() => invoke('close_lock_answer', { now: true })}>{tr('Close now')}</Button>}</div></Dialog>}
     {places && <Menu key={String(!!places.worlds)} x={places.x} y={places.y} items={placeItems(places)} onDone={() => setPlaces(null)} />}
       {asking && <Dialog title={tr('Unlock private folders')} onClose={() => { setAsking(false); setWrong(''); }}>
-        <form onSubmit={(e) => { e.preventDefault(); const pin = String(new FormData(e.currentTarget).get('pin')); invoke('unlock', { pin }).then(() => { setAsking(false); setWrong(''); reload(); }, (x) => setWrong(String(x))); }}>
+        <form onSubmit={(e) => { e.preventDefault(); const pin = String(new FormData(e.currentTarget).get('pin')); invoke('unlock', { pin }).then(() => { setAsking(false); setWrong(''); askedKept.current = false; reload(); }, (x) => setWrong(String(x))); }}>
           <input className="hz-input" name="pin" type="password" autoFocus aria-label={tr('PIN')} placeholder={tr('PIN')} />{wrong && <p role="alert" className="hz-wrong">{wrong}</p>}<div className="hz-row"><Button variant="primary" type="submit">{tr('Unlock')}</Button></div></form></Dialog>}
     {toast && <div className={cx('hz-toast', picked.size > 0 && 'hz-toast-up')} role="status">{toast}</div>}
     </>

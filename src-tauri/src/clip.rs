@@ -16,7 +16,7 @@ use crate::cut::{self, Lent, Piece, Scratch, Video};
 use crate::db::{self, Lib, VIDEO};
 use crate::edit::{self, Pic};
 use crate::secure::{self, Go, Sum};
-use crate::{library, make, media, vault};
+use crate::{kept, library, make, media, vault};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -1081,6 +1081,16 @@ pub fn cut_cancel() {
     make::CANCEL.store(true, Ordering::SeqCst);
 }
 
+/// `save`, and what was chosen for it stays written down until it's done (kept.rs).
+fn kept(lib: &Lib, wish: &Wish, go: &Go) -> Res<i64> {
+    let files: Vec<i64> = wish.parts.iter().map(|p| p.file).collect();
+    kept::while_made(lib, &files, || save(lib, wish, go), |r| match r {
+        Ok(_) => Some(true),
+        Err(e) if e == vault::STOPPED => None,
+        Err(_) => Some(false),
+    })
+}
+
 /// Makes it in the background. The page hears "vault" and "vault-done", as with every long job.
 #[tauri::command(async)]
 pub fn cut_save(app: AppHandle, lib: State<Lib>, wish: Wish) -> Res<()> {
@@ -1088,7 +1098,7 @@ pub fn cut_save(app: AppHandle, lib: State<Lib>, wish: Wish) -> Res<()> {
     if make::CANCEL.swap(false, Ordering::SeqCst) {
         return Err(vault::STOPPED.into());
     }
-    secure::start(&app, if wish.replace { "cut-over" } else { "cut" }, move |lib, go| match save(lib, &wish, go) {
+    secure::start(&app, if wish.replace { "cut-over" } else { "cut" }, move |lib, go| match kept(lib, &wish, go) {
         Ok(id) => Ok(Sum { done: 1, made: Some(id), ..Default::default() }),
         Err(e) if e == vault::STOPPED => Ok(Sum { stopped: true, ..Default::default() }),
         Err(e) => Err(e),

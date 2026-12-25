@@ -2148,6 +2148,11 @@ pub fn winding_down() -> Option<String> {
     Some(if job == "encrypt" { format!("{what}: Hizou stops at a safe place, and goes on the next time.") } else if stops { format!("{what}: Hizou stops at a safe place. It can go on the next time.") } else { format!("{what}: Hizou finishes this first.") })
 }
 
+/// Does Hizou close, rather than somebody want the job stopped?
+pub fn closing() -> bool {
+    LEAVING.load(Ordering::SeqCst) || media::STOP.load(Ordering::Relaxed)
+}
+
 /// Was the job that's running told to stop?
 pub fn stopped() -> bool {
     RUNNING.load(Ordering::SeqCst) && STOP.load(Ordering::SeqCst)
@@ -2396,7 +2401,7 @@ const ON_ITS_WAY: &str = "vault_encrypting";
 fn encrypt_on(lib: &Lib, go: &Go) -> Res<Sum> {
     lib.set_meta(ON_ITS_WAY, Some("1"))?;
     let out = encrypt(lib, go);
-    let closing = LEAVING.load(Ordering::SeqCst) || media::STOP.load(Ordering::Relaxed);
+    let closing = closing();
     if !closing && !(out.as_ref().is_ok_and(|s| !s.stopped && !s.full) && private_left(lib)) {
         lib.set_meta(ON_ITS_WAY, None)?;
     }

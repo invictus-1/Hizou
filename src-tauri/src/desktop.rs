@@ -1,6 +1,6 @@
 //! Hizou on the PC: the window, the commands and starting up.
 
-use crate::{ai, clip, db, dupes, edit, files, folderhost, gate, import, language, leave, library, media, player, safe, scan, secure, shutdown, tagger, tags, trash, trouble, turn, update, vault, win, winstate, words};
+use crate::{ai, clip, db, dupes, edit, files, folderhost, gate, import, kept, language, leave, library, media, player, safe, scan, secure, shutdown, tagger, tags, trash, trouble, turn, update, vault, win, winstate, words};
 use crate::db::Lib;
 use crate::problem_list::Problem;
 use crate::problems::{self, note, Detail};
@@ -676,6 +676,9 @@ pub fn run() {
             warm_player,
             close_now,
             leave::unsaved,
+            kept::keep_edit,
+            kept::forget_edit,
+            kept::kept_edit,
             leave::leave_asked,
             leave::leave_now,
             leave::close_lock,

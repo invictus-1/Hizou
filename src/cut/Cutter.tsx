@@ -11,6 +11,7 @@ import { sheetOf, shotsOf, type Shot } from '../Panels';
 import { useBack, useEdges } from '../phone/back';
 import { Button, cx, Dialog, Icon, IconButton } from '../ui';
 import type { Rect } from '../edit/edit';
+import { useKept, type CutSteps } from '../kept';
 import { leaveNow, useUnsaved } from '../unsaved';
 import { exact, partsOf, settle, type Look, type Point } from './cut';
 import { Chips, Colours, CropPart, lostColours, SIZES, SPEEDS, stopped, times, turnRect, type Change, type Lost } from './Tools';
@@ -22,7 +23,7 @@ type Hand = 'a' | 'b';
 
 const tell = (what: string, value = 0) => invoke('cut_do', { what, value }).catch(() => {});
 
-export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone?: boolean; onClose: () => void; /** It's being made. */ onSaving: () => void; say: (t: unknown) => void }) {
+export function Cutter({ row, start: last, phone, onClose, onSaving, say }: { row: Row; /** What was chosen the last time (kept.ts). */ start?: CutSteps; phone?: boolean; onClose: () => void; /** It's being made. */ onSaving: () => void; say: (t: unknown) => void }) {
   const [look, setLook] = useState<Look | null>(null);
   /** Microseconds. `b` at the very end means all the rest. */
   const [a, setA] = useState(0), [b, setB] = useState(0);
@@ -40,6 +41,7 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
   const first = look?.points.find((p) => p.start)?.at ?? 0, dur = look?.dur ?? 0;
   const trimmed = a > first || b < dur, changed = !!crop || speed !== 1 || (loud !== 1 && !mute) || short !== null, again = !!look?.again || fine || changed, dirty = !!look && (changed || (out ? a > first || b < dur : trimmed || turn !== 0 || mute));
   useUnsaved(dirty && !phone, () => setLeaving('window'));
+  const kept = useKept('cut', [row.id], dirty ? { a, b, out, turn, mute, fine, crop, speed, loud, short } : null, !!last, phone || !look);
   const parts = look ? partsOf(row.id, { first, dur, a, b, out }) : [];
   const left = parts.reduce((n, p) => n + (p.to ?? dur) - p.from, 0);
 
@@ -51,11 +53,22 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
       const start = l.points.find((p) => p.start);
       if (!start || l.dur <= 0) throw tr("Hizou can't cut this video.");
       if (!on) return;
-      setLook(l); setA(start.at); setB(l.dur);
+      let a = last?.a ?? start.at, b = last?.b ?? l.dur;
+      // (They may have been written down while a handle was being moved, at no place where it can be cut.)
+      if (last && !(l.again || last.fine || last.crop || last.speed !== 1 || (last.loud !== 1 && !last.mute) || last.short !== null)) {
+        const rest = { way: 0 as const, out: last.out, dur: l.dur, first: start.at };
+        a = await settle(ask, { ...rest, hand: 'a', at: a, a: start.at, b: l.dur });
+        if (b < l.dur) b = await settle(ask, { ...rest, hand: 'b', at: b, a, b: l.dur });
+        if (!on) return;
+      }
+      setLook(l); setA(a); setB(b);
+      if (last) { setOut(last.out); setTurn(last.turn); setMute(last.mute); setFine(last.fine); setCrop(last.crop); setSpeed(last.speed); setLoud(last.loud); setShort(last.short); }
       await invoke('cut_open', { id: row.id });
       if (!on) return tell('close');
       // Where it goes was said before it was open, and nobody listened.
       dispatchEvent(new Event('resize'));
+      // The player shows it as it was left, too.
+      if (last) { tell('turn', last.turn); tell('mute', last.mute ? 1 : 0); tell('speed', last.speed); tell('loud', last.loud); if (last.crop) part(last.crop, last.turn); }
     })().catch((e) => { if (on) { say(e); onClose(); } });
     if (row.media & 4) shotsOf(row.item, row.modified).then((s) => on && setShots(s), () => {});
     return () => { on = false; tell('close'); };
@@ -197,6 +210,7 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
     if (!dirty || saving || !parts.length) return;
     setSaving(true); tell('pause', 1);
     const make: Change | null = again ? { crop: crop && [crop.x, crop.y, crop.w, crop.h], speed, volume: loud, short, plain } : null;
+    await kept.flush(); // it goes once the video is made
     try { await invoke('cut_save', { wish: { parts, turn, mute, replace, make } }); onSaving(); onClose(); } catch (e) { setSaving(false); const what = lostColours(e); if (what) setColours({ replace, what }); else if (!stopped(e)) say(e); }
   };
   // How big the picture is, turned and cropped.
@@ -296,7 +310,7 @@ export function Cutter({ row, phone, onClose, onSaving, say }: { row: Row; phone
       {leaving && (
         <Dialog title={tr('Leave without saving?')} onClose={() => setLeaving(false)}>
           <p>{tr("What you chose for {name} will be lost. The video itself doesn't change.", { name: label(row) })}</p>
-          <div className="hz-row"><Button variant="primary" onClick={() => setLeaving(false)}>{tr('Go on cutting')}</Button><Button variant="danger" onClick={leaving === 'window' ? leaveNow : onClose}>{leaving === 'window' ? tr('Close Hizou') : tr('Leave')}</Button></div>
+          <div className="hz-row"><Button variant="primary" onClick={() => setLeaving(false)}>{tr('Go on cutting')}</Button><Button variant="danger" onClick={() => kept.done().then(leaving === 'window' ? leaveNow : onClose)}>{leaving === 'window' ? tr('Close Hizou') : tr('Leave')}</Button></div>
         </Dialog>
       )}
     </div>

@@ -10,6 +10,7 @@ import { Button, cx, Dialog, Icon, IconButton, type IconName } from '../ui';
 import { centredRect, CropOverlay } from './Crop';
 import { Adjust, adjustParams, encode, Edits, hasAdjust, isDirty, NO_ADJUST, NO_EDITS, Rect, renderGeometry } from './edit';
 import { moves } from './moving';
+import { useKept } from '../kept';
 import { leaveNow, useUnsaved } from '../unsaved';
 import { geometryMatrix, ImageRect, Mark, Tool } from './marks';
 import { MarkupBar, MarksLayer } from './Markup';
@@ -41,9 +42,9 @@ const turnRect = (r: Rect, cw: boolean): Rect => (cw ? { x: 1 - (r.y + r.h), y: 
 
 type Source = { el: HTMLImageElement; url: string; small: HTMLCanvasElement; w: number; h: number };
 
-export function Editor({ row, phone, onClose, onSaved, say }: { row: Row; phone?: boolean; onClose: () => void; onSaved: () => void; say: (t: unknown) => void }) {
+export function Editor({ row, start, phone, onClose, onSaved, say }: { row: Row; /** Steps from the last time (kept.ts). */ start?: Edits; phone?: boolean; onClose: () => void; onSaved: () => void; say: (t: unknown) => void }) {
   const [src, setSrc] = useState<Source | null>(null);
-  const [edits, setEdits] = useState<Edits>(NO_EDITS);
+  const [edits, setEdits] = useState<Edits>(start ?? NO_EDITS);
   const past = useRef<{ undo: Edits[]; redo: Edits[]; key: string; at: number }>({ undo: [], redo: [], key: '', at: 0 });
   const [, bump] = useState(0);
   const [tab, setTab] = useState<Tab>('crop');
@@ -60,6 +61,7 @@ export function Editor({ row, phone, onClose, onSaved, say }: { row: Row; phone?
   const cropping = tab === 'crop';
   const dirty = isDirty(edits);
   useUnsaved(dirty && !phone, () => setLeaving('window'));
+  const kept = useKept('picture', [row.id], dirty ? edits : null, !!start, phone);
 
   // The picture itself, whole: through edit.rs, so encrypted ones work too and the canvas may read it.
   useEffect(() => {
@@ -125,6 +127,7 @@ export function Editor({ row, phone, onClose, onSaved, say }: { row: Row; phone?
       if (phone) await invoke('edit_save_text', { id: row.id, ext, data: await asText(bytes) });
       else await invoke('edit_save', bytes, { headers: { file: String(row.id), ext } });
       say(ext === was ? tr('Saved. The picture as it was is kept for 30 days.') : tr('Saved as a .{ext} file. The picture as it was is kept for 30 days.', { ext }));
+      await kept.done();
       onSaved();
       onClose();
     } catch (e) { say(e); setSaving(false); }
@@ -271,7 +274,7 @@ export function Editor({ row, phone, onClose, onSaved, say }: { row: Row; phone?
       {leaving && (
         <Dialog title={tr('Leave without saving?')} onClose={() => setLeaving(false)}>
           <p>{tr('Your changes to {name} will be lost.', { name: label(row) })}</p>
-          <div className="hz-row"><Button variant="primary" onClick={() => setLeaving(false)}>{tr('Keep editing')}</Button><Button variant="danger" onClick={leaving === 'window' ? leaveNow : onClose}>{leaving === 'window' ? tr('Close Hizou') : tr('Leave')}</Button></div>
+          <div className="hz-row"><Button variant="primary" onClick={() => setLeaving(false)}>{tr('Keep editing')}</Button><Button variant="danger" onClick={() => kept.done().then(leaving === 'window' ? leaveNow : onClose)}>{leaving === 'window' ? tr('Close Hizou') : tr('Leave')}</Button></div>
         </Dialog>
       )}
     </div>

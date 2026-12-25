@@ -11,6 +11,7 @@ mod exif;
 mod eye;
 mod gate;
 mod import;
+mod kept;
 mod language;
 mod library;
 mod make;

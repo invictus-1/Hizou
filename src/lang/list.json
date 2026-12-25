@@ -12,7 +12,7 @@
  },
  "1080p and up": {
   "at": [
-   "src/App.tsx:609",
+   "src/App.tsx:624",
    "src/phone/Wall.tsx:84"
   ]
  },
@@ -28,7 +28,7 @@
  },
  "720p and up": {
   "at": [
-   "src/App.tsx:609",
+   "src/App.tsx:624",
    "src/phone/Wall.tsx:84"
   ]
  },
@@ -39,14 +39,14 @@
  },
  "A different one every time": {
   "at": [
-   "src/App.tsx:459",
+   "src/App.tsx:474",
    "src/Panels.tsx:442",
    "src/phone/Settings.tsx:19"
   ]
  },
  "A drive is connected now. Open Hizou again to see its images full size.": {
   "at": [
-   "src/App.tsx:208"
+   "src/App.tsx:211"
   ]
  },
  "A file and an encrypted copy": {
@@ -81,7 +81,7 @@
  },
  "A to Z": {
   "at": [
-   "src/App.tsx:590"
+   "src/App.tsx:605"
   ]
  },
  "A video": {
@@ -112,14 +112,14 @@
  },
  "Add a tag": {
   "at": [
-   "src/App.tsx:622",
+   "src/App.tsx:637",
    "src/Panels.tsx:78",
    "src/Panels.tsx:78"
   ]
  },
  "Add a tag to the selected files": {
   "at": [
-   "src/App.tsx:622"
+   "src/App.tsx:637"
   ]
  },
  "Add an encrypted copy": {
@@ -134,23 +134,23 @@
  },
  "Add folders": {
   "at": [
-   "src/App.tsx:559",
+   "src/App.tsx:574",
    "src/phone/Settings.tsx:74"
   ]
  },
  "Add folders to Hizou": {
   "at": [
-   "src/App.tsx:450"
+   "src/App.tsx:465"
   ]
  },
  "Add folders…": {
   "at": [
-   "src/App.tsx:472"
+   "src/App.tsx:487"
   ]
  },
  "Add one to the O-count": {
   "at": [
-   "src/App.tsx:435",
+   "src/App.tsx:450",
    "src/Panels.tsx:123",
    "src/phone/Player.tsx:168",
    "src/phone/Viewer.tsx:143"
@@ -168,7 +168,7 @@
  },
  "Add to favorites": {
   "at": [
-   "src/App.tsx:434",
+   "src/App.tsx:449",
    "src/Files.tsx:62",
    "src/Panels.tsx:110",
    "src/phone/Player.tsx:167",
@@ -192,7 +192,7 @@
  },
  "Added {name} to {n} files.": {
   "at": [
-   "src/App.tsx:415"
+   "src/App.tsx:430"
   ],
   "forms": [
    "Added {name} to {n} file.",
@@ -318,7 +318,7 @@
  },
  "An earlier version of a picture couldn't be opened. It's damaged, or was encrypted with other keys, so it stays as it is.": {
   "at": [
-   "src-tauri/src/secure.rs:2609"
+   "src-tauri/src/secure.rs:2614"
   ]
  },
  "An encrypted copy of your PC's library opens here too, next to what's on the phone.": {
@@ -368,7 +368,7 @@
  },
  "Another app trimmed this video before, so it begins at {time}.": {
   "at": [
-   "src/cut/Cutter.tsx:292"
+   "src/cut/Cutter.tsx:306"
   ]
  },
  "Another folder": {
@@ -389,11 +389,11 @@
  },
  "Any": {
   "at": [
-   "src/App.tsx:606",
-   "src/App.tsx:607",
-   "src/App.tsx:608",
-   "src/App.tsx:609",
-   "src/App.tsx:610",
+   "src/App.tsx:621",
+   "src/App.tsx:622",
+   "src/App.tsx:623",
+   "src/App.tsx:624",
+   "src/App.tsx:625",
    "src/phone/Wall.tsx:81",
    "src/phone/Wall.tsx:82",
    "src/phone/Wall.tsx:83",
@@ -417,7 +417,7 @@
  },
  "As it is ({shortNow}p)": {
   "at": [
-   "src/cut/Cutter.tsx:290"
+   "src/cut/Cutter.tsx:304"
   ]
  },
  "As they are": {
@@ -479,7 +479,7 @@
  },
  "Back": {
   "at": [
-   "src/App.tsx:583",
+   "src/App.tsx:598",
    "src/phone/Own.tsx:24",
    "src/phone/Own.tsx:38",
    "src/phone/Phone.tsx:314",
@@ -578,14 +578,14 @@
  },
  "Begins at": {
   "at": [
-   "src/cut/Cutter.tsx:243"
+   "src/cut/Cutter.tsx:257"
   ]
  },
  "Bin": {
   "at": [
-   "src/App.tsx:468",
-   "src/App.tsx:540",
-   "src/App.tsx:572",
+   "src/App.tsx:483",
+   "src/App.tsx:555",
+   "src/App.tsx:587",
    "src/phone/Phone.tsx:314",
    "src/phone/Settings.tsx:91",
    "src/phone/Wall.tsx:66"
@@ -598,7 +598,7 @@
  },
  "Brightness": {
   "at": [
-   "src/edit/Editor.tsx:25"
+   "src/edit/Editor.tsx:26"
   ]
  },
  "Bring back": {
@@ -639,7 +639,7 @@
  },
  "Cancel": {
   "at": [
-   "src/App.tsx:633",
+   "src/App.tsx:648",
    "src/Files.tsx:103",
    "src/Store.tsx:72",
    "src/Store.tsx:114",
@@ -648,7 +648,7 @@
    "src/Vault.tsx:26",
    "src/Vault.tsx:78",
    "src/Vault.tsx:89",
-   "src/cut/Join.tsx:39",
+   "src/cut/Join.tsx:43",
    "src/cut/Tools.tsx:77",
    "src/phone/Safe.tsx:200"
   ]
@@ -710,7 +710,7 @@
  },
  "Change world…": {
   "at": [
-   "src/App.tsx:471"
+   "src/App.tsx:486"
   ]
  },
  "Change {name}": {
@@ -736,7 +736,7 @@
  },
  "Check for updates": {
   "at": [
-   "src/App.tsx:473",
+   "src/App.tsx:488",
    "src/Home.tsx:158",
    "src/Panels.tsx:376"
   ]
@@ -826,12 +826,12 @@
  },
  "Checking for updates…": {
   "at": [
-   "src/App.tsx:457"
+   "src/App.tsx:472"
   ]
  },
  "Checking that they fit together…": {
   "at": [
-   "src/cut/Join.tsx:38"
+   "src/cut/Join.tsx:42"
   ]
  },
  "Checking which way up photos are": {
@@ -936,7 +936,7 @@
  },
  "Clear": {
   "at": [
-   "src/App.tsx:612",
+   "src/App.tsx:627",
    "src/phone/Wall.tsx:45"
   ]
  },
@@ -953,8 +953,8 @@
  "Close": {
   "at": [
    "src/Tabs.tsx:57",
-   "src/cut/Cutter.tsx:251",
-   "src/edit/Editor.tsx:200",
+   "src/cut/Cutter.tsx:265",
+   "src/edit/Editor.tsx:203",
    "src-tauri/src/player.rs:398",
    "src-tauri/player/player.lua:304",
    "installer/ui/index.html",
@@ -965,14 +965,14 @@
  },
  "Close (Esc)": {
   "at": [
-   "src/cut/Cutter.tsx:251",
-   "src/edit/Editor.tsx:200"
+   "src/cut/Cutter.tsx:265",
+   "src/edit/Editor.tsx:203"
   ]
  },
  "Close Hizou": {
   "at": [
-   "src/cut/Cutter.tsx:299",
-   "src/edit/Editor.tsx:274"
+   "src/cut/Cutter.tsx:313",
+   "src/edit/Editor.tsx:277"
   ]
  },
  "Close Hizou and open it again.": {
@@ -998,8 +998,8 @@
  },
  "Close and lock": {
   "at": [
-   "src/App.tsx:475",
-   "src/App.tsx:577"
+   "src/App.tsx:490",
+   "src/App.tsx:592"
   ]
  },
  "Close details": {
@@ -1019,7 +1019,7 @@
  },
  "Close now": {
   "at": [
-   "src/App.tsx:649"
+   "src/App.tsx:668"
   ]
  },
  "Close the gates": {
@@ -1063,18 +1063,18 @@
  },
  "Close {name}": {
   "at": [
-   "src/App.tsx:73",
+   "src/App.tsx:74",
    "src/Tabs.tsx:75"
   ]
  },
  "Closes everything and asks for the password again": {
   "at": [
-   "src/App.tsx:575"
+   "src/App.tsx:590"
   ]
  },
  "Collections": {
   "at": [
-   "src/App.tsx:561"
+   "src/App.tsx:576"
   ]
  },
  "Colour": {
@@ -1094,7 +1094,7 @@
  },
  "Compare": {
   "at": [
-   "src/App.tsx:624",
+   "src/App.tsx:639",
    "src/Duplicates.tsx:59",
    "src/Files.tsx:66"
   ]
@@ -1106,7 +1106,7 @@
  },
  "Compare {n} images": {
   "at": [
-   "src/App.tsx:430"
+   "src/App.tsx:445"
   ],
   "forms": [
    "Compare {n} image",
@@ -1126,7 +1126,7 @@
  },
  "Continue watching": {
   "at": [
-   "src/App.tsx:34",
+   "src/App.tsx:35",
    "src/Home.tsx:79",
    "src/phone/Wall.tsx:18",
    "src/phone/Wall.tsx:66"
@@ -1140,7 +1140,7 @@
  },
  "Contrast": {
   "at": [
-   "src/edit/Editor.tsx:25"
+   "src/edit/Editor.tsx:26"
   ]
  },
  "Copied": {
@@ -1159,7 +1159,7 @@
  },
  "Copied {n} files. Paste them anywhere.": {
   "at": [
-   "src/App.tsx:394"
+   "src/App.tsx:409"
   ],
   "forms": [
    "Copied {n} file. Paste it anywhere.",
@@ -1179,12 +1179,12 @@
  },
  "Copied. Paste it into a drawing app.": {
   "at": [
-   "src/App.tsx:441"
+   "src/App.tsx:456"
   ]
  },
  "Copy": {
   "at": [
-   "src/App.tsx:440",
+   "src/App.tsx:455",
    "src/Panels.tsx:404",
    "src/Store.tsx:64",
    "src/Vault.tsx:33"
@@ -1192,12 +1192,12 @@
  },
  "Copy (Ctrl+C)": {
   "at": [
-   "src/App.tsx:625"
+   "src/App.tsx:640"
   ]
  },
  "Copy as a picture": {
   "at": [
-   "src/App.tsx:441"
+   "src/App.tsx:456"
   ]
  },
  "Copy files into another app": {
@@ -1232,7 +1232,7 @@
  },
  "Copy {n} files": {
   "at": [
-   "src/App.tsx:440"
+   "src/App.tsx:455"
   ],
   "forms": [
    "Copy {n} file",
@@ -1501,17 +1501,17 @@
  },
  "Crop": {
   "at": [
-   "src/cut/Cutter.tsx:281"
+   "src/cut/Cutter.tsx:295"
   ]
  },
  "Crop and turn": {
   "at": [
-   "src/edit/Editor.tsx:22"
+   "src/edit/Editor.tsx:23"
   ]
  },
  "Cropped": {
   "at": [
-   "src/cut/Cutter.tsx:281"
+   "src/cut/Cutter.tsx:295"
   ]
  },
  "Ctrl or Shift+click": {
@@ -1570,12 +1570,12 @@
  },
  "Cut out from": {
   "at": [
-   "src/cut/Cutter.tsx:243"
+   "src/cut/Cutter.tsx:257"
   ]
  },
  "Cut this part out": {
   "at": [
-   "src/cut/Cutter.tsx:265"
+   "src/cut/Cutter.tsx:279"
   ]
  },
  "Cutting": {
@@ -1586,7 +1586,7 @@
  },
  "Cutting {name}": {
   "at": [
-   "src/cut/Cutter.tsx:249"
+   "src/cut/Cutter.tsx:263"
   ]
  },
  "Date added": {
@@ -1611,7 +1611,7 @@
  },
  "Delete": {
   "at": [
-   "src/App.tsx:445",
+   "src/App.tsx:460",
    "src/Duplicates.tsx:50",
    "src/Duplicates.tsx:100",
    "src/Files.tsx:116",
@@ -1623,12 +1623,12 @@
  },
  "Delete (Del)": {
   "at": [
-   "src/App.tsx:626"
+   "src/App.tsx:641"
   ]
  },
  "Delete (the files stay)": {
   "at": [
-   "src/App.tsx:630"
+   "src/App.tsx:645"
   ]
  },
  "Delete all": {
@@ -1696,7 +1696,7 @@
  },
  "Delete {n} files": {
   "at": [
-   "src/App.tsx:445"
+   "src/App.tsx:460"
   ],
   "forms": [
    "Delete {n} file",
@@ -1765,7 +1765,7 @@
  },
  "Details": {
   "at": [
-   "src/App.tsx:429",
+   "src/App.tsx:444",
    "src/Browse.tsx:51",
    "src/Browse.tsx:51",
    "src/Panels.tsx:102",
@@ -1780,6 +1780,11 @@
  "Did somebody copy your encrypted files together with the old password? A new one doesn't help against that.": {
   "at": [
    "src/phone/Safe.tsx:150"
+  ]
+ },
+ "Discard them": {
+  "at": [
+   "src/App.tsx:664"
   ]
  },
  "Do you also use Hizou on a PC, with Maximum security?": {
@@ -1806,7 +1811,7 @@
  },
  "Done": {
   "at": [
-   "src/App.tsx:626"
+   "src/App.tsx:641"
   ]
  },
  "Downloading the tagger: {done} of {total}": {
@@ -1816,20 +1821,20 @@
  },
  "Draw": {
   "at": [
-   "src/edit/Editor.tsx:22"
+   "src/edit/Editor.tsx:23"
   ]
  },
  "Drawn": {
   "at": [
-   "src/App.tsx:610",
+   "src/App.tsx:625",
    "src/phone/Wall.tsx:81"
   ]
  },
  "Duplicates": {
   "at": [
-   "src/App.tsx:468",
-   "src/App.tsx:540",
-   "src/App.tsx:571",
+   "src/App.tsx:483",
+   "src/App.tsx:555",
+   "src/App.tsx:586",
    "src/Duplicates.tsx:89"
   ]
  },
@@ -1872,7 +1877,7 @@
  },
  "Editing {name}": {
   "at": [
-   "src/edit/Editor.tsx:198"
+   "src/edit/Editor.tsx:201"
   ]
  },
  "Ellipse (Shift: circle)": {
@@ -1994,7 +1999,7 @@
  },
  "Encryption is on already.": {
   "at": [
-   "src-tauri/src/secure.rs:2281"
+   "src-tauri/src/secure.rs:2286"
   ]
  },
  "Encryption is on. Without your password or your recovery key, nobody can read your library or the files below.": {
@@ -2024,7 +2029,7 @@
  },
  "Ends at": {
   "at": [
-   "src/cut/Cutter.tsx:243"
+   "src/cut/Cutter.tsx:257"
   ]
  },
  "Eraser": {
@@ -2081,7 +2086,7 @@
  },
  "Exact cut": {
   "at": [
-   "src/cut/Cutter.tsx:280"
+   "src/cut/Cutter.tsx:294"
   ]
  },
  "F, double-click": {
@@ -2097,7 +2102,7 @@
  },
  "Favorites": {
   "at": [
-   "src/App.tsx:34",
+   "src/App.tsx:35",
    "src/Home.tsx:80",
    "src/phone/Wall.tsx:18",
    "src/phone/Wall.tsx:66"
@@ -2125,12 +2130,12 @@
  },
  "Filter": {
   "at": [
-   "src/App.tsx:598"
+   "src/App.tsx:613"
   ]
  },
  "Filtered": {
   "at": [
-   "src/App.tsx:598"
+   "src/App.tsx:613"
   ]
  },
  "Find a folder": {
@@ -2176,27 +2181,27 @@
  },
  "Flip sideways": {
   "at": [
-   "src/edit/Editor.tsx:244"
+   "src/edit/Editor.tsx:247"
   ]
  },
  "Flip sideways (H)": {
   "at": [
-   "src/edit/Editor.tsx:244"
+   "src/edit/Editor.tsx:247"
   ]
  },
  "Flip upside down": {
   "at": [
-   "src/edit/Editor.tsx:245"
+   "src/edit/Editor.tsx:248"
   ]
  },
  "Flip upside down (V)": {
   "at": [
-   "src/edit/Editor.tsx:245"
+   "src/edit/Editor.tsx:248"
   ]
  },
  "Flow: everything keeps its own shape": {
   "at": [
-   "src/App.tsx:601"
+   "src/App.tsx:616"
   ]
  },
  "Folder": {
@@ -2209,10 +2214,10 @@
  },
  "Folders": {
   "at": [
-   "src/App.tsx:43",
-   "src/App.tsx:56",
-   "src/App.tsx:469",
-   "src/App.tsx:558",
+   "src/App.tsx:44",
+   "src/App.tsx:57",
+   "src/App.tsx:484",
+   "src/App.tsx:573",
    "src/Home.tsx:81",
    "src/phone/Wall.tsx:16",
    "src/phone/Wall.tsx:18"
@@ -2235,7 +2240,7 @@
  },
  "For this, the video is made again.": {
   "at": [
-   "src/cut/Cutter.tsx:291"
+   "src/cut/Cutter.tsx:305"
   ]
  },
  "Forest": {
@@ -2261,7 +2266,7 @@
  "Free": {
   "at": [
    "src/cut/Tools.tsx:39",
-   "src/edit/Editor.tsx:20"
+   "src/edit/Editor.tsx:21"
   ]
  },
  "From before": {
@@ -2297,9 +2302,9 @@
  },
  "Getting ready…": {
   "at": [
-   "src/cut/Cutter.tsx:254",
-   "src/cut/Cutter.tsx:293",
-   "src/cut/Join.tsx:39"
+   "src/cut/Cutter.tsx:268",
+   "src/cut/Cutter.tsx:307",
+   "src/cut/Join.tsx:43"
   ]
  },
  "Getting the picture…": {
@@ -2329,20 +2334,26 @@
  },
  "Go back": {
   "at": [
-   "src/App.tsx:649",
+   "src/App.tsx:668",
    "src/Panels.tsx:357",
    "src/cut/Tools.tsx:30"
   ]
  },
  "Go on": {
   "at": [
+   "src/App.tsx:664",
    "src/Vault.tsx:26",
    "src/phone/Safe.tsx:72"
   ]
  },
  "Go on cutting": {
   "at": [
-   "src/cut/Cutter.tsx:299"
+   "src/cut/Cutter.tsx:313"
+  ]
+ },
+ "Go on where you stopped?": {
+  "at": [
+   "src/App.tsx:662"
   ]
  },
  "Go on without it…": {
@@ -2368,7 +2379,7 @@
  },
  "Go to its folder": {
   "at": [
-   "src/App.tsx:438"
+   "src/App.tsx:453"
   ]
  },
  "Go to {time}": {
@@ -2383,7 +2394,7 @@
  },
  "Grid: all the same size": {
   "at": [
-   "src/App.tsx:601"
+   "src/App.tsx:616"
   ]
  },
  "HDR can't be kept here.": {
@@ -2440,7 +2451,7 @@
  },
  "Highest first": {
   "at": [
-   "src/App.tsx:590"
+   "src/App.tsx:605"
   ]
  },
  "Highlighter": {
@@ -2487,7 +2498,7 @@
  },
  "Hizou can't cut this video.": {
   "at": [
-   "src/cut/Cutter.tsx:52"
+   "src/cut/Cutter.tsx:54"
   ]
  },
  "Hizou can't open its library, so it has to close.\n\n{e}\n\nThe library is in {path}": {
@@ -2527,12 +2538,12 @@
  },
  "Hizou closes in a moment": {
   "at": [
-   "src/App.tsx:648"
+   "src/App.tsx:667"
   ]
  },
  "Hizou closes, updates and opens again": {
   "at": [
-   "src/App.tsx:570"
+   "src/App.tsx:585"
   ]
  },
  "Hizou compares each file with its encrypted copy once more and only removes it if the two are exactly the same. After that, only Hizou can open them. Other files in these folders stay.": {
@@ -2568,7 +2579,7 @@
  },
  "Hizou ended without closing the last time. Problems, at the bottom of the settings, says more.": {
   "at": [
-   "src/App.tsx:270"
+   "src/App.tsx:273"
   ]
  },
  "Hizou has another password by now. Type that one, then turn the fingerprint on again in the settings.": {
@@ -2625,7 +2636,7 @@
  },
  "Hizou is still busy with your encrypted files. Wait until that's done, or stop it.": {
   "at": [
-   "src-tauri/src/secure.rs:2159"
+   "src-tauri/src/secure.rs:2164"
   ]
  },
  "Hizou is still busy with your files. Try again when it's done.": {
@@ -2635,13 +2646,13 @@
  },
  "Hizou is still busy with your library. Try again in a moment.": {
   "at": [
-   "src-tauri/src/secure.rs:2607"
+   "src-tauri/src/secure.rs:2612"
   ]
  },
  "Hizou is still busy with your library. Try again when it's done.": {
   "at": [
-   "src-tauri/src/secure.rs:2312",
-   "src-tauri/src/secure.rs:2592"
+   "src-tauri/src/secure.rs:2317",
+   "src-tauri/src/secure.rs:2597"
   ]
  },
  "Hizou is still starting.": {
@@ -2680,7 +2691,7 @@
  },
  "Hizou knew this folder from another place, so everything Hizou knew about it came along.": {
   "at": [
-   "src/App.tsx:452"
+   "src/App.tsx:467"
   ]
  },
  "Hizou looks at each image and video and tags what's in it: characters, clothes, places and more. It runs on your graphics card and nothing leaves this PC.": {
@@ -2773,7 +2784,7 @@
  },
  "Hizou {current} is the newest version.": {
   "at": [
-   "src/App.tsx:457"
+   "src/App.tsx:472"
   ]
  },
  "Hizou {old} is already installed. Install it again to repair it. Your library stays.": {
@@ -2798,7 +2809,7 @@
  },
  "Hizou {ready} is ready to install.": {
   "at": [
-   "src/App.tsx:457"
+   "src/App.tsx:472"
   ]
  },
  "Hizou {ready} is ready. You have {current}.": {
@@ -2869,8 +2880,8 @@
  },
  "Home": {
   "at": [
-   "src/App.tsx:467",
-   "src/App.tsx:555"
+   "src/App.tsx:482",
+   "src/App.tsx:570"
   ]
  },
  "Hover previews": {
@@ -2937,7 +2948,7 @@
  },
  "If you don't want to wait, close it now. What isn't done has to be done again.": {
   "at": [
-   "src/App.tsx:648"
+   "src/App.tsx:667"
   ]
  },
  "If you ever forget the password, this opens the gates instead. Write it down or keep it in a password manager. Hizou can't show it again.": {
@@ -2988,8 +2999,8 @@
  },
  "Images": {
   "at": [
-   "src/App.tsx:34",
-   "src/App.tsx:606",
+   "src/App.tsx:35",
+   "src/App.tsx:621",
    "src/Home.tsx:78",
    "src/Panels.tsx:425",
    "src/Panels.tsx:427",
@@ -3051,7 +3062,7 @@
  },
  "Include subfolders": {
   "at": [
-   "src/App.tsx:593"
+   "src/App.tsx:608"
   ]
  },
  "Inside Hizou": {
@@ -3116,7 +3127,7 @@
  },
  "It didn't work. Unlock your private folders and try again to see why.": {
   "at": [
-   "src-tauri/src/secure.rs:2217"
+   "src-tauri/src/secure.rs:2222"
   ]
  },
  "It ended without closing. It crashed, or it was ended from outside, in Task Manager for example.": {
@@ -3209,19 +3220,19 @@
  },
  "Join": {
   "at": [
-   "src/App.tsx:624",
+   "src/App.tsx:639",
    "src/phone/Phone.tsx:322"
   ]
  },
  "Join videos": {
   "at": [
-   "src/App.tsx:645",
+   "src/App.tsx:660",
    "src/phone/Phone.tsx:330"
   ]
  },
  "Join {n} videos": {
   "at": [
-   "src/cut/Join.tsx:39"
+   "src/cut/Join.tsx:43"
   ],
   "forms": [
    "Join {n} video",
@@ -3230,7 +3241,7 @@
  },
  "Join {n} videos…": {
   "at": [
-   "src/App.tsx:432"
+   "src/App.tsx:447"
   ],
   "forms": [
    "Join {n} video…",
@@ -3272,7 +3283,7 @@
  },
  "Keep editing": {
   "at": [
-   "src/edit/Editor.tsx:274"
+   "src/edit/Editor.tsx:277"
   ]
  },
  "Keep it": {
@@ -3311,7 +3322,7 @@
  },
  "Keep this part": {
   "at": [
-   "src/cut/Cutter.tsx:265"
+   "src/cut/Cutter.tsx:279"
   ]
  },
  "Keep {kept}, delete {gone}": {
@@ -3346,7 +3357,7 @@
  },
  "Keeps this search in the sidebar. New files that match join by themselves.": {
   "at": [
-   "src/App.tsx:595"
+   "src/App.tsx:610"
   ]
  },
  "Kept as": {
@@ -3402,8 +3413,8 @@
  },
  "Leave": {
   "at": [
-   "src/cut/Cutter.tsx:299",
-   "src/edit/Editor.tsx:274"
+   "src/cut/Cutter.tsx:313",
+   "src/edit/Editor.tsx:277"
   ]
  },
  "Leave it as I hold the phone": {
@@ -3425,8 +3436,8 @@
  },
  "Leave without saving?": {
   "at": [
-   "src/cut/Cutter.tsx:297",
-   "src/edit/Editor.tsx:272"
+   "src/cut/Cutter.tsx:311",
+   "src/edit/Editor.tsx:275"
   ]
  },
  "Leaves more room on the phone.": {
@@ -3436,7 +3447,7 @@
  },
  "Length": {
   "at": [
-   "src/App.tsx:608",
+   "src/App.tsx:623",
    "src/Browse.tsx:59",
    "src/Panels.tsx:99",
    "src/model.ts:161",
@@ -3450,13 +3461,13 @@
  },
  "Library checked. Nothing has changed.": {
   "at": [
-   "src/App.tsx:204"
+   "src/App.tsx:207"
   ]
  },
  "Library checked: {news}.": {
   "at": [
-   "src/App.tsx:204",
-   "src/App.tsx:207"
+   "src/App.tsx:207",
+   "src/App.tsx:210"
   ]
  },
  "Library database: {e}": {
@@ -3481,7 +3492,7 @@
  },
  "Light and colour": {
   "at": [
-   "src/edit/Editor.tsx:22"
+   "src/edit/Editor.tsx:23"
   ]
  },
  "Links": {
@@ -3492,7 +3503,7 @@
  },
  "List": {
   "at": [
-   "src/App.tsx:601"
+   "src/App.tsx:616"
   ]
  },
  "Little pictures under the video: off": {
@@ -3520,13 +3531,13 @@
  },
  "Lock": {
   "at": [
-   "src/App.tsx:476",
-   "src/App.tsx:576"
+   "src/App.tsx:491",
+   "src/App.tsx:591"
   ]
  },
  "Look": {
   "at": [
-   "src/App.tsx:610",
+   "src/App.tsx:625",
    "src/phone/Wall.tsx:81"
   ]
  },
@@ -3567,7 +3578,7 @@
  },
  "Lowest first": {
   "at": [
-   "src/App.tsx:590"
+   "src/App.tsx:605"
   ]
  },
  "Make a second folder": {
@@ -3583,7 +3594,7 @@
  },
  "Make them again, so they fit": {
   "at": [
-   "src/cut/Join.tsx:38"
+   "src/cut/Join.tsx:42"
   ]
  },
  "Makes room at once. This can't be undone.": {
@@ -3650,7 +3661,7 @@
  },
  "Missing files": {
   "at": [
-   "src/App.tsx:611"
+   "src/App.tsx:626"
   ]
  },
  "Modified": {
@@ -3677,15 +3688,15 @@
  },
  "More like this": {
   "at": [
-   "src/App.tsx:433",
-   "src/App.tsx:540",
+   "src/App.tsx:448",
+   "src/App.tsx:555",
    "src/Panels.tsx:111",
    "src/phone/Wall.tsx:18"
   ]
  },
  "More like this goes by tags, and this one has none yet. Tag your library on the Tags page.": {
   "at": [
-   "src/App.tsx:362"
+   "src/App.tsx:377"
   ]
  },
  "More like this goes by tags, and this one has none.": {
@@ -3695,7 +3706,7 @@
  },
  "More like {name}": {
   "at": [
-   "src/App.tsx:540"
+   "src/App.tsx:555"
   ]
  },
  "Most played": {
@@ -3743,12 +3754,12 @@
  },
  "Move to another folder": {
   "at": [
-   "src/App.tsx:625"
+   "src/App.tsx:640"
   ]
  },
  "Move to another folder…": {
   "at": [
-   "src/App.tsx:443",
+   "src/App.tsx:458",
    "src/Store.tsx:129"
   ]
  },
@@ -3761,7 +3772,7 @@
  },
  "Move to the vault…": {
   "at": [
-   "src/App.tsx:443"
+   "src/App.tsx:458"
   ]
  },
  "Move to||title of a window for choosing a folder": {
@@ -3772,12 +3783,12 @@
  },
  "Move to…": {
   "at": [
-   "src/App.tsx:442"
+   "src/App.tsx:457"
   ]
  },
  "Move {name} down": {
   "at": [
-   "src/cut/Join.tsx:36"
+   "src/cut/Join.tsx:40"
   ]
  },
  "Move {name} to": {
@@ -3787,7 +3798,7 @@
  },
  "Move {name} up": {
   "at": [
-   "src/cut/Join.tsx:36"
+   "src/cut/Join.tsx:40"
   ]
  },
  "Move {n} files to": {
@@ -3802,7 +3813,7 @@
  },
  "Move {n} files to another folder…": {
   "at": [
-   "src/App.tsx:443"
+   "src/App.tsx:458"
   ],
   "forms": [
    "Move {n} file to another folder…",
@@ -3811,7 +3822,7 @@
  },
  "Move {n} files to the vault…": {
   "at": [
-   "src/App.tsx:443"
+   "src/App.tsx:458"
   ],
   "forms": [
    "Move {n} file to the vault…",
@@ -3820,7 +3831,7 @@
  },
  "Move {n} files to…": {
   "at": [
-   "src/App.tsx:442"
+   "src/App.tsx:457"
   ],
   "forms": [
    "Move {n} file to…",
@@ -3858,8 +3869,8 @@
  },
  "Name": {
   "at": [
-   "src/App.tsx:632",
-   "src/App.tsx:632",
+   "src/App.tsx:647",
+   "src/App.tsx:647",
    "src/Browse.tsx:59",
    "src/Store.tsx:118",
    "src/Store.tsx:118",
@@ -3894,7 +3905,7 @@
  },
  "Never played": {
   "at": [
-   "src/App.tsx:607"
+   "src/App.tsx:622"
   ]
  },
  "New PIN": {
@@ -3911,7 +3922,7 @@
  },
  "New folder": {
   "at": [
-   "src/App.tsx:592",
+   "src/App.tsx:607",
    "src/Store.tsx:30",
    "src/Store.tsx:117"
   ]
@@ -3923,7 +3934,7 @@
  },
  "New length {time}": {
   "at": [
-   "src/cut/Cutter.tsx:263"
+   "src/cut/Cutter.tsx:277"
   ]
  },
  "New name": {
@@ -3946,7 +3957,7 @@
  },
  "Newest first": {
   "at": [
-   "src/App.tsx:590"
+   "src/App.tsx:605"
   ]
  },
  "Next tab (Ctrl+Shift+Tab, Alt+←: the one before)": {
@@ -3997,6 +4008,7 @@
  },
  "Not now": {
   "at": [
+   "src/App.tsx:664",
    "src/Bin.tsx:111"
   ]
  },
@@ -4032,12 +4044,12 @@
  },
  "Nothing here yet.": {
   "at": [
-   "src/App.tsx:618"
+   "src/App.tsx:633"
   ]
  },
  "Nothing here yet. Right-click a video or image to add it.": {
   "at": [
-   "src/App.tsx:618"
+   "src/App.tsx:633"
   ]
  },
  "Nothing in here yet. Select photos or videos in your other folders, then tap “To vault”.": {
@@ -4067,7 +4079,7 @@
  },
  "Nothing matches.": {
   "at": [
-   "src/App.tsx:618"
+   "src/App.tsx:633"
   ]
  },
  "Nothing to encrypt.": {
@@ -4129,7 +4141,7 @@
  },
  "Oldest first": {
   "at": [
-   "src/App.tsx:590"
+   "src/App.tsx:605"
   ]
  },
  "On the PC, turn on {security} in Hizou's settings, then choose {backup}": {
@@ -4207,8 +4219,8 @@
  },
  "Open": {
   "at": [
-   "src/App.tsx:418",
-   "src/App.tsx:424",
+   "src/App.tsx:433",
+   "src/App.tsx:439",
    "src/Panels.tsx:105",
    "src/Panels.tsx:109"
   ]
@@ -4241,7 +4253,7 @@
  },
  "Open in Dōga": {
   "at": [
-   "src/App.tsx:427"
+   "src/App.tsx:442"
   ]
  },
  "Open in Dōga (plays there aren't counted)": {
@@ -4251,12 +4263,12 @@
  },
  "Open in a tab for later": {
   "at": [
-   "src/App.tsx:425"
+   "src/App.tsx:440"
   ]
  },
  "Open in tabs": {
   "at": [
-   "src/App.tsx:624"
+   "src/App.tsx:639"
   ]
  },
  "Open it": {
@@ -4322,13 +4334,13 @@
  },
  "Open {name}": {
   "at": [
-   "src/App.tsx:73",
+   "src/App.tsx:74",
    "src/phone/Setup.tsx:83"
   ]
  },
  "Open {n} videos in tabs": {
   "at": [
-   "src/App.tsx:426"
+   "src/App.tsx:441"
   ],
   "forms": [
    "Open {n} video in a tab",
@@ -4348,12 +4360,12 @@
  },
  "Opening the picture…": {
   "at": [
-   "src/edit/Editor.tsx:218"
+   "src/edit/Editor.tsx:221"
   ]
  },
  "Opening the video…": {
   "at": [
-   "src/cut/Cutter.tsx:257"
+   "src/cut/Cutter.tsx:271"
   ]
  },
  "Opening your library…": {
@@ -4392,7 +4404,7 @@
  "Original": {
   "at": [
    "src/cut/Tools.tsx:39",
-   "src/edit/Editor.tsx:20"
+   "src/edit/Editor.tsx:21"
   ]
  },
  "Originals still there": {
@@ -4412,14 +4424,14 @@
  },
  "Over 20 min": {
   "at": [
-   "src/App.tsx:608",
+   "src/App.tsx:623",
    "src/phone/Wall.tsx:83"
   ]
  },
  "PIN": {
   "at": [
-   "src/App.tsx:653",
-   "src/App.tsx:653",
+   "src/App.tsx:672",
+   "src/App.tsx:672",
    "src/phone/Wall.tsx:92",
    "src/phone/Wall.tsx:92"
   ]
@@ -4461,7 +4473,7 @@
  },
  "Parent folders": {
   "at": [
-   "src/App.tsx:61"
+   "src/App.tsx:62"
   ]
  },
  "Part of the window stopped working.": {
@@ -4500,7 +4512,7 @@
  "Pause": {
   "at": [
    "src/Tags.tsx:83",
-   "src/cut/Cutter.tsx:260",
+   "src/cut/Cutter.tsx:274",
    "src/phone/Player.tsx:163"
   ]
  },
@@ -4552,7 +4564,7 @@
  },
  "Play": {
   "at": [
-   "src/App.tsx:424",
+   "src/App.tsx:439",
    "src/Panels.tsx:105",
    "src/Panels.tsx:109",
    "src/phone/Player.tsx:163"
@@ -4565,7 +4577,7 @@
  },
  "Play from the start": {
   "at": [
-   "src/App.tsx:427"
+   "src/App.tsx:442"
   ]
  },
  "Play from {time}": {
@@ -4591,7 +4603,7 @@
  },
  "Play what stays": {
   "at": [
-   "src/cut/Cutter.tsx:260"
+   "src/cut/Cutter.tsx:274"
   ]
  },
  "Play {name}": {
@@ -4602,8 +4614,8 @@
  },
  "Played": {
   "at": [
-   "src/App.tsx:607",
-   "src/App.tsx:607",
+   "src/App.tsx:622",
+   "src/App.tsx:622",
    "src/Panels.tsx:133",
    "src/phone/Wall.tsx:82",
    "src/phone/Wall.tsx:82"
@@ -4652,7 +4664,7 @@
  },
  "Practising a rescue": {
   "at": [
-   "src-tauri/src/secure.rs:2531"
+   "src-tauri/src/secure.rs:2536"
   ]
  },
  "Press Check for changes in the settings again.": {
@@ -4701,7 +4713,7 @@
  },
  "Put back as it was": {
   "at": [
-   "src/edit/Editor.tsx:258"
+   "src/edit/Editor.tsx:261"
   ]
  },
  "Put back {n} files ({size}).": {
@@ -4783,7 +4795,7 @@
  },
  "Quality": {
   "at": [
-   "src/App.tsx:609",
+   "src/App.tsx:624",
    "src/phone/Wall.tsx:84"
   ]
  },
@@ -4809,13 +4821,13 @@
  },
  "Real": {
   "at": [
-   "src/App.tsx:610",
+   "src/App.tsx:625",
    "src/phone/Wall.tsx:81"
   ]
  },
  "Recently played": {
   "at": [
-   "src/App.tsx:34",
+   "src/App.tsx:35",
    "src/phone/Wall.tsx:18",
    "src/phone/Wall.tsx:66"
   ]
@@ -4844,12 +4856,12 @@
  },
  "Redo": {
   "at": [
-   "src/edit/Editor.tsx:203"
+   "src/edit/Editor.tsx:206"
   ]
  },
  "Redo (Ctrl+Y)": {
   "at": [
-   "src/edit/Editor.tsx:203"
+   "src/edit/Editor.tsx:206"
   ]
  },
  "Reinstall": {
@@ -4876,17 +4888,17 @@
  },
  "Remove a tag": {
   "at": [
-   "src/App.tsx:623"
+   "src/App.tsx:638"
   ]
  },
  "Remove a tag from the selected files": {
   "at": [
-   "src/App.tsx:623"
+   "src/App.tsx:638"
   ]
  },
  "Remove all drawing": {
   "at": [
-   "src/edit/Editor.tsx:264"
+   "src/edit/Editor.tsx:267"
   ]
  },
  "Remove from everything": {
@@ -4896,7 +4908,7 @@
  },
  "Remove from favorites": {
   "at": [
-   "src/App.tsx:434",
+   "src/App.tsx:449",
    "src/Files.tsx:62",
    "src/Panels.tsx:110",
    "src/phone/Player.tsx:167",
@@ -4925,7 +4937,7 @@
  },
  "Remove sound": {
   "at": [
-   "src/cut/Cutter.tsx:279"
+   "src/cut/Cutter.tsx:293"
   ]
  },
  "Remove the originals…": {
@@ -4993,7 +5005,7 @@
  },
  "Removed {name} from {n} files.": {
   "at": [
-   "src/App.tsx:415"
+   "src/App.tsx:430"
   ],
   "forms": [
    "Removed {name} from {n} file.",
@@ -5021,8 +5033,8 @@
  },
  "Rename": {
   "at": [
-   "src/App.tsx:629",
-   "src/App.tsx:631",
+   "src/App.tsx:644",
+   "src/App.tsx:646",
    "src/Panels.tsx:114",
    "src/Store.tsx:117",
    "src/Store.tsx:119",
@@ -5041,7 +5053,7 @@
  },
  "Rename…": {
   "at": [
-   "src/App.tsx:444",
+   "src/App.tsx:459",
    "src/Store.tsx:129"
   ]
  },
@@ -5070,8 +5082,8 @@
  },
  "Replace": {
   "at": [
-   "src/cut/Cutter.tsx:253",
-   "src/cut/Cutter.tsx:293"
+   "src/cut/Cutter.tsx:267",
+   "src/cut/Cutter.tsx:307"
   ]
  },
  "Replaced": {
@@ -5111,7 +5123,7 @@
  },
  "Resume": {
   "at": [
-   "src/App.tsx:424"
+   "src/App.tsx:439"
   ]
  },
  "Resume points": {
@@ -5136,7 +5148,7 @@
  },
  "Right-click to rename or delete": {
   "at": [
-   "src/App.tsx:562"
+   "src/App.tsx:577"
   ]
  },
  "Rose": {
@@ -5186,18 +5198,18 @@
  },
  "Saturation": {
   "at": [
-   "src/edit/Editor.tsx:26"
+   "src/edit/Editor.tsx:27"
   ]
  },
  "Save": {
   "at": [
-   "src/App.tsx:633",
-   "src/edit/Editor.tsx:204"
+   "src/App.tsx:648",
+   "src/edit/Editor.tsx:207"
   ]
  },
  "Save a copy…": {
   "at": [
-   "src/App.tsx:440"
+   "src/App.tsx:455"
   ]
  },
  "Save an ordinary copy in Download": {
@@ -5207,13 +5219,13 @@
  },
  "Save as new clip": {
   "at": [
-   "src/cut/Cutter.tsx:254",
-   "src/cut/Cutter.tsx:293"
+   "src/cut/Cutter.tsx:268",
+   "src/cut/Cutter.tsx:307"
   ]
  },
  "Save copies of {n} files…": {
   "at": [
-   "src/App.tsx:440"
+   "src/App.tsx:455"
   ],
   "forms": [
    "Save a copy of {n} file…",
@@ -5227,22 +5239,22 @@
  },
  "Save search": {
   "at": [
-   "src/App.tsx:595"
+   "src/App.tsx:610"
   ]
  },
  "Save this frame": {
   "at": [
-   "src/cut/Cutter.tsx:285"
+   "src/cut/Cutter.tsx:299"
   ]
  },
  "Save this search": {
   "at": [
-   "src/App.tsx:631"
+   "src/App.tsx:646"
   ]
  },
  "Saved as a .{ext} file. The picture as it was is kept for 30 days.": {
   "at": [
-   "src/edit/Editor.tsx:127"
+   "src/edit/Editor.tsx:129"
   ]
  },
  "Saved videos": {
@@ -5252,7 +5264,7 @@
  },
  "Saved {name} beside the video.": {
   "at": [
-   "src/cut/Cutter.tsx:193"
+   "src/cut/Cutter.tsx:206"
   ]
  },
  "Saved {n} copies.": {
@@ -5266,7 +5278,7 @@
  },
  "Saved. The picture as it was is kept for 30 days.": {
   "at": [
-   "src/edit/Editor.tsx:127"
+   "src/edit/Editor.tsx:129"
   ]
  },
  "Saved. The video as it was is in the Bin for 30 days.": {
@@ -5291,24 +5303,24 @@
  },
  "Saving replaces the picture, encrypted as it is now.": {
   "at": [
-   "src/edit/Editor.tsx:268"
+   "src/edit/Editor.tsx:271"
   ]
  },
  "Saving replaces the picture.": {
   "at": [
-   "src/edit/Editor.tsx:268"
+   "src/edit/Editor.tsx:271"
   ]
  },
  "Saving the new video. You can go on meanwhile.": {
   "at": [
-   "src/App.tsx:398",
+   "src/App.tsx:413",
    "src/phone/Phone.tsx:303"
   ]
  },
  "Saving…": {
   "at": [
-   "src/cut/Cutter.tsx:285",
-   "src/edit/Editor.tsx:204"
+   "src/cut/Cutter.tsx:299",
+   "src/edit/Editor.tsx:207"
   ]
  },
  "Screenshots": {
@@ -5371,7 +5383,7 @@
  },
  "Select": {
   "at": [
-   "src/App.tsx:436",
+   "src/App.tsx:451",
    "src/Browse.tsx:50",
    "src/Browse.tsx:50"
   ]
@@ -5393,7 +5405,7 @@
  },
  "Set a PIN first, in the settings under Private folders.": {
   "at": [
-   "src/App.tsx:416"
+   "src/App.tsx:431"
   ]
  },
  "Set a PIN first, then make folders private.": {
@@ -5413,7 +5425,7 @@
  },
  "Set a password on the gates first.": {
   "at": [
-   "src-tauri/src/secure.rs:2285"
+   "src-tauri/src/secure.rs:2290"
   ]
  },
  "Set it": {
@@ -5428,9 +5440,9 @@
  },
  "Settings": {
   "at": [
-   "src/App.tsx:468",
-   "src/App.tsx:540",
-   "src/App.tsx:574",
+   "src/App.tsx:483",
+   "src/App.tsx:555",
+   "src/App.tsx:589",
    "src/phone/Hall.tsx:27",
    "src/phone/Settings.tsx:57"
   ]
@@ -5438,7 +5450,7 @@
  "Shape": {
   "at": [
    "src/cut/Tools.tsx:76",
-   "src/edit/Editor.tsx:247"
+   "src/edit/Editor.tsx:250"
   ]
  },
  "Shift||key": {
@@ -5460,7 +5472,7 @@
  },
  "Show in File Explorer": {
   "at": [
-   "src/App.tsx:439",
+   "src/App.tsx:454",
    "src/Panels.tsx:117"
   ]
  },
@@ -5540,13 +5552,13 @@
  },
  "Shuffle again": {
   "at": [
-   "src/App.tsx:590"
+   "src/App.tsx:605"
   ]
  },
  "Shut the gates": {
   "at": [
-   "src/App.tsx:474",
-   "src/App.tsx:575"
+   "src/App.tsx:489",
+   "src/App.tsx:590"
   ]
  },
  "Side by side (S)": {
@@ -5559,7 +5571,7 @@
    "src/Bin.tsx:105",
    "src/Browse.tsx:59",
    "src/Panels.tsx:96",
-   "src/cut/Cutter.tsx:290",
+   "src/cut/Cutter.tsx:304",
    "src/edit/Markup.tsx:248",
    "src/model.ts:161",
    "src/phone/Wall.tsx:78"
@@ -5572,7 +5584,7 @@
  },
  "Slideshow": {
   "at": [
-   "src/App.tsx:597"
+   "src/App.tsx:612"
   ]
  },
  "Slideshow (P)": {
@@ -5598,12 +5610,12 @@
  },
  "Smaller": {
   "at": [
-   "src/cut/Cutter.tsx:284"
+   "src/cut/Cutter.tsx:298"
   ]
  },
  "Smaller: {short}p": {
   "at": [
-   "src/cut/Cutter.tsx:284"
+   "src/cut/Cutter.tsx:298"
   ]
  },
  "Snowed-in inn": {
@@ -5630,7 +5642,7 @@
  },
  "Something went wrong in Hizou. Nothing was deleted by that.": {
   "at": [
-   "src-tauri/src/secure.rs:2206"
+   "src-tauri/src/secure.rs:2211"
   ]
  },
  "Something you edited isn't saved yet": {
@@ -5646,7 +5658,7 @@
  },
  "Sort by": {
   "at": [
-   "src/App.tsx:589",
+   "src/App.tsx:604",
    "src/phone/Wall.tsx:76"
   ]
  },
@@ -5662,7 +5674,7 @@
  },
  "Sound removed": {
   "at": [
-   "src/cut/Cutter.tsx:279"
+   "src/cut/Cutter.tsx:293"
   ]
  },
  "Space||key": {
@@ -5674,8 +5686,8 @@
  "Speed": {
   "at": [
    "src/Panels.tsx:358",
-   "src/cut/Cutter.tsx:282",
-   "src/cut/Cutter.tsx:288",
+   "src/cut/Cutter.tsx:296",
+   "src/cut/Cutter.tsx:302",
    "src/phone/Player.tsx:181"
   ]
  },
@@ -5693,7 +5705,7 @@
  "Square": {
   "at": [
    "src/cut/Tools.tsx:39",
-   "src/edit/Editor.tsx:20"
+   "src/edit/Editor.tsx:21"
   ]
  },
  "Start it again: Hizou goes on where it stopped. Check that the disk isn't full and that its drive is connected.": {
@@ -5703,19 +5715,19 @@
  },
  "Start over": {
   "at": [
-   "src/cut/Cutter.tsx:286"
+   "src/cut/Cutter.tsx:300"
   ]
  },
  "Starting": {
   "at": [
-   "src-tauri/src/secure.rs:2187"
+   "src-tauri/src/secure.rs:2192"
   ]
  },
  "Stats": {
   "at": [
-   "src/App.tsx:468",
-   "src/App.tsx:540",
-   "src/App.tsx:573"
+   "src/App.tsx:483",
+   "src/App.tsx:555",
+   "src/App.tsx:588"
   ]
  },
  "Stays here": {
@@ -5732,7 +5744,7 @@
  "Stop": {
   "at": [
    "src/Vault.tsx:134",
-   "src/cut/Cutter.tsx:251",
+   "src/cut/Cutter.tsx:265",
    "src/phone/Player.tsx:186",
    "src/phone/Safe.tsx:186"
   ]
@@ -5750,7 +5762,7 @@
  },
  "Stop the wall (W)": {
   "at": [
-   "src/App.tsx:602"
+   "src/App.tsx:617"
   ]
  },
  "Stop using the fingerprint": {
@@ -5797,14 +5809,14 @@
  },
  "Surprise me": {
   "at": [
-   "src/App.tsx:470",
+   "src/App.tsx:485",
    "src/Home.tsx:153",
    "src/phone/Hall.tsx:38"
   ]
  },
  "Surprise me (R)": {
   "at": [
-   "src/App.tsx:596"
+   "src/App.tsx:611"
   ]
  },
  "Surprise me: open something at random": {
@@ -5824,7 +5836,7 @@
  },
  "Tag again": {
   "at": [
-   "src/App.tsx:444",
+   "src/App.tsx:459",
    "src/Tags.tsx:142"
   ]
  },
@@ -5845,7 +5857,7 @@
  },
  "Tag {n} files again": {
   "at": [
-   "src/App.tsx:444"
+   "src/App.tsx:459"
   ],
   "forms": [
    "Tag {n} file again",
@@ -5874,7 +5886,7 @@
  },
  "Tagging {n} files again.": {
   "at": [
-   "src/App.tsx:395"
+   "src/App.tsx:410"
   ],
   "forms": [
    "Tagging {n} file again.",
@@ -5883,7 +5895,7 @@
  },
  "Tags": {
   "at": [
-   "src/App.tsx:34",
+   "src/App.tsx:35",
    "src/Home.tsx:82",
    "src/Panels.tsx:69",
    "src/Tags.tsx:107",
@@ -5913,7 +5925,7 @@
  },
  "Take out of the vault…": {
   "at": [
-   "src/App.tsx:444"
+   "src/App.tsx:459"
   ]
  },
  "Take the PIN off": {
@@ -5923,7 +5935,7 @@
  },
  "Take the crop away": {
   "at": [
-   "src/edit/Editor.tsx:252"
+   "src/edit/Editor.tsx:255"
   ]
  },
  "Take the password off": {
@@ -5953,7 +5965,7 @@
  },
  "Take {n} files out of the vault…": {
   "at": [
-   "src/App.tsx:444"
+   "src/App.tsx:459"
   ],
   "forms": [
    "Take {n} file out of the vault…",
@@ -6011,7 +6023,7 @@
  },
  "That doesn't open the backup. Type the password or the recovery key you had when you last backed up.": {
   "at": [
-   "src-tauri/src/secure.rs:2522"
+   "src-tauri/src/secure.rs:2527"
   ]
  },
  "That download exceeds the update size limit.": {
@@ -6094,12 +6106,12 @@
  },
  "That isn't the recovery key you were shown. Check it letter by letter.": {
   "at": [
-   "src-tauri/src/secure.rs:2310"
+   "src-tauri/src/secure.rs:2315"
   ]
  },
  "That needs Maximum security, which you can turn on in the settings.": {
   "at": [
-   "src/App.tsx:443"
+   "src/App.tsx:458"
   ]
  },
  "That older version isn't there any more.": {
@@ -6125,12 +6137,12 @@
  },
  "That takes longer, and the quality is a little lower.": {
   "at": [
-   "src/cut/Cutter.tsx:291"
+   "src/cut/Cutter.tsx:305"
   ]
  },
  "That takes longer, and the quality is a little lower. They all get the first one's size, with black bars beside those of another shape.": {
   "at": [
-   "src/cut/Join.tsx:38"
+   "src/cut/Join.tsx:42"
   ]
  },
  "That video can't be opened, so its tab was closed": {
@@ -6167,7 +6179,7 @@
  },
  "That's your recovery key. Type your password here.": {
   "at": [
-   "src-tauri/src/secure.rs:2291"
+   "src-tauri/src/secure.rs:2296"
   ]
  },
  "The PIN is off. Every folder shows again.": {
@@ -6177,32 +6189,32 @@
  },
  "The Rescue program couldn't be started.": {
   "at": [
-   "src-tauri/src/secure.rs:2504"
+   "src-tauri/src/secure.rs:2509"
   ]
  },
  "The Rescue program couldn't be started: {e}": {
   "at": [
-   "src-tauri/src/secure.rs:2500"
+   "src-tauri/src/secure.rs:2505"
   ]
  },
  "The Rescue program ended before it was done, so this says nothing about your backup. Try it again.": {
   "at": [
-   "src-tauri/src/secure.rs:2520"
+   "src-tauri/src/secure.rs:2525"
   ]
  },
  "The Rescue program in the backup is missing, or isn't the one of this Hizou. Back up again, then try it.": {
   "at": [
-   "src-tauri/src/secure.rs:2490"
+   "src-tauri/src/secure.rs:2495"
   ]
  },
  "The Rescue program is missing in Hizou's own folder. Install Hizou again, then try it.": {
   "at": [
-   "src-tauri/src/secure.rs:2488"
+   "src-tauri/src/secure.rs:2493"
   ]
  },
  "The backup can't be reached right now. Connect its drive, then try again.": {
   "at": [
-   "src-tauri/src/secure.rs:2558"
+   "src-tauri/src/secure.rs:2563"
   ]
  },
  "The backup is malformed.": {
@@ -6406,6 +6418,7 @@
  "The gates are shut.": {
   "at": [
    "src-tauri/src/desktop.rs:368",
+   "src-tauri/src/kept.rs:73",
    "src-tauri/src/phone/mod.rs:321"
   ]
  },
@@ -6421,7 +6434,7 @@
  },
  "The keys couldn't be made properly. Try again.": {
   "at": [
-   "src-tauri/src/secure.rs:2300"
+   "src-tauri/src/secure.rs:2305"
   ]
  },
  "The last time Hizou was open": {
@@ -6491,17 +6504,17 @@
  },
  "The new one doesn't have all sound but the first track.": {
   "at": [
-   "src/cut/Cutter.tsx:205"
+   "src/cut/Cutter.tsx:219"
   ]
  },
  "The new one doesn't have subtitles inside it and all sound but the first track.": {
   "at": [
-   "src/cut/Cutter.tsx:205"
+   "src/cut/Cutter.tsx:219"
   ]
  },
  "The new one doesn't have subtitles inside it.": {
   "at": [
-   "src/cut/Cutter.tsx:205"
+   "src/cut/Cutter.tsx:219"
   ]
  },
  "The new password works from now on. Your recovery key is still the same.": {
@@ -6564,7 +6577,7 @@
  },
  "The one before is kept for 30 days, under Earlier versions in its details.": {
   "at": [
-   "src/edit/Editor.tsx:268"
+   "src/edit/Editor.tsx:271"
   ]
  },
  "The original goes to Android's bin for 30 days. It can still be opened there.": {
@@ -6619,7 +6632,7 @@
  },
  "The originals in this folder are gone already. Put the folder back to have them again.": {
   "at": [
-   "src-tauri/src/secure.rs:2380"
+   "src-tauri/src/secure.rs:2385"
   ]
  },
  "The originals stay where they are.": {
@@ -6659,7 +6672,7 @@
  },
  "The practice found something: the Rescue program couldn't open {bad} of the {files} files in your backup. Choose “Check every file”. It makes damaged ones in the backup again.": {
   "at": [
-   "src-tauri/src/secure.rs:2544"
+   "src-tauri/src/secure.rs:2549"
   ]
  },
  "The practice worked: the Rescue program opened your backup and read all {n} files in it ({size}). Nothing was saved.": {
@@ -6673,7 +6686,7 @@
  },
  "The quality stays exactly as it is. That's why the handles jump to the nearest place where the video can be cut.": {
   "at": [
-   "src/cut/Cutter.tsx:292"
+   "src/cut/Cutter.tsx:306"
   ]
  },
  "The recovery key works too.": {
@@ -6829,7 +6842,7 @@
  },
  "The video as it was is kept in the Bin for 30 days": {
   "at": [
-   "src/cut/Cutter.tsx:253"
+   "src/cut/Cutter.tsx:267"
   ]
  },
  "The video before": {
@@ -6844,7 +6857,12 @@
  },
  "The video is made again anyway, so it can be cut anywhere": {
   "at": [
-   "src/cut/Cutter.tsx:280"
+   "src/cut/Cutter.tsx:294"
+  ]
+ },
+ "The videos you were joining weren't joined. Go on with them?": {
+  "at": [
+   "src/App.tsx:663"
   ]
  },
  "The wall: every video in sight plays its preview": {
@@ -6864,7 +6882,7 @@
  },
  "Then it locks and closes.": {
   "at": [
-   "src/App.tsx:648"
+   "src/App.tsx:667"
   ]
  },
  "Then open that library here first, in the settings. After that, one password opens both.": {
@@ -6884,7 +6902,7 @@
  },
  "There are no encrypted files in the backup. Back up again, then try it.": {
   "at": [
-   "src-tauri/src/secure.rs:2512"
+   "src-tauri/src/secure.rs:2517"
   ]
  },
  "There are no folders in here.": {
@@ -6942,7 +6960,7 @@
  "There is no backup yet.": {
   "at": [
    "src/Vault.tsx:140",
-   "src-tauri/src/secure.rs:2556"
+   "src-tauri/src/secure.rs:2561"
   ]
  },
  "There is no backup.": {
@@ -6963,7 +6981,7 @@
  },
  "There is nothing to open yet.": {
   "at": [
-   "src/App.tsx:352",
+   "src/App.tsx:367",
    "src/phone/Phone.tsx:275"
   ]
  },
@@ -7109,7 +7127,7 @@
  },
  "They become one new video, in this order, saved beside the first one. These videos stay as they are.": {
   "at": [
-   "src/cut/Join.tsx:33"
+   "src/cut/Join.tsx:37"
   ]
  },
  "They become ordinary files again, which anyone who has this PC can open.": {
@@ -7289,7 +7307,7 @@
  },
  "This file isn't on disk any more. Its history is kept.": {
   "at": [
-   "src/App.tsx:337"
+   "src/App.tsx:352"
   ]
  },
  "This file isn't there any more.": {
@@ -7330,7 +7348,7 @@
  },
  "This folder has encrypted files. Put it back first.": {
   "at": [
-   "src-tauri/src/secure.rs:2372"
+   "src-tauri/src/secure.rs:2377"
   ]
  },
  "This folder is only in the vault. Select its files to take them out.": {
@@ -7405,12 +7423,12 @@
  },
  "This kind of video can't be cut as it is, so it's made again.": {
   "at": [
-   "src/cut/Cutter.tsx:291"
+   "src/cut/Cutter.tsx:305"
   ]
  },
  "This kind of video can't be turned": {
   "at": [
-   "src/cut/Cutter.tsx:278"
+   "src/cut/Cutter.tsx:292"
   ]
  },
  "This kind of video can't say which way up it is, so it can't be turned.": {
@@ -7455,18 +7473,18 @@
  },
  "This picture is too large to edit on a phone.": {
   "at": [
-   "src/edit/Editor.tsx:75"
+   "src/edit/Editor.tsx:77"
   ]
  },
  "This picture is too large to edit.": {
   "at": [
-   "src/edit/Editor.tsx:75",
+   "src/edit/Editor.tsx:77",
    "src-tauri/src/edit.rs:113"
   ]
  },
  "This picture moves, and would stop moving if it was edited. So Hizou leaves it as it is.": {
   "at": [
-   "src/edit/Editor.tsx:69"
+   "src/edit/Editor.tsx:71"
   ]
  },
  "This setup file is damaged. Download it again. ({e})": {
@@ -7511,7 +7529,7 @@
  },
  "This video has no sound": {
   "at": [
-   "src/cut/Cutter.tsx:279"
+   "src/cut/Cutter.tsx:293"
   ]
  },
  "This video is damaged or can't be read, so nothing was made.": {
@@ -7526,7 +7544,7 @@
  },
  "This video is small already": {
   "at": [
-   "src/cut/Cutter.tsx:284"
+   "src/cut/Cutter.tsx:298"
   ]
  },
  "This video only has Dolby Vision's own colours, and those can't be made again.": {
@@ -7541,8 +7559,8 @@
  },
  "Thumbnail size": {
   "at": [
-   "src/App.tsx:600",
-   "src/App.tsx:600"
+   "src/App.tsx:615",
+   "src/App.tsx:615"
   ]
  },
  "Title": {
@@ -7577,7 +7595,7 @@
  },
  "To the vault": {
   "at": [
-   "src/App.tsx:625"
+   "src/App.tsx:640"
   ]
  },
  "To the videos in tabs": {
@@ -7592,7 +7610,7 @@
  },
  "Together {time}.": {
   "at": [
-   "src/cut/Join.tsx:38"
+   "src/cut/Join.tsx:42"
   ]
  },
  "Too many tries. Wait {1} seconds.": {
@@ -7641,7 +7659,7 @@
  },
  "Trim and cut…": {
   "at": [
-   "src/App.tsx:431"
+   "src/App.tsx:446"
   ]
  },
  "True black": {
@@ -7662,7 +7680,7 @@
  },
  "Turn": {
   "at": [
-   "src/cut/Cutter.tsx:278"
+   "src/cut/Cutter.tsx:292"
   ]
  },
  "Turn it off": {
@@ -7683,12 +7701,12 @@
  },
  "Turn left": {
   "at": [
-   "src/edit/Editor.tsx:242"
+   "src/edit/Editor.tsx:245"
   ]
  },
  "Turn left (Shift+R)": {
   "at": [
-   "src/edit/Editor.tsx:242"
+   "src/edit/Editor.tsx:245"
   ]
  },
  "Turn off": {
@@ -7721,7 +7739,7 @@
  },
  "Turn on encryption first.": {
   "at": [
-   "src-tauri/src/secure.rs:2375"
+   "src-tauri/src/secure.rs:2380"
   ]
  },
  "Turn on encryption…": {
@@ -7731,12 +7749,12 @@
  },
  "Turn right": {
   "at": [
-   "src/edit/Editor.tsx:243"
+   "src/edit/Editor.tsx:246"
   ]
  },
  "Turn right (R)": {
   "at": [
-   "src/edit/Editor.tsx:243"
+   "src/edit/Editor.tsx:246"
   ]
  },
  "Turn the picture": {
@@ -7746,7 +7764,7 @@
  },
  "Type": {
   "at": [
-   "src/App.tsx:606"
+   "src/App.tsx:621"
   ]
  },
  "Type a name.": {
@@ -7777,18 +7795,18 @@
  },
  "Under 5 min": {
   "at": [
-   "src/App.tsx:608",
+   "src/App.tsx:623",
    "src/phone/Wall.tsx:83"
   ]
  },
  "Undo": {
   "at": [
-   "src/edit/Editor.tsx:202"
+   "src/edit/Editor.tsx:205"
   ]
  },
  "Undo (Ctrl+Z)": {
   "at": [
-   "src/edit/Editor.tsx:202"
+   "src/edit/Editor.tsx:205"
   ]
  },
  "Uninstall Hizou": {
@@ -7799,21 +7817,21 @@
  },
  "Unlock": {
   "at": [
-   "src/App.tsx:576",
-   "src/App.tsx:653",
+   "src/App.tsx:591",
+   "src/App.tsx:672",
    "src/phone/Wall.tsx:92"
   ]
  },
  "Unlock private folders": {
   "at": [
-   "src/App.tsx:476",
-   "src/App.tsx:651",
+   "src/App.tsx:491",
+   "src/App.tsx:670",
    "src/Home.tsx:155"
   ]
  },
  "Unlock your private folders and try again to see which.": {
   "at": [
-   "src-tauri/src/secure.rs:2231"
+   "src-tauri/src/secure.rs:2236"
   ]
  },
  "Unlock your private folders first, then add this one.": {
@@ -7843,7 +7861,7 @@
  },
  "Unselect": {
   "at": [
-   "src/App.tsx:436"
+   "src/App.tsx:451"
   ]
  },
  "Up one folder": {
@@ -7853,7 +7871,7 @@
  },
  "Up to": {
   "at": [
-   "src/cut/Cutter.tsx:243"
+   "src/cut/Cutter.tsx:257"
   ]
  },
  "Up to {MOST} videos can be joined at once.": {
@@ -7882,8 +7900,8 @@
  },
  "Update to {ready}": {
   "at": [
-   "src/App.tsx:473",
-   "src/App.tsx:570",
+   "src/App.tsx:488",
+   "src/App.tsx:585",
    "src/Home.tsx:157"
   ]
  },
@@ -7996,8 +8014,8 @@
  },
  "Videos": {
   "at": [
-   "src/App.tsx:34",
-   "src/App.tsx:606",
+   "src/App.tsx:35",
+   "src/App.tsx:621",
    "src/Home.tsx:77",
    "src/Panels.tsx:425",
    "src/Panels.tsx:427",
@@ -8031,8 +8049,8 @@
  },
  "Volume": {
   "at": [
-   "src/cut/Cutter.tsx:283",
-   "src/cut/Cutter.tsx:289"
+   "src/cut/Cutter.tsx:297",
+   "src/cut/Cutter.tsx:303"
   ]
  },
  "Volume {what}%": {
@@ -8053,17 +8071,17 @@
  },
  "Waits for a safe end of what's running, locks the library and closes Hizou": {
   "at": [
-   "src/App.tsx:577"
+   "src/App.tsx:592"
   ]
  },
  "Wall: every video in sight plays its preview (W)": {
   "at": [
-   "src/App.tsx:602"
+   "src/App.tsx:617"
   ]
  },
  "Warmth": {
   "at": [
-   "src/edit/Editor.tsx:26"
+   "src/edit/Editor.tsx:27"
   ]
  },
  "Watched": {
@@ -8088,7 +8106,7 @@
  },
  "What happens to the part between the handles": {
   "at": [
-   "src/cut/Cutter.tsx:264"
+   "src/cut/Cutter.tsx:278"
   ]
  },
  "What kind of picture?": {
@@ -8108,7 +8126,7 @@
  },
  "What you chose for {name} will be lost. The video itself doesn't change.": {
   "at": [
-   "src/cut/Cutter.tsx:298"
+   "src/cut/Cutter.tsx:312"
   ]
  },
  "What you delete from the vault stays here for 30 days, and so does a picture or video as it was before you edited it.": {
@@ -8214,12 +8232,12 @@
  },
  "Where the cut begins": {
   "at": [
-   "src/cut/Cutter.tsx:273"
+   "src/cut/Cutter.tsx:287"
   ]
  },
  "Where the cut ends": {
   "at": [
-   "src/cut/Cutter.tsx:274"
+   "src/cut/Cutter.tsx:288"
   ]
  },
  "Where the pictures meet": {
@@ -8229,12 +8247,12 @@
  },
  "Where the video begins": {
   "at": [
-   "src/cut/Cutter.tsx:273"
+   "src/cut/Cutter.tsx:287"
   ]
  },
  "Where the video ends": {
   "at": [
-   "src/cut/Cutter.tsx:274"
+   "src/cut/Cutter.tsx:288"
   ]
  },
  "Where they go": {
@@ -8307,8 +8325,8 @@
  },
  "With Replace, the video as it was is kept in the Bin for 30 days.": {
   "at": [
-   "src/cut/Cutter.tsx:291",
-   "src/cut/Cutter.tsx:292"
+   "src/cut/Cutter.tsx:305",
+   "src/cut/Cutter.tsx:306"
   ]
  },
  "With a PIN, folders can stay out of sight until you type it, also ones in the vault. This hides them inside Hizou only.": {
@@ -8333,7 +8351,7 @@
  },
  "Without sound": {
   "at": [
-   "src/cut/Join.tsx:37"
+   "src/cut/Join.tsx:41"
   ]
  },
  "Without {name}": {
@@ -8406,9 +8424,14 @@
    "src/Panels.tsx:328"
   ]
  },
+ "Your changes to {name} weren't saved. Go on with them?": {
+  "at": [
+   "src/App.tsx:663"
+  ]
+ },
  "Your changes to {name} will be lost.": {
   "at": [
-   "src/edit/Editor.tsx:273"
+   "src/edit/Editor.tsx:276"
   ]
  },
  "Your encrypted files": {
@@ -8481,7 +8504,7 @@
  },
  "Your password is too short to protect files. Change it to at least {1} characters first.": {
   "at": [
-   "src-tauri/src/secure.rs:2294"
+   "src-tauri/src/secure.rs:2299"
   ]
  },
  "Your password or your recovery key": {
@@ -8522,7 +8545,7 @@
  },
  "Z to A": {
   "at": [
-   "src/App.tsx:590"
+   "src/App.tsx:605"
   ]
  },
  "and {n} more": {
@@ -8910,22 +8933,22 @@
  },
  "{name}: one picture earlier": {
   "at": [
-   "src/cut/Cutter.tsx:245"
+   "src/cut/Cutter.tsx:259"
   ]
  },
  "{name}: one picture later": {
   "at": [
-   "src/cut/Cutter.tsx:245"
+   "src/cut/Cutter.tsx:259"
   ]
  },
  "{name}: one place earlier": {
   "at": [
-   "src/cut/Cutter.tsx:245"
+   "src/cut/Cutter.tsx:259"
   ]
  },
  "{name}: one place later": {
   "at": [
-   "src/cut/Cutter.tsx:245"
+   "src/cut/Cutter.tsx:259"
   ]
  },
  "{n} B": {
@@ -8955,7 +8978,7 @@
  },
  "{n} back": {
   "at": [
-   "src/App.tsx:203"
+   "src/App.tsx:206"
   ],
   "forms": [
    "{n} back",
@@ -9262,7 +9285,7 @@
  },
  "{n} folders not connected": {
   "at": [
-   "src/App.tsx:203"
+   "src/App.tsx:206"
   ],
   "forms": [
    "{n} folder not connected",
@@ -9299,7 +9322,7 @@
  },
  "{n} missing": {
   "at": [
-   "src/App.tsx:203"
+   "src/App.tsx:206"
   ],
   "forms": [
    "{n} missing",
@@ -9340,7 +9363,7 @@
  },
  "{n} moved": {
   "at": [
-   "src/App.tsx:203"
+   "src/App.tsx:206"
   ],
   "forms": [
    "{n} moved",
@@ -9349,7 +9372,7 @@
  },
  "{n} new files": {
   "at": [
-   "src/App.tsx:203"
+   "src/App.tsx:206"
   ],
   "forms": [
    "{n} new file",
@@ -9450,7 +9473,7 @@
  },
  "{n} selected": {
   "at": [
-   "src/App.tsx:621",
+   "src/App.tsx:636",
    "src/phone/Phone.tsx:314",
    "src/phone/Wall.tsx:40"
   ],
@@ -9529,7 +9552,7 @@
  },
  "{what} {done} of {total}": {
   "at": [
-   "src/App.tsx:534",
+   "src/App.tsx:549",
    "src/vaultText.ts:41"
   ]
  },
