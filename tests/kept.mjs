@@ -30,10 +30,19 @@ const ASKS = `[...document.querySelectorAll('.hz-dialog')].some((d)=>d.textConte
 const start = async () => { h = await launch(data, exe ? { exe } : {}); await h.until(`document.querySelector('.hz-side')`); await h.calm(); };
 const asks = () => h.until(ASKS, 8000).then(() => true, () => false);
 const silent = async () => { await sleep(1500); await h.calm(); return !(await h.run(`return ${ASKS}`)); };
+/** What there was when Windows wasn't told to wait: the edit on the page, whether Hizou knew of it, and which of its windows was asked. */
+const seen = async () => {
+  const page = await h.run(`return JSON.stringify({ editor: !!document.querySelector('.hz-editor'), dialog: document.querySelector('.hz-dialog')?.textContent ?? '' })`).catch(String);
+  const knew = await h.invoke('close_lock').then(() => 'Hizou knew of nothing', (e) => String(e?.message ?? e));
+  const at = resolve(exe ?? 'src-tauri/target/release/hizou.exe').replaceAll("'", "''");
+  const windows = execFileSync('powershell', ['-NoProfile', '-Command', `Get-Process hizou | Where-Object Path -eq '${at}' | ForEach-Object { "$($_.Id) $($_.MainWindowHandle) '$($_.MainWindowTitle)' $($_.Responding)" }`], { encoding: 'utf8' }).trim();
+  return `     ${page} | ${knew} | ${windows}`;
+};
 /** Windows shuts down, Hizou has it wait, and somebody chooses "Shut down anyway": nothing more is asked of Hizou. */
 const cutOff = async (waits = true) => {
   const may = h.mayShutDown();
   check(waits ? 'Windows is told to wait' : "Windows isn't held up", may !== waits);
+  if (waits && may) console.log(await seen()); // (once in a full run on 2026-12-25, and never in 46 tries after it)
   h.mayShutDown(true); await h.close();
 };
 const cutter = async () => { await h.until(`document.querySelectorAll('.hz-cut-at b').length===2 && !document.querySelector('.hz-editor-wait')`); await h.calm(); };
