@@ -107,6 +107,7 @@ class MainActivity : TauriActivity(), SurfaceHolder.Callback {
     }
 
     override fun onWebViewCreate(webView: WebView) {
+        OldWebView.tell(this, webView)
         page = webView
         webView.settings.apply {
             setGeolocationEnabled(false)
