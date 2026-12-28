@@ -321,6 +321,18 @@ pub fn background_thread() {
     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
 }
 
+/// While a video is open, Hizou comes a little before what else keeps the PC busy.
+pub fn hurry(on: bool) {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetPriorityClass, SetPriorityClass, ABOVE_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS};
+    let (from, to) = if on { (NORMAL_PRIORITY_CLASS, ABOVE_NORMAL_PRIORITY_CLASS) } else { (ABOVE_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS) };
+    unsafe {
+        // (Somebody may have given it another one.)
+        if GetPriorityClass(GetCurrentProcess()) == from {
+            SetPriorityClass(GetCurrentProcess(), to);
+        }
+    }
+}
+
 /// The order File Explorer sorts names in ("2" before "10"). Both must end in a zero.
 pub fn explorer_order(a: &[u16], b: &[u16]) -> std::cmp::Ordering {
     unsafe { windows_sys::Win32::UI::Shell::StrCmpLogicalW(a.as_ptr(), b.as_ptr()) }.cmp(&0)

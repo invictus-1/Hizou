@@ -85,11 +85,13 @@ struct Strip {
     buf: Box<[u8]>,
     done: Vec<bool>,
     at: usize,
+    /// When it was asked for.
+    since: Instant,
 }
 
 impl Strip {
     fn new(req: StripReq, sheet: Option<&Sheet>) -> Strip {
-        let mut s = Strip { buf: vec![0; req.stride() * req.h].into_boxed_slice(), done: vec![false; req.n], at: 0, req };
+        let mut s = Strip { buf: vec![0; req.stride() * req.h].into_boxed_slice(), done: vec![false; req.n], at: 0, since: Instant::now(), req };
         if let Some((jpg, vtt)) = sheet {
             s.from_sheet(jpg, vtt);
         }
@@ -386,6 +388,11 @@ fn run(main: Arc<Mpv>, dll: PathBuf, rx: Receiver<Ask>) {
         } else if let (Some(k), Some(b)) = (prefetch.pop_front(), base.as_ref()) {
             Req { key: k, ..b.clone() }
         } else if let Some((s, i)) = strip.as_mut().and_then(|s| s.next().map(|i| (s, i))) {
+            // The video itself first: until its picture is there, this one leaves it the PC. (Not for ever.)
+            if eng.as_ref().is_none_or(|e| e.path != s.req.path) && s.since.elapsed() < Duration::from_secs(5) && main.get_prop("video-out-params/w").is_none() {
+                std::thread::sleep(Duration::from_millis(40));
+                continue;
+            }
             // Whatever comes of it, it's only tried once.
             s.done[i] = true;
             slot = Some((i, s.req.time(i)));

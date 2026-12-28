@@ -110,7 +110,12 @@ try {
   const now = await where(); check('a click on a little picture goes there', now > was + 3, `${was} to ${now}`);
   const loud = await mpv('get_property', 'volume'); await real(`wheel ${w >> 1} ${ht - px(60)} -240`); await sleep(500); await shot('b4-scrolled');
   check('the wheel over it leaves the volume alone', loud === await mpv('get_property', 'volume'));
-  await real(`wheel ${w >> 1} ${ht >> 1} -120`); await sleep(200); check('and is the volume on the picture', loud !== await mpv('get_property', 'volume'));
+  // On the picture it goes through the video: these are short, so a second a notch.
+  await mpv('seek', 10, 'absolute+exact'); await sleep(700); const from = await where(); await real(`wheel ${w >> 1} ${ht >> 1} -120`);
+  const on1 = await soon(async () => { const t = await where(); return t > from + 0.7 && t < from + 1.3; }, 4000), after = await where();
+  check('on the picture, down goes on in the video', on1, `${from} to ${after}`);
+  await real(`wheel ${w >> 1} ${ht >> 1} 120`); check('and up goes back', await soon(async () => Math.abs((await where()) - from) < 0.2, 4000), await where());
+  check('without a word to the volume, still paused', loud === await mpv('get_property', 'volume') && await mpv('get_property', 'pause')); await mpv('seek', now, 'absolute+exact'); await sleep(300);
   await real('key t'); await sleep(400); await real(`move ${w >> 1} ${ht >> 1}`); await sleep(300); await shot('b5-no-strip');
   await real('key t'); await sleep(300);
 

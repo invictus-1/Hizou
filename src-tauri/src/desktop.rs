@@ -116,8 +116,12 @@ fn tabs_wait(lib: State<Lib>) -> bool {
 }
 
 #[tauri::command(async)]
-fn set_tabs_wait(lib: State<Lib>, on: bool) -> Result<(), String> {
-    lib.set_meta(player::TABS_PLAY, (!on).then_some("1"))
+fn set_tabs_wait(app: AppHandle, lib: State<Lib>, on: bool) -> Result<(), String> {
+    lib.set_meta(player::TABS_PLAY, (!on).then_some("1"))?;
+    if let Some(p) = player::get(&app) {
+        p.settings(&lib);
+    }
+    Ok(())
 }
 
 /// Closes one tab, or all of them.
@@ -582,7 +586,7 @@ pub fn run() {
                 media::STOP.store(true, Ordering::Relaxed);
                 let playing = player::get(win.app_handle()).is_some_and(|p| p.playing());
                 if let Some(p) = player::get(win.app_handle()) {
-                    p.leave(win.app_handle());
+                    p.leave();
                 }
                 // The gate falls shut first, unless a video covers it. The page says when it has
                 // (close_now), and a page that doesn't answer is closed anyway.

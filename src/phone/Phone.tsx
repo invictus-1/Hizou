@@ -50,6 +50,8 @@ export default function Phone() {
   const [autoTurn, setAutoTurn] = useSaved('turn', true), [film, setFilm] = useSaved('film', true), [scenes, setScenes] = useSaved('scenes', true);
   /** Every video in sight moves (../Wall.tsx). */
   const [wall, setWall] = useSaved('wall', false);
+  /** A folder shows what's in its subfolders too. */
+  const [subs, setSubs] = useSaved('subs', true);
   const [patience, setPatience] = useState(1);
   const [sheet, setSheet] = useState<'' | 'sort' | 'worlds' | 'pin'>(''), [detail, setDetail] = useState<number | null>(null);
   /** What's open full screen: everything you can swipe to, and where you are in it. A video in front is played on top. */
@@ -217,7 +219,7 @@ export default function Phone() {
   const typed = useDeferredValue(top.text.startsWith('-') ? '' : top.text);
   const asked = !!typed.trim() || top.filter !== NO_FILTER;
   const browsing = v.t !== 'hall' && v.t !== 'settings' && v.t !== 'bin' && (v.t !== 'search' || asked);
-  const list = useMemo(() => (lib && browsing ? entries(lib, view, sort, top.filter, typed, v.t === 'search') : []), [lib, here, browsing, sort, top.filter, typed]);
+  const list = useMemo(() => (lib && browsing ? entries(lib, view, sort, top.filter, typed, v.t === 'search' || subs) : []), [lib, here, browsing, sort, top.filter, typed, subs]);
   const byId = useMemo(() => new Map(lib?.rows.map((r) => [r.id, r])), [lib]);
 
   /* ---------- full screen ---------- */
@@ -347,7 +349,7 @@ export default function Phone() {
       {pinning && <PinSheet has={false} say={say} done={() => load().catch(say)} onClose={() => setPinning(false)} />}
       {sheet === 'worlds' && <Sheet title={tr('Change world')} onClose={() => setSheet('')}>{(close) => <Worlds theme={theme} setTheme={(t) => { close(); setTimeout(() => travel(t), still() ? 0 : 240); }} />}</Sheet>}
       {sheet === 'pin' && <Sheet title={tr('Private folders')} onClose={() => setSheet('')}>{(close) => <Pin done={() => { close(); load().catch(say); }} />}</Sheet>}
-      {sheet === 'sort' && lib && <Sheet title={tr('Sort and filter')} onClose={() => setSheet('')}><Tools {...{ lib, sort, setSort, mode, setMode, size, setSize, wall, setWall }} filter={top.filter} setFilter={(filter) => change({ filter })} count={list.length} /></Sheet>}
+      {sheet === 'sort' && lib && <Sheet title={tr('Sort and filter')} onClose={() => setSheet('')}><Tools {...{ lib, sort, setSort, mode, setMode, size, setSize, wall, setWall, subs, setSubs }} filter={top.filter} setFilter={(filter) => change({ filter })} count={list.length} /></Sheet>}
       {trouble && <Sheet title={trn("{n} files couldn't be done", trouble.sum!.failed)} tall onClose={() => setTrouble(null)}>{(close) => <div className="ph-ask"><p>{sentences(vaultNews(trouble), tr("Here's why:"))}</p>
         {trouble.sum!.why.map((w) => <p key={w} className="hz-path">{w}</p>)}{trouble.sum!.failed > trouble.sum!.why.length && <p>{tr('and {n} more', { n: trouble.sum!.failed - trouble.sum!.why.length })}</p>}<Button variant="primary" onClick={close}>{tr('OK')}</Button></div>}</Sheet>}
       {damage && <Sheet title={tr('Your library was damaged')} onClose={() => setDamage('')}>{(close) => <div className="ph-ask"><p>{said(damage)}</p><Button variant="primary" onClick={close}>{tr('OK')}</Button></div>}</Sheet>}

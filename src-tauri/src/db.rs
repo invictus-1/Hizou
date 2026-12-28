@@ -401,6 +401,16 @@ impl Lib {
         self.db().query_row("select value from meta where key=?1", [key], |r| r.get(0)).ok()
     }
 
+    /// Writes something small that may be lost if the power goes in the next moment, but never damages anything: it
+    /// doesn't wait until the drive has it, which can take seconds on a busy one.
+    pub fn lightly(&self, sql: &str, what: impl rusqlite::Params) -> Result<(), String> {
+        let db = self.db();
+        db.execute_batch("pragma main.synchronous=normal").map_err(err)?;
+        let done = db.execute(sql, what);
+        db.execute_batch("pragma main.synchronous=full").map_err(err)?;
+        done.map(|_| ()).map_err(err)
+    }
+
     pub fn set_meta(&self, key: &str, value: Option<&str>) -> Result<(), String> {
         let db = self.db();
         match value {

@@ -30,17 +30,35 @@ try {
   const click = (text) => h.run(`const b=[...document.querySelectorAll('.hz-side button')].find(b=>b.querySelector('span')?.textContent===${JSON.stringify(text)}); b.click()`);
   const sortBy = (v) => h.run(`const s=document.querySelector('.hz-pick select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,${JSON.stringify(v)}); s.dispatchEvent(new Event('change',{bubbles:true}))`);
 
+  // (The start page lies on top until it's left.)
+  await h.key('Escape', 'Escape', 27); check('Escape leaves the start page', await soon(() => h.run(`return !document.querySelector('.hm-doors')`), 8000)); await h.calm();
   await click('Folders'); await h.calm();
   await h.until(`document.querySelectorAll('.hz-card').length === 1`);
-  await h.run(`document.querySelector('.hz-card').click()`); await h.until(`document.querySelectorAll('.hz-card').length === 3`); await h.calm();
-  await sortBy('name'); let n = await shows('Clips,Sketchbook,Travel');
+  await h.run(`document.querySelector('.hz-card').click()`); await h.until(`document.querySelectorAll('.hz-card').length > 3`); await h.calm();
+  // A folder shows what's in its subfolders too, unless they're left out
+  const counted = (want) => soon(() => h.run(`return document.querySelector('.hz-n').textContent === ${JSON.stringify(want)}`), 8000), says = () => h.run(`return document.querySelector('.hz-n').textContent`);
+  const press = (text) => h.run(`[...document.querySelectorAll('.hz-main button')].find(b=>b.textContent===${JSON.stringify(text)}).click()`), tick = (text) => h.run(`[...document.querySelectorAll('label.hz-check')].find(l=>l.textContent===${JSON.stringify(text)}).querySelector('input').click()`);
+  check('a folder shows the files of its subfolders', await counted('3 folders, 25 files'), await says());
+  await sortBy('name'); check('with the folders before them', (await soon(async () => (await names()).slice(0, 3).join() === 'Clips,Sketchbook,Travel', 8000)), (await names()).slice(0, 5).join());
+  await press('Leave some out'); await h.calm(); await h.shot(work + '/3-subfolders.png');
+  await tick('Sketchbook'); check('one that is left out does not show', await counted('3 folders, 7 files'), await says());
+  await tick('Travel'); check('nor one with folders of its own, and those with it', await counted('3 folders, 4 files') && await h.run(`const c=[...document.querySelectorAll('.hz-subs label')].find(l=>l.textContent==='Coast').querySelector('input'); return c.disabled && !c.checked`), await says());
+  await h.key('Escape', 'Escape', 27); await h.calm();
+  check('Escape closes the ticks, and the folder stays', await h.run(`return !document.querySelector('.hz-subs') && document.querySelectorAll('.hz-card').length === 7`));
+  check('the button says how many', await h.run(`return [...document.querySelectorAll('.hz-main button')].some(b=>b.textContent==='Left out: 2')`));
+  await h.run(`[...document.querySelectorAll('.hz-card')].find(c=>c.textContent.includes('Sketchbook')).click()`); check('opened itself, it shows', await counted('18 files'), await says());
+  await sleep(500); await h.run(`document.querySelector('.hz-bar .gz-iconbtn').click()`); await counted('3 folders, 4 files');
+  await press('Left out: 2'); await press('None'); check('none of them', await counted('3 folders'), await says()); await press('All'); check('all of them', await counted('3 folders, 25 files'), await says());
+  await h.key('Escape', 'Escape', 27); await h.calm();
+  await tick('Include subfolders');
+  let n = await shows('Clips,Sketchbook,Travel');
   check('folders first, by name', n === 'Clips,Sketchbook,Travel', n);
   await h.shot(work + '/3-folders.png');
   await sortBy('modified'); await h.calm();
   check('folders by date modified', (await names()).length === 3, (await names()).join());
   await sortBy('name'); await h.calm();
   // (Two clicks at one place within half a second are a double-click, which is about the first one's card.)
-  await sleep(500); await h.run(`[...document.querySelectorAll('.hz-card')].find(c=>c.textContent.includes('Travel')).click()`); await shows('Coast'); await h.calm();
+  await sleep(500); await h.run(`[...document.querySelectorAll('.hz-card')].find(c=>c.textContent.includes('Travel')).click()`); await shows('Coast'); await h.calm(); await tick('Include subfolders'); check('and one folder deeper too', (await soon(async () => (await names()).length === 4, 8000)), (await names()).join());
   await sleep(500); await h.run(`[...document.querySelectorAll('.hz-card')].find(c=>c.textContent.includes('Coast')).click()`); n = await shows('Coast drive 1,Coast drive 2,Coast drive 10'); await h.calm();
   check('names sort like numbers', n === 'Coast drive 1,Coast drive 2,Coast drive 10', n);
   await h.run(`document.querySelector('.hz-more').click()`); await h.calm();

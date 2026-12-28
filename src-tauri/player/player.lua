@@ -231,10 +231,11 @@ glide:kill()
 -- The library is the first one, always there: the way back for adding more. Returns how far down the rest starts.
 local function tab_plan()
   local n, s = #info.tabs, st.s
-  local x0 = 8 * s + 112 * s
+  local lib = math.max(104, 45 + wide(tr('Library')) * 8.3) * s
+  local x0 = 16 * s + lib
   local room = math.max(60 * s, st.w - x0 - 8 * s)
   local fit = math.max(1, math.min(n, math.floor(room / (110 * s))))
-  return { n = n, x = x0, fit = fit, wide = math.min(230 * s, room / fit) }
+  return { n = n, lib = lib, x = x0, fit = fit, wide = math.min(230 * s, room / fit) }
 end
 
 local function draw_tabs()
@@ -245,11 +246,11 @@ local function draw_tabs()
   box(0, 0, st.w, high, C.back, 0x18)
   zone('bar', 0, 0, st.w, high)
   zone('tabs', 0, 0, st.w, high)
-  local lib = { x = 8 * s, y = 0, w = 104 * s, h = high }
+  local lib = { x = 8 * s, y = 0, w = p.lib, h = high }
   zone('close', lib.x, lib.y, lib.w, lib.h)
   if inside(lib) then box(lib.x, 4 * s, lib.w, high - 4 * s, C.raised, 0x50) end
   text(lib.x + 10 * s, high / 2 + 1 * s, ICON.library, 14 * s, C.accent, 4, 'Segoe MDL2 Assets')
-  text(lib.x + 34 * s, high / 2 + 1 * s, 'Library', 15 * s, C.ink, 4)
+  text(lib.x + 34 * s, high / 2 + 1 * s, tr('Library'), 15 * s, C.ink, 4, nil, lib.x + lib.w)
   box(lib.x + lib.w + 3 * s, 10 * s, 1 * s, high - 20 * s, C.line)
   -- Too many to read: the ones around the one in front, or where the wheel went.
   local which = info.tab .. ':' .. p.n
@@ -392,8 +393,8 @@ local function draw_controls()
   end
   local several = info.total > 1 or #info.tabs > 1
   local played, time = info.played or '', clock(pos) .. ' / ' .. clock(dur)
-  -- In a narrow window something has to go: first the plays, then the volume's line (the wheel and the arrows still
-  -- change it), then the length.
+  -- In a narrow window something has to go: first the plays, then the volume's line (Shift with the wheel and the arrows
+  -- still change it), then the length.
   local auto = math.max(84, math.ceil(wide(tr('Autoplay')) * 8 + 16))
   local room = w / s - (24 + 84 + (info.total > 1 and 80 or 0)) - (40 * 3 + 56 + 64 + 12)
     - (info.doga and 40 or 0) - (subs > 0 and 40 or 0) - (audio > 1 and 40 or 0) - (several and auto or 0)
@@ -504,6 +505,25 @@ local function speed(by)
 end
 local function drag_volume() mp.set_property_number('volume', math.max(0, math.min(1, (st.x - st.vol.x) / st.vol.w)) * 100) end
 
+-- To another tab. It's in front right away: the host needs a moment, on a busy PC a longer one. What it says about the tab
+-- before counts for nothing until it got here (`went`).
+local wishes = 0
+local function go_tab(id)
+  for i, t in ipairs(info.tabs) do
+    if t.id == id then
+      if i ~= info.tab then info.tab, info.title, info.marks, strip.hand = i, t.name, {}, 0 end
+      wishes = wishes + 1
+      st.going = { id = id, n = wishes }
+      host('hz-tab', tostring(id), tostring(wishes))
+      return wake()
+    end
+  end
+end
+local function turn_tab(by)
+  local n = #info.tabs
+  if n > 1 then go_tab(info.tabs[(info.tab - 1 + by) % n + 1].id) end
+end
+
 local act = {
   close = function() host('hz-close') end,
   strip = function()
@@ -571,7 +591,7 @@ mp.add_forced_key_binding('MBTN_LEFT', 'hz-left', function(e)
       for i, t in ipairs(info.tabs) do
         if t.id == n then st.drag, st.held = 'tab', { id = n, i = i, x = st.x, grab = st.x - (p.x + (i - st.tabs_first) * p.wide), moved = false } end
       end
-      host('hz-tab', tostring(n))
+      go_tab(n)
     elseif id == 'volume' then st.drag = 'volume'; drag_volume()
     elseif act[id] then act[id]()
     elseif id and id:match('^tabx:') then host('hz-tab-close', id:match('%d+'))
@@ -622,14 +642,16 @@ bind('MBTN_RIGHT', function()
   wake()
 end)
 -- As in a browser. (With Caps Lock on, a letter arrives as a capital.)
-bind({ 'Ctrl+TAB', 'Ctrl+PGDWN', 'Alt+RIGHT' }, function() host('hz-tab-next') end)
-bind({ 'Ctrl+Shift+TAB', 'Ctrl+PGUP', 'Alt+LEFT' }, function() host('hz-tab-prev') end)
+bind({ 'Ctrl+TAB', 'Ctrl+PGDWN', 'Alt+RIGHT' }, function() turn_tab(1) end)
+bind({ 'Ctrl+Shift+TAB', 'Ctrl+PGUP', 'Alt+LEFT' }, function() turn_tab(-1) end)
 bind({ 'Alt+Shift+RIGHT', 'Ctrl+Shift+PGDWN' }, function() host('hz-tab-right'); wake() end, again)
 bind({ 'Alt+Shift+LEFT', 'Ctrl+Shift+PGUP' }, function() host('hz-tab-left'); wake() end, again)
 bind({ 'Ctrl+w', 'Ctrl+W', 'Ctrl+F4' }, function() host('hz-tab-close') end)
 bind('Ctrl+t', act.close)
 bind('Ctrl+T', function() host('hz-tab-reopen') end)
-for i = 1, 9 do bind('Ctrl+' .. i, function() host('hz-tab-nth', tostring(i)) end) end
+for i = 1, 9 do
+  bind('Ctrl+' .. i, function() local t = info.tabs[i == 9 and #info.tabs or i]; if t then go_tab(t.id) end end)
+end
 bind('t', act.strip)
 bind('a', act.autoplay)
 bind('r', act.again)
@@ -647,16 +669,35 @@ bind({ ',', 'Shift+LEFT' }, function() mp.commandv('frame-back-step') end, again
 bind({ '.', 'Shift+RIGHT' }, function() mp.commandv('frame-step') end, again)
 bind('UP', function() volume(5) end, again)
 bind('DOWN', function() volume(-5) end, again)
--- The wheel is the volume, but over the strip or the tabs it goes along them.
+-- The wheel goes through the video, down is on, like along the strip. Not past its end: that would open the next one.
+local function through(by)
+  local at, dur = num('time-pos'), num('duration', 0)
+  if not at then return end
+  if by > 0 and dur > 0 and at + by > dur - 0.5 then
+    if at < dur - 1 then mp.commandv('seek', dur - 0.5, 'absolute+exact') end
+    return wake()
+  end
+  seek(by)
+end
+-- Over the strip or the tabs it goes along them, and over the loudspeaker it's the volume.
 local function wheel(by)
   if st.shown and within('strip') then
     scroll_strip(by * 150 * st.s); wake()
   elseif st.shown and within('tabs') then
     st.tabs_at = math.max(1, math.min(#info.tabs, (st.tabs_first or 1) + by)); wake()
-  else volume(-5 * by) end
+  elseif st.shown and (within('volume') or within('mute')) then volume(-5 * by)
+  else
+    local dur = num('duration', 0)
+    through(by * (dur > 0 and dur < 60 and 1 or 5))
+  end
 end
 bind({ 'WHEEL_UP', 'WHEEL_LEFT' }, function() wheel(-1) end, again)
 bind({ 'WHEEL_DOWN', 'WHEEL_RIGHT' }, function() wheel(1) end, again)
+bind({ 'Ctrl+WHEEL_UP', 'Ctrl+WHEEL_LEFT' }, function() through(-60) end, again)
+bind({ 'Ctrl+WHEEL_DOWN', 'Ctrl+WHEEL_RIGHT' }, function() through(60) end, again)
+-- (With Shift, some mice and Windows itself make it a wheel to the side.)
+bind({ 'Shift+WHEEL_UP', 'Shift+WHEEL_LEFT' }, function() volume(5) end, again)
+bind({ 'Shift+WHEEL_DOWN', 'Shift+WHEEL_RIGHT' }, function() volume(-5) end, again)
 bind('m', act.mute)
 bind({ 'PGDWN', 'n', 'NEXT' }, act.next)
 bind({ 'PGUP', 'p', 'PREV' }, act.prev)
@@ -720,6 +761,11 @@ mp.register_script_message('hz-say', function(text) toast(text) end)
 mp.register_script_message('hz-info', function(json)
   local v = utils.parse_json(json)
   if not v then return end
+  local go = st.going
+  st.going = nil
+  if go and (v.went or 0) < go.n then
+    for i, t in ipairs(v.tabs) do if t.id == go.id then v.tab, v.title, v.marks, st.going = i, t.name, {}, go end end
+  end
   if v.title ~= info.title or v.tab ~= info.tab then strip.hand = 0 end
   local fresh = v.title ~= info.title or v.index ~= info.index or v.tab ~= info.tab or #v.tabs ~= #info.tabs
   info = v
@@ -729,7 +775,7 @@ end)
 
 mp.register_script_message('hz-cutting', function(v)
   st.cutting = v == 'yes'
-  st.toast, st.menu, st.drag, st.held = nil, nil, nil, nil
+  st.toast, st.menu, st.drag, st.held, st.going = nil, nil, nil, nil, nil
   render()
 end)
 

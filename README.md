@@ -24,7 +24,7 @@ Free · No account · Nothing leaves your device
 ## Why Hizou
 
 - ⚡ **Fast with huge collections.** In our test with 220,000 files, it opened in under 2 seconds.
-- 📁 **Your files stay put.** Add your folders and browse. Nothing is copied or imported.
+- 📁 **Your files stay put.** Add your folders and browse. Nothing is copied or imported. A folder shows what's in its subfolders too, and you can leave some of them out.
 - 🏷️ **It tags everything for you.** Art, anime, photos and videos, on your own graphics card.
 - 👯 **It finds duplicates,** even in another size, quality or format, and picks the best one to keep.
 - 🎬 **It plays your videos,** with resume, hover previews and tags that jump to the right moment.
@@ -33,7 +33,7 @@ Free · No account · Nothing leaves your device
 - 🗑️ **A Bin.** Encrypted files you delete stay encrypted and wait there for 30 days, and so do earlier versions of edited pictures. Ordinary files go to the bin of Windows or Android.
 - 🗂️ **Open several at once.** Middle-click videos and each waits in its own tab, which works like a browser's: drag it along, close it with the wheel, open a closed one again. A tab you go to waits until you press play, unless you'd rather have it play at once. Autoplay goes on to the next when one ends, and Repeat starts the same one again.
 - 🧱 **The wall.** Press W and every video in sight plays its preview at once.
-- 🎞️ **Look ahead.** A strip of little pictures under the video shows what's coming. Scroll along it, and click one to go there.
+- 🎞️ **Look ahead.** A strip of little pictures under the video shows what's coming. Scroll along it, and click one to go there. The mouse wheel over the video goes through it, without a click.
 - 🔒 **It's private.** Put a password on the gates, or folders behind a PIN. F9 hides everything at once.
 - 🔐 **Encrypt it, if you want.** 256-bit AES with your password, for the library and for each folder you choose. Or pick single files and put them in the vault, with folders of its own.
 - 🌏 **English, Deutsch, Español, Русский, 中文, 日本語 and 한국어.** In the language of Windows or your phone, or the one you choose in Settings.

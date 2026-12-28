@@ -8,6 +8,7 @@ import { entries, inPageOrder, same, type Entry, loadLibrary, newCovers, loadTag
 import { Compare, Delete, MoveTo } from './Files';
 import { AskFolder, folderActs, Into, Out, stored, type Asked } from './Store';
 import { Duplicates } from './Duplicates';
+import { Subs } from './Subs';
 import { Gate, Home, Lock } from './Home';
 import { Bin, type Frame } from './Bin';
 import type { Mode } from './layout';
@@ -111,7 +112,10 @@ export default function App() {
   /** Everything in sight plays its preview (Wall.tsx). */
   const [wall, setWall] = useSaved('wall', false);
   const [playing, setPlaying] = useState(false);
-  const [deep, setDeep] = useSaved('deep', false);
+  /** A folder shows what's in its subfolders too, except in those left out. */
+  const [deep, setDeep] = useSaved('subs', true);
+  const [leftOut, setLeftOut] = useSaved<number[]>('leftOut', []);
+  const out = useMemo(() => new Set(leftOut), [leftOut]);
   const [theme, saveTheme] = useSaved('theme', 'dark');
   const [look, setLook] = useState(() => startLook(theme));
   const [tree, setTree] = useSaved<number[]>('tree', []);
@@ -308,7 +312,7 @@ export default function App() {
   // A leading minus is for leaving a tag out, not for names.
   const typed = useDeferredValue(search.startsWith('-') ? '' : search);
   const browsing = !['stats', 'settings', 'tags', 'duplicates', 'bin'].includes(view.t);
-  const list = useMemo(() => (lib && browsing ? entries(lib, view, sort, filter, typed, deep) : []), [lib, view, sort, filter, typed, deep]);
+  const list = useMemo(() => (lib && browsing ? entries(lib, view, sort, filter, typed, deep, deep ? out : undefined) : []), [lib, view, sort, filter, typed, deep, out]);
   const byId = useMemo(() => new Map(lib?.rows.map((r) => [r.id, r])), [lib]);
   // An edited picture: the viewer shows it as it is now.
   useEffect(() => { setViewer((v) => (v && v.rows.some((r) => byId.get(r.id) && byId.get(r.id) !== r) ? { ...v, rows: v.rows.map((r) => byId.get(r.id) ?? r) } : v)); }, [byId]);
@@ -605,9 +609,10 @@ export default function App() {
             <IconButton icon={sort.by === 'random' ? 'undo' : sort.desc ? 'downward' : 'up'} label={sort.by === 'random' ? tr('Shuffle again') : sort.by === 'name' ? (sort.desc ? tr('Z to A') : tr('A to Z')) : /^(modified|created|added|played)$/.test(sort.by) ? (sort.desc ? tr('Newest first') : tr('Oldest first')) : sort.desc ? tr('Highest first') : tr('Lowest first')}
               onClick={() => setSort({ ...sort, desc: !sort.desc, seed: Date.now() % 1e9 })} /></>}
           {folder?.safe === 1 && <Button variant="ghost" icon="plus" onClick={() => setAsked({ what: 'new', folder })}>{tr('New folder')}</Button>}
-          {inFolders && <label className="hz-check"><input type="checkbox" checked={deep} onChange={(e) => setDeep(e.target.checked)} />{tr('Include subfolders')}</label>}
+          {folder && folder.kids.length > 0 && <><label className="hz-check"><input type="checkbox" checked={deep} onChange={(e) => setDeep(e.target.checked)} />{tr('Include subfolders')}</label>
+            {deep && <Subs {...{ lib, folder, out }} setOut={(o) => { setLeftOut([...o]); setFocus(-1); }} />}</>}
           <span className="hz-gap" />
-          {(filtering || typed.trim()) && view.t !== 'like' && view.t !== 'smart' && <Button variant="ghost" icon="spark" title={tr('Keeps this search in the sidebar. New files that match join by themselves.')} onClick={() => setSaving({ name: [typed.trim(), ...filter.tags.map((t) => lib.tagById.get(t)?.name)].filter(Boolean).join(', '), rule: { view, filter, search: typed, deep: true } })}>{tr('Save search')}</Button>}
+          {(filtering || typed.trim()) && view.t !== 'like' && view.t !== 'smart' && <Button variant="ghost" icon="spark" title={tr('Keeps this search in the sidebar. New files that match join by themselves.')} onClick={() => setSaving({ name: [typed.trim(), ...filter.tags.map((t) => lib.tagById.get(t)?.name)].filter(Boolean).join(', '), rule: { view, filter, search: typed, deep: true, out: deep ? leftOut : [] } })}>{tr('Save search')}</Button>}
           <IconButton icon="dice" label={tr('Surprise me (R)')} onClick={surprise} />
           {list.some((e) => e.row && !e.row.video) && <IconButton icon="play" label={tr('Slideshow')} onClick={slideshow} />}
           <Button variant="ghost" icon="filter" aria-expanded={filters} className={cx(filtering && 'hz-hot')} onClick={() => setFilters(!filters)}>{filtering ? tr('Filtered') : tr('Filter')}</Button>
@@ -620,7 +625,7 @@ export default function App() {
         {browsing && filters && <div className="hz-tools hz-filters">
           <Pick label={tr('Type')} value={filter.kind} options={{ all: tr('Any'), video: tr('Videos'), image: tr('Images') }} onChange={(kind) => setFilter({ ...filter, kind })} />
           <Pick label={tr('Played')} value={filter.played} options={{ all: tr('Any'), yes: tr('Played'), no: tr('Never played') }} onChange={(played) => setFilter({ ...filter, played })} />
-          <Pick label={tr('Length')} value={filter.length} options={{ all: tr('Any'), short: tr('Under 5 min'), medium: '5 to 20 min', long: tr('Over 20 min') }} onChange={(length) => setFilter({ ...filter, length })} />
+          <Pick label={tr('Length')} value={filter.length} options={{ all: tr('Any'), short: tr('Under 5 min'), medium: tr('5 to 20 min'), long: tr('Over 20 min') }} onChange={(length) => setFilter({ ...filter, length })} />
           <Pick label={tr('Quality')} value={filter.quality} options={{ all: tr('Any'), 720: tr('720p and up'), 1080: tr('1080p and up'), 2160: '4K' }} onChange={(quality) => setFilter({ ...filter, quality: String(quality) })} />
           <Pick label={tr('Look')} value={filter.look} options={{ all: tr('Any'), art: tr('Drawn'), real: tr('Real') }} onChange={(look) => setFilter({ ...filter, look })} />
           <label className="hz-check"><input type="checkbox" checked={filter.missing} onChange={(e) => setFilter({ ...filter, missing: e.target.checked })} />{tr('Missing files')}</label>

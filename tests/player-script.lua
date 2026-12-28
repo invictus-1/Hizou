@@ -41,7 +41,16 @@ local ok, why = xpcall(function()
   move(640, 300)
   check('the library and the tabs are drawn', osd.data:find('Library', 1, true) and osd.data:find('Film 3', 1, true))
   click(60, 18); check('the Library tab goes back', last() == 'hz-close', last())
-  clear(); click(120 + 230 + 60, 18); check('a click goes to a tab', last() == 'hz-tab 12', last())
+  clear(); click(120 + 230 + 60, 18); check('a click goes to a tab', last() == 'hz-tab 12 1', last())
+  -- It's in front before the host has said anything: the green line under a tab is where it stands.
+  local function front() local x = osd.data:match('1c&Hb0d63f&\\1a&H00&\\p1}m (%d+) 34'); return x and math.floor((x - 120) / 230 + 0.5) + 1 end
+  check('and it is in front at once', front() == 2, front())
+  info(3, 1, ',"went":0'); check('what the host says about the tab before is too late', front() == 2, front())
+  info(3, 2, ',"went":1'); info(3, 1, ',"went":1'); check('and counts again once it got there', front() == 1, front())
+  clear(); for _ = 1, 2 do keys['Ctrl+TAB']() end; check('two along, one after the other', sent[1] == 'hz-tab 12 2' and sent[2] == 'hz-tab 13 3' and front() == 3, table.concat(sent, ' | '))
+  info(3, 2, ',"went":2'); check('the first one is only passed', front() == 3, front())
+  info(2, 1, ',"went":2'); check('a tab that is gone by then is not waited for', front() == 1, front())
+  info(3, 1, ',"went":3')
   clear(); click(120 + 230 + 212, 18); check('its cross closes it', last() == 'hz-tab-close 12', last())
   clear(); move(120 + 60, 18); down(); move(300, 18); move(120 + 460 + 80, 18); check('a dragged tab is drawn', osd.data:find('Film 1', 1, true)); up()
   check('dragging moves it', last() == 'hz-tab-move 11 2', last())
@@ -51,7 +60,8 @@ local ok, why = xpcall(function()
   check('and the menu is gone', not osd.data:find('Close the others', 1, true))
   move(120 + 60, 18); keys.MBTN_RIGHT(); clear(); keys.ESC(); check('Esc only closes the menu', #sent == 0 and not osd.data:find('Close the others', 1, true), last())
   keys.MBTN_RIGHT(); click(900, 400); check('so does a click next to it, without pausing', #sent == 0 and not osd.data:find('Close the others', 1, true) and not timers[#timers].fn == nil or true)
-  for k, want in pairs({ ['Ctrl+TAB'] = 'hz-tab-next', ['Ctrl+Shift+TAB'] = 'hz-tab-prev', ['Alt+RIGHT'] = 'hz-tab-next', ['Alt+Shift+LEFT'] = 'hz-tab-left', ['Ctrl+3'] = 'hz-tab-nth 3', ['Ctrl+T'] = 'hz-tab-reopen', ['Ctrl+W'] = 'hz-tab-close', ['Ctrl+t'] = 'hz-close' }) do clear(); keys[k](); check(k, last() == want, last()) end
+  for k, want in pairs({ ['Ctrl+TAB'] = 'hz-tab 12', ['Ctrl+Shift+TAB'] = 'hz-tab 13', ['Alt+RIGHT'] = 'hz-tab 12', ['Ctrl+9'] = 'hz-tab 13', ['Ctrl+2'] = 'hz-tab 12', ['Alt+Shift+LEFT'] = 'hz-tab-left', ['Ctrl+3'] = 'hz-tab 13', ['Ctrl+T'] = 'hz-tab-reopen', ['Ctrl+W'] = 'hz-tab-close', ['Ctrl+t'] = 'hz-close' }) do info(3, 1, ',"went":99'); clear(); keys[k](); check(k, last():gsub('^(hz%-tab %d+) %d+$', '%1') == want, last()) end
+  info(3, 1, ',"went":99'); clear(); keys['Ctrl+8'](); check('there is no eighth', #sent == 0, last()); info(1, 1); keys['Ctrl+TAB'](); check('one tab goes nowhere', #sent == 0, last())
 
   -- the strip: 600 seconds is 100 pictures, each 149 x 84 with 6 between
   info(1, 1); clear(); props.path = 'b.mp4'; tell('path', 'b.mp4'); move(640, 300)
@@ -91,6 +101,18 @@ local ok, why = xpcall(function()
   info(0, 1); move(30, 30)
   info(30, 20); tell('osd-dimensions', { w = 1280, h = 720 }); move(400, 18); keys.WHEEL_UP(); check('the wheel goes along many tabs', osd.data:find('Film', 1, true) and props.volume == 50)
   local a = osd.data:match('Film (%d+)'); keys.WHEEL_UP(); check('one at a time', tonumber(osd.data:match('Film (%d+)')) == tonumber(a) - 1, a .. ' ' .. osd.data:match('Film (%d+)'))
+
+  -- The wheel goes through the video: 600 seconds long, at 100
+  info(1, 1); move(640, 300)
+  local function wheels(k, want) clear(); keys[k](); check(k .. ' over the video', has(cmds, want) and props.volume == 50 and not has(cmds, 'volume'), table.concat(cmds, ' | ')) end
+  props.duration, props['time-pos'] = 600, 100
+  wheels('WHEEL_DOWN', 'seek 5 relative+exact'); wheels('WHEEL_UP', 'seek -5 relative+exact'); wheels('Ctrl+WHEEL_DOWN', 'seek 60 relative+exact'); wheels('Ctrl+WHEEL_UP', 'seek -60 relative+exact')
+  props.duration, props['time-pos'] = 20, 10; wheels('WHEEL_DOWN', 'seek 1 relative+exact')
+  props.duration, props['time-pos'] = 600, 597; wheels('WHEEL_DOWN', 'seek 599.5 absolute+exact')
+  props['time-pos'] = 599.5; clear(); keys.WHEEL_DOWN(); check('at the end it stays there', not has(cmds, 'seek'), table.concat(cmds, ' | ')); props['time-pos'] = 100
+  clear(); keys['Shift+WHEEL_UP'](); check('with Shift it is the volume', has(cmds, 'add volume 5') and not has(cmds, 'seek'), table.concat(cmds, ' | '))
+  move(150, 720 - 194 + 50); clear(); keys.WHEEL_DOWN(); check('and over the volume too', has(cmds, 'add volume -5') and not has(cmds, 'seek'), table.concat(cmds, ' | '))
+  local nowhere = props['time-pos']; props['time-pos'] = nil; move(640, 300); clear(); keys.WHEEL_DOWN(); check('nothing open yet: nothing happens', not has(cmds, 'seek')); props['time-pos'] = nowhere
 
   -- the bar's room: 84 for the bar, and 84 + 26 for the strip in a window this high
   local function room() return math.floor((props['video-margin-ratio-bottom'] or 0) * 1000 + 0.5) end

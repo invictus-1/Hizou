@@ -16,7 +16,7 @@ use crate::words::key;
 use rusqlite::params;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -29,6 +29,17 @@ struct Tab {
     /// How far it had got when another tab took over, so that going back is the same viewing and
     /// not another play.
     left: Option<Left>,
+    /// What was found out when it was opened, so that going back to it asks the library nothing.
+    known: Option<Known>,
+}
+
+/// An open video whose file is there in the open (nothing is kept about one that's only in the vault).
+#[derive(Clone)]
+struct Known {
+    file: i64,
+    item: i64,
+    dur: f64,
+    path: PathBuf,
 }
 
 /// A tab that was closed, and where it stood.
@@ -87,6 +98,8 @@ struct Now {
     cutting: bool,
     /// The sound was off before that.
     muted: bool,
+    /// The last wish for another tab that was seen to (`Player::going`): the controls are ahead until then.
+    went: usize,
 }
 
 impl Now {
@@ -175,6 +188,9 @@ impl Now {
     }
 }
 
+/// Something that may wait: whoever goes to another tab doesn't.
+type Chore = Box<dyn FnOnce(&Player, &AppHandle) + Send>;
+
 pub struct Player {
     mpv: Arc<Mpv>,
     stage: isize,
@@ -193,6 +209,13 @@ pub struct Player {
     hushed: AtomicBool,
     /// Held while the engine goes from one video to another.
     opening: Mutex<()>,
+    /// Going to an open tab leaves its video paused.
+    waits: AtomicBool,
+    /// The number of the wish for another tab that's being seen to.
+    going: AtomicUsize,
+    /// What's written down and told to the page, one after the other, on a thread of its own. A drive that's busy can
+    /// take seconds for each.
+    chores: Sender<Chore>,
 }
 
 /// The player, once started. Starting takes a moment, so it happens right after the app appears.
@@ -243,8 +266,10 @@ pub fn start(app: &AppHandle) -> Result<Arc<Player>, String> {
     let mpv = Arc::new(mpv);
     win::begin(mpv.clone());
     let thumbs = thumbs::spawn(mpv.clone(), dll);
-    let player = Arc::new(Player::new(mpv, 0, 0, thumbs, &app.state::<Lib>()));
+    let (chores, todo) = channel();
+    let player = Arc::new(Player::new(mpv, 0, 0, thumbs, chores, &app.state::<Lib>()));
     *slot = Some(player.clone());
+    player.clone().work(app, todo);
     let (app, p) = (app.clone(), player.clone());
     std::thread::spawn(move || p.watch(&app));
     Ok(player)
@@ -280,7 +305,9 @@ fn create(app: &AppHandle) -> Result<Arc<Player>, String> {
     mpv.serve(crate::secure::PROTOCOL, crate::secure::stream);
     let mpv = Arc::new(mpv);
     let thumbs = thumbs::spawn(mpv.clone(), dll);
-    let player = Arc::new(Player::new(mpv, stage, parent, thumbs, &app.state::<Lib>()));
+    let (chores, todo) = channel();
+    let player = Arc::new(Player::new(mpv, stage, parent, thumbs, chores, &app.state::<Lib>()));
+    player.clone().work(app, todo);
     *app.state::<Slot>().0.lock().unwrap_or_else(|e| e.into_inner()) = Some(player.clone());
     let (app, p) = (app.clone(), player.clone());
     std::thread::spawn(move || p.watch(&app));
@@ -389,7 +416,7 @@ fn resumes(resume: f64, dur: f64, repeat: bool) -> bool {
 }
 
 /// What the player's controls say (player/player.lua): it gets them with what is playing.
-const PLAYER: [&str; 24] = [
+const PLAYER: [&str; 25] = [
     key("Audio: {what}"),
     key("Autoplay"),
     key("Autoplay off"),
@@ -400,6 +427,7 @@ const PLAYER: [&str; 24] = [
     key("Close those to the right"),
     key("Counted"),
     key("Ctrl||key"),
+    key("Library"),
     key("Little pictures under the video: off"),
     key("Little pictures under the video: on"),
     key("Move to the start"),
@@ -417,10 +445,28 @@ const PLAYER: [&str; 24] = [
 ];
 
 impl Player {
-    fn new(mpv: Arc<Mpv>, stage: isize, parent: isize, thumbs: Sender<thumbs::Ask>, lib: &Lib) -> Player {
-        let p = Player { mpv, stage, parent, thumbs, now: Mutex::default(), autoplay: AtomicBool::new(false), repeat: AtomicBool::new(false), asked: AtomicUsize::new(0), looking: AtomicUsize::new(0), hushed: AtomicBool::new(false), opening: Mutex::default() };
+    fn new(mpv: Arc<Mpv>, stage: isize, parent: isize, thumbs: Sender<thumbs::Ask>, chores: Sender<Chore>, lib: &Lib) -> Player {
+        let p = Player { mpv, stage, parent, thumbs, now: Mutex::default(), autoplay: AtomicBool::new(false), repeat: AtomicBool::new(false), asked: AtomicUsize::new(0), looking: AtomicUsize::new(0), hushed: AtomicBool::new(false), opening: Mutex::default(), waits: AtomicBool::new(true), going: AtomicUsize::new(0), chores };
         p.settings(lib);
         p
+    }
+
+    fn work(self: Arc<Self>, app: &AppHandle, todo: Receiver<Chore>) {
+        let app = app.clone();
+        std::thread::spawn(move || todo.iter().for_each(|c| c(&self, &app)));
+    }
+
+    fn later(&self, chore: impl FnOnce(&Player, &AppHandle) + Send + 'static) {
+        let _ = self.chores.send(Box::new(chore));
+    }
+
+    /// Until everything that could wait is done. Not from a chore.
+    fn settle(&self) {
+        let (done, wait) = channel();
+        self.later(move |_, _| {
+            let _ = done.send(());
+        });
+        let _ = wait.recv();
     }
 
     fn now(&self) -> MutexGuard<'_, Now> {
@@ -433,11 +479,13 @@ impl Player {
 
     /// Finds a video, which takes a while on a drive that sleeps. Nothing has changed until then. None if another one
     /// was asked for meanwhile, or the player was closed.
-    fn find(&self, app: &AppHandle, file: i64) -> Result<Option<(String, MutexGuard<'_, ()>)>, String> {
+    fn find(&self, app: &AppHandle, file: i64, known: Option<&Known>) -> Result<Option<(String, MutexGuard<'_, ()>)>, String> {
         let turn = self.asked.fetch_add(1, Ordering::SeqCst) + 1;
         self.hushed.store(false, Ordering::SeqCst);
         self.looking.fetch_add(1, Ordering::SeqCst);
-        let found = source(&app.state::<Lib>(), file);
+        // (Is it still there, and still a video? If not, the library may know where it went.)
+        let same = known.filter(|k| k.path.is_file() && crate::media::genuine(&k.path)).map(|k| k.path.to_string_lossy().into_owned());
+        let found = same.map_or_else(|| source(&app.state::<Lib>(), file), Ok);
         let one = self.opening();
         self.looking.fetch_sub(1, Ordering::SeqCst);
         if self.asked.load(Ordering::SeqCst) != turn {
@@ -447,8 +495,8 @@ impl Player {
     }
 
     /// Does going to an open tab leave its video paused?
-    fn tabs_wait(&self, app: &AppHandle) -> bool {
-        app.state::<Lib>().meta(TABS_PLAY).is_none()
+    fn tabs_wait(&self) -> bool {
+        self.waits.load(Ordering::Relaxed)
     }
 
     /// Fullscreen only because of the video.
@@ -465,6 +513,7 @@ impl Player {
     pub fn settings(&self, lib: &Lib) {
         self.autoplay.store(lib.meta("autoplay").is_some(), Ordering::Relaxed);
         self.repeat.store(lib.meta("repeat").is_some(), Ordering::Relaxed);
+        self.waits.store(lib.meta(TABS_PLAY).is_none(), Ordering::Relaxed);
     }
 
     /// Is a video open?
@@ -488,7 +537,7 @@ impl Player {
                 n.last_id += 1;
                 let id = n.last_id;
                 // After the ones already there, so they play in the order they were clicked.
-                n.tabs.push(Tab { id, queue, at, left: None });
+                n.tabs.push(Tab { id, queue, at, left: None, known: None });
                 id
             }
         };
@@ -502,7 +551,7 @@ impl Player {
     /// Goes to an open tab from the library.
     #[cfg(desktop)]
     pub fn show_tab(self: &Arc<Self>, app: &AppHandle, id: u64) -> Result<(), String> {
-        self.show(app, id, None, self.tabs_wait(app))
+        self.show(app, id, None, self.tabs_wait())
     }
 
     /// Opens the player on this tab. Not on the main thread.
@@ -528,6 +577,8 @@ impl Player {
         win::fit_stage(self.parent, self.stage, true);
         win::enable_interface(self.parent, self.stage, false);
         win::focus_stage(self.stage);
+        #[cfg(desktop)]
+        win::hurry(true);
         let _ = app.emit("player-open", true);
     }
 
@@ -535,26 +586,28 @@ impl Player {
     fn switch(&self, app: &AppHandle, id: u64, from: Option<f64>, paused: bool) -> Result<(), String> {
         let file = |n: &Now| n.tabs.iter().find(|t| t.id == id).and_then(|t| t.queue.get(t.at)).copied();
         let wanted = file(&self.now()).ok_or("That tab is closed.")?;
+        let known = self.now().tabs.iter().find(|t| t.id == id).and_then(|t| t.known.clone()).filter(|k| k.file == wanted);
         let bad = |e: String| {
             self.now().drop_tab(id);
             self.tabs_changed(app);
             e
         };
-        let Some((found, _one)) = self.find(app, wanted).map_err(bad)? else { return Ok(()) };
+        let Some((found, _one)) = self.find(app, wanted, known.as_ref()).map_err(bad)? else { return Ok(()) };
         if file(&self.now()) != Some(wanted) {
             return Ok(());
         }
-        self.leave(app);
+        self.put_away();
         let (was, left) = {
             let mut n = self.now();
             let to = n.tabs.iter().position(|t| t.id == id).ok_or("That tab is closed.")?;
             let was = n.tabs.get(n.tab).map(|t| t.id);
             n.tab = to;
+            n.went = self.going.load(Ordering::SeqCst);
             (was, n.tabs[to].left)
         };
         // Asked for a certain moment: that's a new viewing.
         let left = left.filter(|_| from.is_none());
-        if let Err(e) = self.load(app, &found, from.or(left.map(|l| l.pos)), paused) {
+        if let Err(e) = self.load(app, &found, from.or(left.map(|l| l.pos)), paused, known) {
             {
                 let mut n = self.now();
                 n.tab = n.tabs.iter().position(|t| Some(t.id) == was).unwrap_or(n.tab);
@@ -581,7 +634,7 @@ impl Player {
             let (mut shown, mut sorry) = (false, None);
             loop {
                 let Some(next) = self.now().beside(id) else { break };
-                match self.switch(app, next, None, self.tabs_wait(app)) {
+                match self.switch(app, next, None, self.tabs_wait()) {
                     Ok(()) => {
                         shown = true;
                         break;
@@ -649,17 +702,6 @@ impl Player {
         self.move_tab(app, id, to);
     }
 
-    /// The tab at this place, as on a browser's Ctrl+1 to Ctrl+8. Ctrl+9 is the last one.
-    fn nth(&self, app: &AppHandle, n: usize) {
-        let id = {
-            let now = self.now();
-            if n >= 9 { now.tabs.last() } else { now.tabs.get(n.wrapping_sub(1)) }.map(|t| t.id)
-        };
-        if let Some(id) = id {
-            self.go(app, id);
-        }
-    }
-
     /// Closes every tab, and the player. What they were is forgotten first.
     pub fn close_all(self: &Arc<Self>, app: &AppHandle) {
         let open = self.forget();
@@ -687,25 +729,24 @@ impl Player {
     fn tabs_changed(&self, app: &AppHandle) {
         let _ = app.emit("player-tabs", self.tabs());
         if self.playing() {
-            self.tell(app, false);
+            self.tell(false);
         }
-    }
-
-    /// The tab `by` places along, going round.
-    fn turn(&self, app: &AppHandle, by: isize) {
-        let id = {
-            let n = self.now();
-            if n.tabs.len() < 2 {
-                return;
-            }
-            n.tabs[(n.tab as isize + by).rem_euclid(n.tabs.len() as isize) as usize].id
-        };
-        self.go(app, id);
     }
 
     /// To another tab while the player is open.
     fn go(&self, app: &AppHandle, id: u64) {
-        self.go_on(app, id, self.tabs_wait(app));
+        self.go_on(app, id, self.tabs_wait());
+    }
+
+    /// The controls asked for this tab, and show it in front already. Whatever comes of it, they hear of it.
+    fn wish(&self, app: &AppHandle, id: u64, number: usize) {
+        self.going.store(number, Ordering::SeqCst);
+        if self.playing() && self.cutting().is_none() {
+            self.go(app, id);
+        }
+        if std::mem::replace(&mut self.now().went, number) != number && self.playing() {
+            self.tell(false);
+        }
     }
 
     fn go_on(&self, app: &AppHandle, id: u64, paused: bool) {
@@ -747,30 +788,43 @@ impl Player {
     }
 
     /// `found`: what the engine opens (`source`).
-    fn load(&self, app: &AppHandle, found: &str, from: Option<f64>, paused: bool) -> Result<(), String> {
+    fn load(&self, app: &AppHandle, found: &str, from: Option<f64>, paused: bool, known: Option<Known>) -> Result<(), String> {
         let lib = app.state::<Lib>();
         let file = {
             let n = self.now();
             n.tabs.get(n.tab).and_then(|t| t.queue.get(t.at)).copied().ok_or("Nothing to play.")?
         };
-        let item = library::file_path(&lib, file)?.0;
-        let (resume, dur): (f64, f64) = lib
-            .db()
-            .query_row("select i.resume, coalesce(f.dur,0) from files f join items i on i.id=f.item_id where f.id=?1", [file], |r| Ok((r.get(0)?, r.get(1)?)))
-            .map_err(db::err)?;
+        let (item, resume, dur, known) = match known.filter(|k| k.file == file && from.is_some()) {
+            Some(k) => (k.item, 0.0, k.dur, Some(k)),
+            None => {
+                // Where it was left may still have to be written down.
+                self.settle();
+                let (item, path) = library::file_path(&lib, file)?;
+                let (resume, dur): (f64, f64) = lib
+                    .db()
+                    .query_row("select i.resume, coalesce(f.dur,0) from files f join items i on i.id=f.item_id where f.id=?1", [file], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .map_err(db::err)?;
+                let plain = path.to_string_lossy() == found;
+                (item, resume, dur, plain.then_some(Known { file, item, dur, path }))
+            }
+        };
         let repeat = self.repeat.load(Ordering::Relaxed);
         let resumed = from.is_none() && resumes(resume, dur, repeat);
         let start = from.unwrap_or(if resumed { resume } else { 0.0 });
         let paused = {
             let mut n = self.now();
+            let tab = n.tab;
+            if let Some(t) = n.tabs.get_mut(tab) {
+                t.known = known;
+            }
             // (The phone was put away while this was looked for.)
             let paused = paused || win::away() || self.hushed.load(Ordering::SeqCst);
-            *n = Now { tabs: std::mem::take(&mut n.tabs), tab: n.tab, last_id: n.last_id, closed: std::mem::take(&mut n.closed), made_fullscreen: n.made_fullscreen, file, item, pos: start, dur, paused, ..Default::default() };
+            *n = Now { tabs: std::mem::take(&mut n.tabs), tab: n.tab, last_id: n.last_id, closed: std::mem::take(&mut n.closed), made_fullscreen: n.made_fullscreen, went: n.went, file, item, pos: start, dur, paused, ..Default::default() };
             paused
         };
         before(&self.mpv, start, paused, repeat);
         self.mpv.command(&["loadfile", found, "replace"])?;
-        self.tell(app, resumed);
+        self.tell(resumed);
         let _ = app.emit("player-tabs", self.tabs());
         Ok(())
     }
@@ -778,12 +832,12 @@ impl Player {
     /// Opens a video to be cut: paused, in the part of the window the page gives it (`place`). The tabs stay,
     /// and nothing is counted or remembered. Not on the main thread.
     pub fn cut(&self, app: &AppHandle, file: i64) -> Result<(), String> {
-        let Some((from, _one)) = self.find(app, file)? else { return Ok(()) };
-        self.leave(app);
+        let Some((from, _one)) = self.find(app, file, None)? else { return Ok(()) };
+        self.put_away();
         {
             let mut n = self.now();
             let muted = if n.cutting { n.muted } else { self.mpv.get_prop("mute").as_deref() == Some("yes") };
-            *n = Now { tabs: std::mem::take(&mut n.tabs), tab: n.tab, last_id: n.last_id, closed: std::mem::take(&mut n.closed), made_fullscreen: n.made_fullscreen, file, cutting: true, muted, ..Default::default() };
+            *n = Now { tabs: std::mem::take(&mut n.tabs), tab: n.tab, last_id: n.last_id, closed: std::mem::take(&mut n.closed), made_fullscreen: n.made_fullscreen, went: n.went, file, cutting: true, muted, ..Default::default() };
         }
         let _ = self.mpv.command(&["script-message-to", "player", "hz-cutting", "yes"]);
         // (Never repeated: the page has to hear where it ends.)
@@ -868,13 +922,17 @@ impl Player {
         let _ = app.emit("cut-time", serde_json::json!({ "pos": num("time-pos"), "paused": paused, "end": end, "busy": yes("seeking"), "fps": num("container-fps") }));
     }
 
-    /// Sends the controls what they show about this video.
-    fn tell(&self, app: &AppHandle, resumed: bool) {
+    /// Sends the controls what they show about this video, soon.
+    fn tell(&self, resumed: bool) {
+        self.later(move |p, app| p.say(app, resumed));
+    }
+
+    fn say(&self, app: &AppHandle, resumed: bool) {
         let lib = app.state::<Lib>();
-        let (file, at, total, tab, tabs, closed) = {
+        let (file, at, total, tab, tabs, closed, went) = {
             let n = self.now();
             let (at, total) = n.tabs.get(n.tab).map_or((0, 1), |t| (t.at, t.queue.len()));
-            (n.file, at, total, n.tab, n.tabs.iter().filter_map(|t| Some((t.id, *t.queue.get(t.at)?))).collect::<Vec<_>>(), n.closed.len())
+            (n.file, at, total, n.tab, n.tabs.iter().filter_map(|t| Some((t.id, *t.queue.get(t.at)?))).collect::<Vec<_>>(), n.closed.len(), n.went)
         };
         let sealed = library::reach(&lib, file).is_ok_and(|r| r.1.is_some());
         let strip = lib.meta("strip").as_deref() != Some("0");
@@ -901,7 +959,7 @@ impl Player {
                 |r| {
                     Ok(serde_json::json!({ "title": r.get::<_, String>(0)?, "plays": r.get::<_, i64>(1)?, "o": r.get::<_, i64>(2)?,
                         "index": at + 1, "total": total, "marks": marks, "resumed": resumed, "doga": doga().is_some() && !sealed,
-                        "tabs": tabs, "tab": tab + 1, "closed": closed, "strip": strip, "autoplay": self.autoplay.load(Ordering::Relaxed), "repeat": self.repeat.load(Ordering::Relaxed),
+                        "tabs": tabs, "tab": tab + 1, "went": went, "closed": closed, "strip": strip, "autoplay": self.autoplay.load(Ordering::Relaxed), "repeat": self.repeat.load(Ordering::Relaxed),
                         "played": words::count("{n} plays", r.get(1)?), "font": words::now().font(), "words": texts }))
                 },
             )
@@ -915,26 +973,34 @@ impl Player {
         }
     }
 
-    /// Writes down where this video was left and how long it was watched.
-    fn save(&self, app: &AppHandle) {
+    /// Writes down where this video was left and how long it was watched, soon.
+    fn save(&self) {
         let Some((item, resume, unsaved)) = self.now().to_save() else { return };
-        let _ = app.state::<Lib>().db().execute("update items set resume=?2, watched=watched+?3 where id=?1", params![item, resume, unsaved]);
+        self.later(move |_, app| {
+            let _ = app.state::<Lib>().lightly("update items set resume=?2, watched=watched+?3 where id=?1", params![item, resume, unsaved]);
+        });
     }
 
-    /// The end of one video, whether by closing or by going to the next.
-    pub fn leave(&self, app: &AppHandle) {
-        self.save(app);
+    /// The end of one video, by going to the next.
+    fn put_away(&self) {
+        self.save();
         let item = self.now().put_down();
         if item != 0 {
-            library::changed(app, item);
+            self.later(move |_, app| library::changed(app, item));
         }
+    }
+
+    /// The same when nothing comes after it. It's written down when this is over.
+    pub fn leave(&self) {
+        self.put_away();
+        self.settle();
     }
 
     /// Back to the library. The tabs stay.
     pub fn close(self: &Arc<Self>, app: &AppHandle) {
         self.asked.fetch_add(1, Ordering::SeqCst);
         let one = self.opening();
-        self.leave(app);
+        self.leave();
         let (full, cut, muted) = {
             let mut n = self.now();
             n.file = 0;
@@ -959,6 +1025,8 @@ impl Player {
         let _ = app.run_on_main_thread(move || {
             win::enable_interface(p.parent, p.stage, true);
             win::hide_stage(p.stage);
+            #[cfg(desktop)]
+            win::hurry(false);
             #[cfg(mobile)]
             let _ = (full, a.emit("player", ()));
             #[cfg(desktop)]
@@ -1004,7 +1072,7 @@ impl Player {
     }
 
     fn step(self: &Arc<Self>, app: &AppHandle, by: isize) {
-        self.leave(app);
+        self.put_away();
         let (id, from, file) = {
             let n = self.now();
             let Some(t) = n.tabs.get(n.tab) else { return };
@@ -1022,7 +1090,7 @@ impl Player {
                 }
             };
             at = next.0;
-            let (found, _one) = match self.find(app, next.1) {
+            let (found, _one) = match self.find(app, next.1, None) {
                 Ok(Some(f)) => f,
                 Ok(None) => return,
                 Err(_) => continue,
@@ -1032,7 +1100,7 @@ impl Player {
                 let Some(t) = n.tabs.iter().position(|t| t.id == id) else { return };
                 (n.tab, n.tabs[t].at) = (t, at);
             }
-            if self.load(app, &found, None, false).is_ok() {
+            if self.load(app, &found, None, false, None).is_ok() {
                 return;
             }
         }
@@ -1045,7 +1113,7 @@ impl Player {
         n.item = item;
     }
 
-    fn tick(&self, app: &AppHandle, elapsed: f64, last_save: &mut Instant) {
+    fn tick(&self, elapsed: f64, last_save: &mut Instant) {
         let num = |p: &str| self.mpv.get_prop(p).and_then(|v| v.parse::<f64>().ok());
         if self.now().item == 0 {
             return;
@@ -1074,13 +1142,16 @@ impl Player {
             now_counts.then_some(n.item)
         };
         if let Some(item) = count {
-            let _ = app.state::<Lib>().db().execute("insert into plays(item_id,at,src) values(?1,?2,?3)", [item, db::now(), SRC_HIZOU]);
-            library::changed(app, item);
-            self.tell(app, false);
+            let at = db::now();
+            self.later(move |p, app| {
+                let _ = app.state::<Lib>().db().execute("insert into plays(item_id,at,src) values(?1,?2,?3)", [item, at, SRC_HIZOU]);
+                library::changed(app, item);
+                p.say(app, false);
+            });
         }
         if last_save.elapsed() > Duration::from_secs(5) {
             *last_save = Instant::now();
-            self.save(app);
+            self.save();
         }
     }
 
@@ -1140,9 +1211,10 @@ impl Player {
         let (mut last, mut last_save, mut told) = (Instant::now(), Instant::now(), Instant::now());
         #[cfg(mobile)]
         let mut at_end = false;
+        let mut held = None;
         loop {
             let cutting = self.cutting().is_some();
-            let ev = self.mpv.wait(if cutting { 0.04 } else { 0.25 });
+            let ev = held.take().unwrap_or_else(|| self.mpv.wait(if cutting { 0.04 } else { 0.25 }));
             if cutting && told.elapsed() >= Duration::from_millis(40) {
                 told = Instant::now();
                 self.report_cut(app);
@@ -1151,7 +1223,7 @@ impl Player {
             if elapsed >= 0.25 {
                 last = Instant::now();
                 // A long gap means the PC was asleep, not that someone was watching.
-                self.tick(app, elapsed.min(1.0), &mut last_save);
+                self.tick(elapsed.min(1.0), &mut last_save);
                 #[cfg(mobile)]
                 if !cutting {
                     self.report(app, &mut at_end);
@@ -1159,7 +1231,20 @@ impl Player {
             }
             match ev {
                 Ev::Shutdown => return,
-                Ev::ClientMessage(args) => self.message(app, &args),
+                Ev::ClientMessage(mut args) => {
+                    // Several tabs along, one right after the other: only the last one is opened.
+                    let tab = |args: &[String]| args.len() == 3 && args[0] == "hz-tab";
+                    while tab(&args) {
+                        match self.mpv.wait(0.0) {
+                            Ev::ClientMessage(next) if tab(&next) => args = next,
+                            other => {
+                                held = Some(other);
+                                break;
+                            }
+                        }
+                    }
+                    self.message(app, &args)
+                }
                 // The very first video can open before mpv's own window exists.
                 Ev::FileLoaded => {
                     let paused = {
@@ -1167,17 +1252,21 @@ impl Player {
                         n.loaded = true;
                         n.paused
                     };
-                    // At the end of a video mpv pauses, and can do so again just as the next one is asked for.
-                    if self.playing() && self.cutting().is_none() {
-                        self.mpv.set_prop("pause", if paused { "yes" } else { "no" });
+                    // At the end of a video mpv pauses, and can do so again just as the next one is asked for. (One that
+                    // waits was told so before it was opened. Said again here, it would stop one that was just started.)
+                    if !paused && self.playing() && self.cutting().is_none() {
+                        self.mpv.set_prop("pause", "no");
                     }
                     // mpv finds the subtitles next to a file by itself, but not next to where one was.
                     let file = self.now().file;
-                    if let Ok((path, Some(_))) = library::reach(&app.state::<Lib>(), file) {
+                    self.later(move |p, app| {
+                        let Ok((path, Some(_))) = library::reach(&app.state::<Lib>(), file) else { return };
                         for s in subtitles(&path) {
-                            let _ = self.mpv.command(&["sub-add", &s.to_string_lossy(), "auto"]);
+                            if p.now().file == file {
+                                let _ = p.mpv.command(&["sub-add", &s.to_string_lossy(), "auto"]);
+                            }
                         }
-                    }
+                    });
                     let p = self.clone();
                     let _ = app.run_on_main_thread(move || p.refocus());
                 }
@@ -1200,14 +1289,19 @@ impl Player {
             // The strip of little pictures under the video. Its first ones are from the sheet Hizou has already.
             Some("hz-strip") if item != 0 => {
                 if let Some(r) = thumbs::StripReq::parse(args) {
-                    let lib = app.state::<Lib>();
-                    let sheet = lib.picture(&format!("sprite/{item}.jpg")).zip(lib.picture(&format!("sprite/{item}.vtt")));
-                    let _ = self.thumbs.send(thumbs::Ask::Strip(r, sheet));
+                    self.later(move |p, app| {
+                        let lib = app.state::<Lib>();
+                        // (Closed or gone on meanwhile: nothing may open that file again.)
+                        if p.now().item == item {
+                            let sheet = lib.picture(&format!("sprite/{item}.jpg")).zip(lib.picture(&format!("sprite/{item}.vtt")));
+                            let _ = p.thumbs.send(thumbs::Ask::Strip(r, sheet));
+                        }
+                    });
                 }
             }
             Some("hz-strip-look") => {
                 if let Some(at) = args.get(1).and_then(|a| a.parse().ok()) {
-                    let _ = self.thumbs.send(thumbs::Ask::Look(at));
+                    self.later(move |p, _| drop(p.thumbs.send(thumbs::Ask::Look(at))));
                 }
             }
             Some("hz-strip-on") => {
@@ -1223,17 +1317,14 @@ impl Player {
                 };
                 // Without a number: the one in front.
                 if let Some(id) = args.get(1).and_then(|a| a.parse().ok()).or(on) {
-                    if m == "hz-tab" { self.go(app, id) } else { self.close_tab(app, id) }
+                    if m == "hz-tab" { self.wish(app, id, args.get(2).and_then(|a| a.parse().ok()).unwrap_or(0)) } else { self.close_tab(app, id) }
                 }
             }
-            Some("hz-tab-next") => self.turn(app, 1),
-            Some("hz-tab-prev") => self.turn(app, -1),
             Some("hz-tab-left") => self.shift(app, -1),
             Some("hz-tab-right") => self.shift(app, 1),
             Some("hz-tab-reopen") => {
                 self.reopen(app);
             }
-            Some("hz-tab-nth") => self.nth(app, args.get(1).and_then(|a| a.parse().ok()).unwrap_or(0)),
             Some("hz-tab-move") => {
                 if let (Some(id), Some(to)) = (args.get(1).and_then(|a| a.parse().ok()), args.get(2).and_then(|a| a.parse().ok())) {
                     self.move_tab(app, id, to);
@@ -1247,7 +1338,7 @@ impl Player {
             Some("hz-autoplay") => {
                 let on = !self.autoplay.fetch_xor(true, Ordering::Relaxed);
                 let _ = app.state::<Lib>().set_meta("autoplay", on.then_some("1"));
-                self.tell(app, false);
+                self.tell(false);
                 // This one is at its end already.
                 if item != 0 && self.mpv.get_prop("eof-reached").as_deref() == Some("yes") {
                     self.ended(app);
@@ -1264,14 +1355,14 @@ impl Player {
                         self.mpv.set_prop("pause", "no");
                     }
                 }
-                self.tell(app, false);
+                self.tell(false);
             }
             // Only if it's still the video in front that ended.
             Some("hz-ended") if item != 0 && args.get(1) == self.mpv.get_prop("path").as_ref() => self.ended(app),
             Some(m @ ("hz-o" | "hz-o-undo")) if item != 0 => {
                 let _ = library::bump_o(&app.state::<Lib>(), item, m == "hz-o");
                 library::changed(app, item);
-                self.tell(app, false);
+                self.tell(false);
             }
             #[cfg(desktop)]
             Some("hz-fullscreen") => {
@@ -1344,7 +1435,7 @@ mod tests {
     use super::*;
 
     fn now(playing: i64, tabs: &[&[i64]]) -> Now {
-        let tabs = tabs.iter().enumerate().map(|(i, q)| Tab { id: i as u64, queue: q.to_vec(), at: 0, left: None }).collect();
+        let tabs = tabs.iter().enumerate().map(|(i, q)| Tab { id: i as u64, queue: q.to_vec(), at: 0, left: None, known: None }).collect();
         Now { tabs, file: playing, item: playing + 100, pos: 42.0, dur: 100.0, seen: 30.0, counted: true, ..Default::default() }
     }
 
@@ -1403,7 +1494,7 @@ mod tests {
     fn a_video_that_is_open_again_does_not_come_back_twice() {
         let mut n = now(1, &[&[1], &[2]]);
         n.take_out(1);
-        n.tabs.push(Tab { id: 9, queue: vec![2], at: 0, left: None });
+        n.tabs.push(Tab { id: 9, queue: vec![2], at: 0, left: None, known: None });
         assert_eq!(n.bring_back(), None);
         assert_eq!(order(&n).0, vec![0, 9]);
     }

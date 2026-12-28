@@ -36,7 +36,7 @@ export type Folder = {
 export type Root = { id: number; path: string; private: boolean; videos: boolean; images: boolean };
 export type Named = { id: number; name: string };
 /** A saved search. It's worked out again each time, so new files join by themselves. */
-export type Rule = { view: View; filter: Filter; search: string; deep: boolean };
+export type Rule = { view: View; filter: Filter; search: string; deep: boolean; /** Subfolders that were left out (Subs.tsx). */ out?: number[] };
 export type Smart = Named & { rule: Rule };
 export type Library = {
   locked: boolean; hasPin: boolean; hasGate: boolean; sealed: boolean; ffmpeg: boolean; stashDir: string | null; roots: Root[]; rows: Row[]; folders: Map<number, Folder>; top: Folder[];
@@ -217,7 +217,8 @@ function likeness(lib: Library, item: number): Map<number, number> {
   return new Map([...out].sort((a, b) => b[1] - a[1]).slice(0, 300));
 }
 
-export function entries(lib: Library, v: View, sort: Sort, f: Filter, search: string, deep: boolean): Entry[] {
+/** `deep`: a folder shows what's in its subfolders too, except in those in `out`. */
+export function entries(lib: Library, v: View, sort: Sort, f: Filter, search: string, deep: boolean, out?: Set<number>): Entry[] {
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   // A word also finds tags that have it as a whole word ("hair" finds blue hair, "car" doesn't find scarf).
   const meant = words.map((w) => new Set(lib.tags.filter((t) => t.n && t.name.toLowerCase().split(/[ ()]+/).includes(w)).map((t) => t.id)));
@@ -225,16 +226,16 @@ export function entries(lib: Library, v: View, sort: Sort, f: Filter, search: st
   const need = [...f.tags, ...(v.t === 'tag' ? [v.id] : [])].map((id) => new Set([id])), not = new Set(f.not);
   const browsing = v.t === 'folder' || v.t === 'folders';
   // Searching inside a folder looks through everything under it.
-  const flat = !browsing || deep || words.length > 0 || f.tags.length + f.not.length > 0;
+  const found = !browsing || words.length > 0 || f.tags.length + f.not.length > 0, flat = found || (deep && v.t === 'folder');
   let rows: Row[];
   const like = v.t === 'like' ? likeness(lib, v.id) : null;
   if (v.t === 'smart') {
     const rule = lib.smart.find((s) => s.id === v.id)?.rule;
-    rows = rule && rule.view.t !== 'smart' ? entries(lib, rule.view, sort, { ...NO_FILTER, ...rule.filter }, rule.search, true).flatMap((e) => e.row ?? []) : [];
+    rows = rule && rule.view.t !== 'smart' ? entries(lib, rule.view, sort, { ...NO_FILTER, ...rule.filter }, rule.search, true, new Set(rule.out)).flatMap((e) => e.row ?? []) : [];
   } else if (like) rows = lib.rows.filter((r) => r.main && like.has(r.item));
   else if (v.t === 'folder') {
     const inside = new Set<number>([v.id]);
-    if (flat) for (const id of inside) lib.folders.get(id)?.kids.forEach((k) => inside.add(k.id));
+    if (flat) for (const id of inside) lib.folders.get(id)?.kids.forEach((k) => { if (!out?.has(k.id)) inside.add(k.id); });
     rows = lib.rows.filter((r) => inside.has(r.folder));
   } else if (v.t === 'folders') rows = flat ? lib.rows : [];
   else {
@@ -260,7 +261,7 @@ export function entries(lib: Library, v: View, sort: Sort, f: Filter, search: st
   });
   if (like) return place(rows, (r) => -like.get(r.item)!).map((row) => ({ row }));
   const files = sortedRows(rows, v.t === 'recent' ? { by: 'played', desc: true, seed: 0 } : sort).map((row) => ({ row }) as Entry);
-  if (flat || f.missing) return files;
+  if (found || f.missing) return files;
   const kids = v.t === 'folder' ? lib.folders.get(v.id)?.kids ?? [] : lib.top;
   return [...sorted(kids, sort, (a, b) => names.compare(a.name, b.name)).map((folder) => ({ folder }) as Entry), ...files];
 }

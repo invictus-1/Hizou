@@ -400,3 +400,9 @@ dt { color: var(--ink-muted); } dd { margin: 0; }
 .hz-broken { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; background: var(--canvas); color: var(--ink); }
 .hz-broken h1 { margin: 0; font-size: 20px; font-weight: 600; }
 .hz-broken p { margin: 0 0 8px; color: var(--ink-muted); }
+.hz-subs { outline: 0; min-width: 320px; }
+.hz-subs-top { display: flex; align-items: center; gap: 4px; padding: 2px 2px 6px 8px; }
+.hz-subs-top b { flex: 1; font-size: 13px; }
+.hz-subs-list { overflow-y: auto; min-height: 0; flex: 0 1 auto; }
+.hz-subs-list .hz-check { display: flex; min-height: 30px; padding-right: 8px; }
+.hz-subs-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
