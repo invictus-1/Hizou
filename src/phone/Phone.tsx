@@ -14,6 +14,7 @@ import { hearts, slide, still } from '../motion';
 import { Details } from '../Panels';
 import { Button, cx, Icon, IconButton, useSaved } from '../ui';
 import { lookFor, startLook, worldOf } from '../worlds';
+import { Which } from '../Subs';
 import { Ask } from './Ask';
 import { useBack } from './back';
 import { forgetScrolls } from './Grid';
@@ -52,8 +53,10 @@ export default function Phone() {
   const [wall, setWall] = useSaved('wall', false);
   /** A folder shows what's in its subfolders too. */
   const [subs, setSubs] = useSaved('subs', true);
+  /** Except in these (../Subs.tsx). */
+  const [leftOut, setLeftOut] = useSaved<number[]>('leftOut', []), out = useMemo(() => new Set(leftOut), [leftOut]);
   const [patience, setPatience] = useState(1);
-  const [sheet, setSheet] = useState<'' | 'sort' | 'worlds' | 'pin'>(''), [detail, setDetail] = useState<number | null>(null);
+  const [sheet, setSheet] = useState<'' | 'sort' | 'subs' | 'worlds' | 'pin'>(''), [detail, setDetail] = useState<number | null>(null);
   /** What's open full screen: everything you can swipe to, and where you are in it. A video in front is played on top. */
   const [viewer, setViewer] = useState<{ ids: number[]; i: number } | null>(null);
   const [picked, setPicked] = useState(NONE), [asking, setAsking] = useState<{ rows: Row[]; pc: number } | null>(null);
@@ -219,8 +222,11 @@ export default function Phone() {
   const typed = useDeferredValue(top.text.startsWith('-') ? '' : top.text);
   const asked = !!typed.trim() || top.filter !== NO_FILTER;
   const browsing = v.t !== 'hall' && v.t !== 'settings' && v.t !== 'bin' && (v.t !== 'search' || asked);
-  const list = useMemo(() => (lib && browsing ? entries(lib, view, sort, top.filter, typed, v.t === 'search' || subs) : []), [lib, here, browsing, sort, top.filter, typed, subs]);
+  const list = useMemo(() => (lib && browsing ? entries(lib, view, sort, top.filter, typed, v.t === 'search' || subs, subs ? out : undefined) : []), [lib, here, browsing, sort, top.filter, typed, subs, out]);
   const byId = useMemo(() => new Map(lib?.rows.map((r) => [r.id, r])), [lib]);
+
+  /** The folder in front, if there are others in it. */
+  const folder = lib && v.t === 'folder' && lib.folders.get(v.id)?.kids.length ? lib.folders.get(v.id)! : null;
 
   /* ---------- full screen ---------- */
   const there = (id: number) => { const r = byId.get(id); return r && !r.missing ? r : undefined; };
@@ -349,7 +355,9 @@ export default function Phone() {
       {pinning && <PinSheet has={false} say={say} done={() => load().catch(say)} onClose={() => setPinning(false)} />}
       {sheet === 'worlds' && <Sheet title={tr('Change world')} onClose={() => setSheet('')}>{(close) => <Worlds theme={theme} setTheme={(t) => { close(); setTimeout(() => travel(t), still() ? 0 : 240); }} />}</Sheet>}
       {sheet === 'pin' && <Sheet title={tr('Private folders')} onClose={() => setSheet('')}>{(close) => <Pin done={() => { close(); load().catch(say); }} />}</Sheet>}
-      {sheet === 'sort' && lib && <Sheet title={tr('Sort and filter')} onClose={() => setSheet('')}><Tools {...{ lib, sort, setSort, mode, setMode, size, setSize, wall, setWall, subs, setSubs }} filter={top.filter} setFilter={(filter) => change({ filter })} count={list.length} /></Sheet>}
+      {sheet === 'sort' && lib && <Sheet title={tr('Sort and filter')} onClose={() => setSheet('')}>{(close) => <Tools {...{ lib, sort, setSort, mode, setMode, size, setSize, wall, setWall, subs, setSubs, folder, out }} filter={top.filter} setFilter={(filter) => change({ filter })} count={list.length}
+        choose={() => { close(); setTimeout(() => setSheet('subs'), still() ? 0 : 240); }} />}</Sheet>}
+      {sheet === 'subs' && lib && folder && <Sheet title={tr('Subfolders that show here')} onClose={() => setSheet('')}><div className="ph-subs"><Which {...{ lib, folder, out }} title={false} setOut={(o) => setLeftOut([...o])} /></div></Sheet>}
       {trouble && <Sheet title={trn("{n} files couldn't be done", trouble.sum!.failed)} tall onClose={() => setTrouble(null)}>{(close) => <div className="ph-ask"><p>{sentences(vaultNews(trouble), tr("Here's why:"))}</p>
         {trouble.sum!.why.map((w) => <p key={w} className="hz-path">{w}</p>)}{trouble.sum!.failed > trouble.sum!.why.length && <p>{tr('and {n} more', { n: trouble.sum!.failed - trouble.sum!.why.length })}</p>}<Button variant="primary" onClick={close}>{tr('OK')}</Button></div>}</Sheet>}
       {damage && <Sheet title={tr('Your library was damaged')} onClose={() => setDamage('')}>{(close) => <div className="ph-ask"><p>{said(damage)}</p><Button variant="primary" onClick={close}>{tr('OK')}</Button></div>}</Sheet>}

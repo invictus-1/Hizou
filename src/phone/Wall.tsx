@@ -2,7 +2,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Mode } from '../layout';
-import { entries, many, NO_FILTER, SORTS, viewKey, type Filter, type Library, type Sort, type SortKey, type View } from '../model';
+import { entries, many, NO_FILTER, SORTS, viewKey, type Filter, type Folder, type Library, type Sort, type SortKey, type View } from '../model';
+import { left, type Out } from '../Subs';
 import { suggest } from '../Tags';
 import { Button, cx, Icon, IconButton, type IconName } from '../ui';
 import { Grid } from './Grid';
@@ -68,7 +69,7 @@ function Shelf({ lib, go }: { lib: Library; go: (v: Place) => void }) {
   return <section className="ph-shelf">{list.map(([to, icon, name]) => <button key={viewKey(to as View)} type="button" onClick={() => go(to)}><Icon name={icon} /><span>{name}</span></button>)}</section>;
 }
 
-export function Tools({ lib, sort, setSort, mode, setMode, size, setSize, wall, setWall, subs, setSubs, filter, setFilter, count }: { lib: Library; sort: Sort; setSort: (s: Sort) => void; mode: Mode; setMode: (m: Mode) => void; size: number; setSize: (n: number) => void; wall: boolean; setWall: (on: boolean) => void; /** A folder shows what's in its subfolders too. */ subs: boolean; setSubs: (on: boolean) => void; filter: Filter; setFilter: (f: Filter) => void; count: number }) {
+export function Tools({ lib, sort, setSort, mode, setMode, size, setSize, wall, setWall, subs, setSubs, folder, out, choose, filter, setFilter, count }: { lib: Library; sort: Sort; setSort: (s: Sort) => void; mode: Mode; setMode: (m: Mode) => void; size: number; setSize: (n: number) => void; wall: boolean; setWall: (on: boolean) => void; /** A folder shows what's in its subfolders too. */ subs: boolean; setSubs: (on: boolean) => void; /** The one in front, if there are others in it. */ folder: Folder | null; out: Out; /** Which of them. */ choose: () => void; filter: Filter; setFilter: (f: Filter) => void; count: number }) {
   const set = (c: Partial<Filter>) => setFilter(tidy({ ...filter, ...c }));
   const pick = (by: SortKey) => setSort({ by, desc: sort.by === by ? !sort.desc : by !== 'name', seed: Date.now() % 1e9 });
   const looks = useMemo(() => lib.rows.some((r) => r.real != null), [lib.rows]);
@@ -78,6 +79,7 @@ export function Tools({ lib, sort, setSort, mode, setMode, size, setSize, wall, 
       <Choice label={tr('Size')} value={size} options={SIZES} onChange={setSize} />
       <Choice label={tr('Videos')} value={wall ? 1 : 0} options={[[0, tr('Show their cover')], [1, tr('All move at once')]]} onChange={(v) => setWall(!!v)} />
       <Choice label={tr('Subfolders')} value={subs ? 1 : 0} options={[[1, tr('Show their files too')], [0, tr('Only as folders')]]} onChange={(v) => setSubs(!!v)} />
+      {folder && subs && <Button className={cx('ph-wide', left(folder, out) > 0 && 'hz-hot')} icon="folder" onClick={choose}>{left(folder, out) ? tr('Left out: {n}', { n: left(folder, out) }) : tr('Leave some out')}</Button>}
       <Choice label={tr('Show')} value={filter.kind} options={[['all', tr('Everything')], ['video', tr('Videos')], ['image', tr('Images')]]} onChange={(kind) => set({ kind })} />
       {looks && <Choice label={tr('Look')} value={filter.look} options={[['all', tr('Any')], ['drawn', tr('Drawn')], ['real', tr('Real')]]} onChange={(look) => set({ look })} />}
       <Choice label={tr('Played')} value={filter.played} options={[['all', tr('Any')], ['no', tr('Not yet')], ['yes', tr('Played')]]} onChange={(played) => set({ played })} />

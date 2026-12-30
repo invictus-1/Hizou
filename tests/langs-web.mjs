@@ -1,5 +1,5 @@
 // The phone's pages (with tests/phone-mock.ts) and the setup's, in every language and with texts 40 % longer, in a browser without a
-// window: node tests/langs-web.mjs <work folder> [folder for pictures]. Needs no phone and installs nothing.
+// window: node tests/langs-web.mjs <work folder> [folder for pictures] [de,es]. Needs no phone and installs nothing.
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer as serve } from 'node:http';
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { PLAIN, TIGHT } from './tight.mjs';
 
-const [work, pictures] = process.argv.slice(2), own = join(work, 'edge-' + process.pid), root = fileURLToPath(new URL('../', import.meta.url)), LANGS = ['de', 'es', 'ru', 'zh', 'ja', 'ko', 'long'];
+const [work, pictures, only] = process.argv.slice(2), own = join(work, 'edge-' + process.pid), root = fileURLToPath(new URL('../', import.meta.url)), LANGS = only ? only.split(',') : ['de', 'es', 'ru', 'zh', 'ja', 'ko', 'long'];
 mkdirSync(own, { recursive: true }); if (pictures) mkdirSync(pictures, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), soon = async (f, ms = 20000) => { for (const t = Date.now(); ; await sleep(60)) { const v = await f().catch(() => null); if (v || Date.now() - t > ms) return v; } };
 let fails = 0;
@@ -53,6 +53,20 @@ for (const l of LANGS) {
   for (const [k, file] of [['Folders', 'phone folders'], ['Search', 'phone search'], ['Images', 'phone images'], ['Settings', 'phone settings']]) {
     try { if (k === 'Settings') await go(`${phone}?own&sealed&mix&pin&${ask}`, `document.querySelector('.ph') && document.body.innerText.length > 40`); await tap(w[k]); await sleep(900); await look(l, 'the phone, ' + k, file); } catch (e) { check(`${l}: ${k} on the phone`, false, e.message); }
   }
+  // A folder with others in it: which of them show here too. (Its own page: `own` has folders without any.)
+  try {
+    const seen = () => run(`return document.querySelector('.ph-count').textContent`), open = async () => { await run(`document.querySelector(${JSON.stringify(`[aria-label=${JSON.stringify(w['Sort and filter'])}]`)}).click()`); await sleep(500); };
+    await go(`${phone}?${ask}`, `document.querySelector('.ph') && document.body.innerText.length > 40`); await tap(w.Folders); await sleep(700);
+    await run(`[...document.querySelectorAll('.ph-cell')].find((b) => b.textContent.includes('Library')).click()`); await sleep(900);
+    const all = await seen(); await open(); await look(l, 'the phone, sort and filter in a folder', 'phone folder sheet');
+    await run(`document.querySelector('.ph-sheet .ph-wide').click()`); await sleep(900); await look(l, 'the phone, which subfolders', 'phone subfolders');
+    const ticks = `[...document.querySelectorAll('.ph-subs input')]`, first = await run(`return ${ticks}.length`);
+    await run(`${ticks}[1].click()`); await sleep(300);
+    const after = await run(`return JSON.stringify({ off: ${ticks}.filter((t) => !t.checked).length, kept: JSON.parse(localStorage.getItem('hizou.leftOut') ?? '[]').length, small: ${ticks}.some((t) => t.closest('label').getBoundingClientRect().height < 44) })`);
+    await look(l, 'the phone, a subfolder left out', 'phone subfolders out'); await run(`document.querySelector('.ph-shade').click()`); await sleep(600);
+    const fewer = await seen(); check(`${l}: a subfolder left out is out, and it is kept`, first === 4 && after === '{"off":3,"kept":1,"small":false}' && fewer !== all, `${first} ${after} ${all} ${fewer}`);
+    await open(); await look(l, 'the phone, the button says how many', 'phone folder sheet out'); await run(`localStorage.removeItem('hizou.leftOut')`);
+  } catch (e) { check(`${l}: subfolders on the phone`, false, e.stack); }
   const tall = await run(`const e = [...document.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 200 && /auto|scroll/.test(getComputedStyle(e).overflowY)).pop(); if (e) { window.long = e; return Math.ceil(e.scrollHeight / e.clientHeight); } return 0`);
   for (let i = 1; i < tall; i++) { await run(`window.long.scrollTop = window.long.clientHeight * ${i}`); await sleep(250); await look(l, `the phone, Settings ${i + 1}`, `phone settings ${i + 1}`); }
 }

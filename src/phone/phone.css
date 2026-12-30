@@ -85,6 +85,13 @@ input { font-size: 16px !important; user-select: text; }
 .ph-choice > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .ph-choice button { display: inline-flex; align-items: center; gap: 6px; min-height: 42px; padding: 8px 15px; border: 0; border-radius: 12px; background: var(--surface-raised); color: var(--ink); font-size: 14px; text-align: left; }
 .ph-choice button:is([aria-checked="true"], [aria-pressed="true"]) { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.ph-wide { flex: none; align-self: stretch; justify-content: center; }
+/* The PC's ticks for subfolders, for a thumb. The sheet scrolls, not the list. */
+.ph-subs .hz-subs-top { padding: 0 0 6px; }
+.ph-subs .hz-subs-top .gz-btn { flex: 1; justify-content: center; background: var(--surface-raised); }
+.ph-subs .hz-subs-list { overflow: visible; }
+.ph-subs .hz-check { min-height: 48px; gap: 14px; font-size: 15px; }
+.ph-subs .hz-check input { flex: none; width: 20px; height: 20px; }
 .ph-form { display: flex; flex-direction: column; gap: 14px; }
 .ph .hz-input { height: 48px; border-radius: 12px; padding: 0 14px; }
 
