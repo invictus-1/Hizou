@@ -23,7 +23,7 @@ await new Promise((r) => ui.once('listening', r));
 
 const edge = spawn(['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'].find((f) => existsSync(f)), ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${own}`, '--no-first-run', '--disable-sync', '--mute-audio', '--disable-extensions', 'about:blank'], { stdio: 'ignore' });
 process.on('exit', () => edge.kill());
-const end = async (code) => { try { await send('Browser.close'); } catch { edge.kill(); } ui.close(); await vite.close(); await Promise.race([new Promise((r) => edge.once('exit', r)), sleep(5000)]); process.exit(code); };
+const end = async (code) => { setTimeout(() => process.exit(code), 8000); /* a browser that closes doesn't always answer (2026-12-30) */ await send('Browser.close').catch(() => {}); ui.close(); await vite.close(); await Promise.race([new Promise((r) => edge.once('exit', r)), sleep(5000)]); process.exit(code); };
 const port = await soon(async () => readFileSync(join(own, 'DevToolsActivePort'), 'utf8').split('\n')[0]);
 const target = await soon(async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === 'page'));
 const ws = new WebSocket(target.webSocketDebuggerUrl); await new Promise((r) => (ws.onopen = r));
