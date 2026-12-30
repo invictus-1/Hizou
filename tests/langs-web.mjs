@@ -37,7 +37,9 @@ const size = (width, height, mobile) => send('Emulation.setDeviceMetricsOverride
 const go = async (url, there) => { await send('Page.navigate', { url: 'about:blank' }); await send('Page.navigate', { url }); if (!(await soon(() => run(`return !!(${there})`)))) throw new Error(`${url} never came`); await sleep(300); await soon(() => run(`return !document.querySelector('.wg:not(#gate)')`), 6000); await sleep(700); };
 const table = (l) => JSON.parse(readFileSync(join(root, `src/lang/${l === 'long' ? 'de' : l}.json`), 'utf8'));
 const longer = (s) => `${s}${s.length > 12 ? ' ' : ''}${'wxyz '.repeat(s.length).slice(0, Math.max(1, Math.round(s.length * 0.4))).trim()}¦`;
-const look = async (l, name, file) => {
+// A screen still sliding in lies over its neighbour, and on a full PC a fixed wait is too short for it (2026-12-30).
+const still = () => soon(() => run(`return document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().endTime === Infinity)`), 5000);
+const look = async (l, name, file) => { await still();
   const tight = await run(TIGHT); check(`${l}: ${name} fits`, !tight.length, tight.join('\n       '));
   if (l === 'long') { const plain = await run(PLAIN); check(`every text of ${name} can be translated`, !plain.length, plain.join('\n       ')); }
   if (pictures || l === 'long') await shot(l === 'long' ? join(work, `long ${file}.png`) : join(pictures, `Hizou ${l} ${file}.png`));
